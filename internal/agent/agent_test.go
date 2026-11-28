@@ -2882,6 +2882,66 @@ func TestAgentSession_Call_ToolCallError(t *testing.T) {
 	}
 }
 
+func TestAgentSession_Call_ResolvesNearMissToolNames(t *testing.T) {
+	calls := []llm.ToolCall{
+		{ID: "tc-1", Name: "bash", Arguments: `{"command":"echo hi"}`},
+		{ID: "tc-2", Name: "Frobnicate", Arguments: `{}`},
+	}
+	responses := []llm.Response{
+		{
+			ToolCalls: calls,
+			Usage:     llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			Message:   llm.Message{Role: llm.RoleAssistant, ToolCalls: append([]llm.ToolCall{}, calls...)},
+		},
+		{
+			Content: "done",
+			Usage:   llm.Usage{PromptTokens: 20, CompletionTokens: 5, TotalTokens: 25},
+			Message: llm.Message{Role: llm.RoleAssistant, Content: "done"},
+		},
+	}
+
+	logger := log.New()
+	logger.SetVerbosity(0)
+	ran := ""
+	registry := &tools.Registry{
+		Logger: logger,
+		RunSandboxed: func(cwd, command string) (string, string, error) {
+			ran = command
+			return "hi", "", nil
+		},
+	}
+	session, err := newTestAgentSession("test", "ch-1", t.TempDir(), logger, &mockProvider{responses: responses}, registry, "you are a test agent", 128000, 16384, 20000)
+	if err != nil {
+		t.Fatalf("failed to create agent session: %v", err)
+	}
+	if _, err := session.Call(context.Background(), "say hi"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ran != "echo hi" {
+		t.Fatalf("lowercase bash call did not run, ran %q", ran)
+	}
+
+	ctxEvents, err := session.GetContextEvents()
+	if err != nil {
+		t.Fatalf("failed to get context events: %v", err)
+	}
+	var saved eventing.LLMAgentMessage
+	if err := json.Unmarshal([]byte(ctxEvents[1].Payload), &saved); err != nil {
+		t.Fatalf("failed to unmarshal agent message: %v", err)
+	}
+	if len(saved.Message.ToolCalls) != 2 || saved.Message.ToolCalls[0].Name != "Bash" || saved.Message.ToolCalls[1].Name != "Frobnicate" {
+		t.Fatalf("saved tool calls should use the canonical name and keep unknown ones, got %+v", saved.Message.ToolCalls)
+	}
+
+	var unknown eventing.LLMToolCallResult
+	if err := json.Unmarshal([]byte(ctxEvents[3].Payload), &unknown); err != nil {
+		t.Fatalf("failed to unmarshal tool result: %v", err)
+	}
+	if !strings.Contains(unknown.Message.Content, `unknown tool "Frobnicate"; available tools: Read,`) || !strings.Contains(unknown.Message.Content, "Bash") {
+		t.Fatalf("unknown tool result should list the available tools, got %q", unknown.Message.Content)
+	}
+}
+
 func TestAgentSession_Call_Dedup(t *testing.T) {
 	responses := []llm.Response{
 		{

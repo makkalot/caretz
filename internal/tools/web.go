@@ -129,7 +129,7 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 	}
 	args.Query = strings.TrimSpace(args.Query)
 	if args.Query == "" {
-		return llm.Message{}, fmt.Errorf("query is required")
+		return llm.Message{}, withUnexpectedArgs(searchTool, &args, fmt.Errorf("query is required"))
 	}
 
 	maxResults := clampWebSearchResults(args.MaxResults)
@@ -155,7 +155,7 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 	}
 	args.URL = strings.TrimSpace(args.URL)
 	if args.URL == "" {
-		return llm.Message{}, fmt.Errorf("url is required")
+		return llm.Message{}, withUnexpectedArgs(fetchTool, &args, fmt.Errorf("url is required"))
 	}
 	maxBytes := clampWebFetchBytes(args.MaxBytes)
 	format := args.Format

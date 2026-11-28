@@ -40,7 +40,7 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 
 	command := args.Command
 	if command == "" {
-		return llm.Message{}, fmt.Errorf("empty command")
+		return llm.Message{}, withUnexpectedArgs(bashTool, &args, fmt.Errorf("empty command"))
 	}
 	// Read the mode once so a switch mid-call cannot mix plan and build rules.
 	planMode := r.PlanMode()

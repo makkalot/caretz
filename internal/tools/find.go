@@ -28,7 +28,7 @@ func (r *Registry) handleFindToolCall(ctx context.Context, findTool llm.ToolCall
 	}
 
 	if args.Pattern == "" {
-		return llm.Message{}, fmt.Errorf("pattern is required")
+		return llm.Message{}, withUnexpectedArgs(findTool, &args, fmt.Errorf("pattern is required"))
 	}
 
 	limit := args.Limit

@@ -151,7 +151,7 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 	}
 	args.FilePath = strings.TrimSpace(args.FilePath)
 	if args.FilePath == "" {
-		return llm.Message{}, fmt.Errorf("file_path is required")
+		return llm.Message{}, withUnexpectedArgs(imageTool, &args, fmt.Errorf("file_path is required"))
 	}
 	prompt := strings.TrimSpace(args.Prompt)
 	if prompt == "" {

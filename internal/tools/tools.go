@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -356,6 +355,9 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 	if err := ctx.Err(); err != nil {
 		return llm.Message{}, err
 	}
+	if name, ok := r.ResolveToolName(toolCall.Name); ok {
+		toolCall.Name = name
+	}
 	if r != nil && r.isToolExplicitlyDisabled(toolCall.Name) {
 		return llm.Message{}, fmt.Errorf("tool %s is disabled", toolCall.Name)
 	}
@@ -428,7 +430,7 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 		}
 		return r.handleSendFileToolCall(ctx, toolCall)
 	default:
-		return llm.Message{}, fmt.Errorf("invalid tool")
+		return llm.Message{}, UnknownToolError(toolCall.Name, r.ToolDefinitions())
 	}
 }
 
@@ -703,7 +705,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 					},
 					"offset": map[string]any{
 						"type":        "integer",
-						"description": "Line number to start reading from (1-indexed, default: 1)",
+						"description": "Line number to start reading from (1-indexed, default: 1). A negative value counts from the end: -20 reads the last 20 lines.",
 					},
 					"limit": map[string]any{
 						"type":        "integer",
@@ -1170,8 +1172,4 @@ func (r *Registry) WithOnlyTools(names ...string) *Registry {
 		clone.EnabledTools[name] = true
 	}
 	return clone
-}
-
-func parseToolArgs(toolCall llm.ToolCall, target any) error {
-	return json.Unmarshal([]byte(toolCall.Arguments), target)
 }

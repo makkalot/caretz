@@ -76,8 +76,8 @@ func TestHandleToolCall_InvalidTool(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid tool")
 	}
-	if !containsString(err.Error(), "invalid tool") {
-		t.Errorf("error should mention invalid tool, got: %v", err)
+	if !containsString(err.Error(), `unknown tool "NonexistentTool"`) || !containsString(err.Error(), "available tools: Read, Edit") {
+		t.Errorf("error should name the unknown tool and list the available ones, got: %v", err)
 	}
 }
 

@@ -57,7 +57,7 @@ func (r *Registry) handleGrepToolCall(ctx context.Context, grepTool llm.ToolCall
 	}
 
 	if args.Pattern == "" {
-		return llm.Message{}, fmt.Errorf("pattern is required")
+		return llm.Message{}, withUnexpectedArgs(grepTool, &args, fmt.Errorf("pattern is required"))
 	}
 
 	limit := args.Limit
