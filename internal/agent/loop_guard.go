@@ -158,7 +158,7 @@ func (a *AgentLoop) newTurnLoopGuard(messages []llm.Message, summary bool) *turn
 		a.logger.Debug("loop guard: off for model %s (not in loopGuard.models)", provider.GetModel())
 		return nil
 	}
-	guard := loopguard.New(hooks.cfg, messages[len(messages)-1].Content)
+	guard := loopguard.New(hooks.cfg, StripDateStamp(messages[len(messages)-1].Content))
 	guard.SetPrevious(previousExchange(messages[:len(messages)-1]))
 	return &turnLoopGuard{hooks: hooks, guard: guard}
 }
@@ -172,7 +172,7 @@ func previousExchange(messages []llm.Message) (prompt, answer string) {
 		case msg.Role == llm.RoleAssistant && answer == "" && strings.TrimSpace(msg.Content) != "":
 			answer = msg.Content
 		case msg.Role == llm.RoleUser:
-			return msg.Content, answer
+			return StripDateStamp(msg.Content), answer
 		}
 	}
 	return "", answer

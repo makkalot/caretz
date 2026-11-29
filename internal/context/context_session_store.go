@@ -267,6 +267,43 @@ func (c *ContextSessionStore) FirstUserEventInContext(candidates ...*types.Event
 	return -1, nil
 }
 
+// StoredUserMessage returns the stored content of the user message that came
+// from the log event at parentVersion and whose content equals one of
+// contents, reading the context store once. Contents are tried in order.
+// normalize, when not nil, is applied to both sides before comparing, so a
+// stored copy that carries text added when it was sent (such as a date stamp)
+// still matches, and its exact stored content is returned for reuse.
+func (c *ContextSessionStore) StoredUserMessage(parentVersion uint64, normalize func(string) string, contents ...string) (string, bool, error) {
+	if normalize == nil {
+		normalize = func(s string) string { return s }
+	}
+	contextEvents, err := c.contextStore.Get(types.NewOriginator(c.eventsLog.channelId, 0), false)
+	if err != nil {
+		return "", false, fmt.Errorf("failed to get context events: %w", err)
+	}
+	var stored []string
+	for _, ce := range contextEvents {
+		if ce.EventType != eventing.LLMUserMessageCreated {
+			continue
+		}
+		var payload eventing.LLMUserMessage
+		if err := json.Unmarshal([]byte(ce.Payload), &payload); err != nil ||
+			payload.ParentOriginatorVersion != parentVersion || payload.Message.Role != llm.RoleUser {
+			continue
+		}
+		stored = append(stored, payload.Message.Content)
+	}
+	for _, content := range contents {
+		want := normalize(content)
+		for _, s := range stored {
+			if normalize(s) == want {
+				return s, true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
 func extractParentOriginatorVersion(event *types.Event) uint64 {
 	switch event.EventType {
 	case eventing.LLMUserMessageCreated:

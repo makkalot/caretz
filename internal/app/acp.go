@@ -1144,18 +1144,19 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		})
 	}
 	session, err := agent.NewAgentSession(acpAdapterType, id, agent.SessionParams{
-		BaseDir:           s.rt.SessionsDir,
-		WorkspaceDir:      cwd,
-		Logger:            s.rt.Logger,
-		Provider:          provider,
-		ToolRegistry:      registry,
-		SystemPrompt:      systemPrompt,
-		ContextWindow:     runtimeSettings.ContextWindow,
-		ReservedTokens:    runtimeSettings.ReservedTokens,
-		KeepRecentTokens:  runtimeSettings.KeepRecentTokens,
-		SummaryTokens:     runtimeSettings.SummaryTokens,
-		DisableTasks:      s.rt.DisableTasks,
-		PermissionTimeout: s.rt.PermissionTimeout,
+		BaseDir:            s.rt.SessionsDir,
+		WorkspaceDir:       cwd,
+		Logger:             s.rt.Logger,
+		Provider:           provider,
+		ToolRegistry:       registry,
+		SystemPrompt:       systemPrompt,
+		ContextWindow:      runtimeSettings.ContextWindow,
+		ReservedTokens:     runtimeSettings.ReservedTokens,
+		KeepRecentTokens:   runtimeSettings.KeepRecentTokens,
+		SummaryTokens:      runtimeSettings.SummaryTokens,
+		DisableTasks:       s.rt.DisableTasks,
+		PermissionTimeout:  s.rt.PermissionTimeout,
+		DisableCurrentDate: s.rt.DisableCurrentDate,
 	})
 	if err != nil {
 		s.writeACPDebugLog(id, "openSession agent session failed: error=%v", err)
@@ -1659,7 +1660,7 @@ func acpToolCallUpdate(sessionID string, call llm.ToolCall) map[string]any {
 
 func acpToolResultUpdate(sessionID string, result eventing.LLMToolCallResult) map[string]any {
 	status := "completed"
-	content := result.Message.Content
+	content := agent.StripDateStamp(result.Message.Content)
 	if result.Error != "" {
 		status = "failed"
 		if content == "" {

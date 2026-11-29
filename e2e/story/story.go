@@ -134,6 +134,13 @@ func Replies(text string) Part {
 	return Part{text: text, verb: fmt.Sprintf("replies %q", text)}
 }
 
+// Summarizes is the summary the assistant writes when caretz compacts the
+// conversation. Script it right after the reply to the prompt given to
+// When().ContinueAndCompact.
+func Summarizes(text string) Part {
+	return Part{text: text, verb: fmt.Sprintf("summarizes the conversation as %q", text)}
+}
+
 // As attributes a reply to a subagent, for scripting the turns a child agent
 // takes after Delegates: `the "reviewer" agent replies "..."`.
 func (p Part) As(agent string) Part {
@@ -425,6 +432,43 @@ func (w *When) Continue(prompt string, flags ...string) *When {
 	return w
 }
 
+// compactFlags shrink the context window so far that caretz compacts the
+// conversation right after its reply: only the newest messages fit in the
+// part of the window kept verbatim, so everything older gets summarized.
+var compactFlags = []string{
+	"--context-window", "2000",
+	"--reserved-tokens", "100",
+	"--keep-recent-tokens", "1",
+	"--summary-tokens", "100",
+}
+
+// ContinueAndCompact resumes the previous session like Continue, with a
+// context window so small that caretz compacts the conversation after
+// answering. Script two replies for it: the answer, then Summarizes. It fails
+// unless caretz asked the assistant for a summary.
+func (w *When) ContinueAndCompact(prompt string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I continue that session with %q and caretz compacts the conversation", prompt), nil)
+	before := len(w.s.LLM.Requests())
+	args := append([]string{"-s", w.s.lastSession(), "-p", prompt}, compactFlags...)
+	w.s.Res = w.s.Env.Run(args...)
+	if !w.s.askedForSummary(before) {
+		w.s.t.Fatalf("story: caretz did not compact the conversation\n%s", w.s.Res.Dump())
+	}
+	return w
+}
+
+// askedForSummary reports whether any request from index from on asked the
+// assistant to summarize the conversation, which is how caretz compacts it.
+func (s *Story) askedForSummary(from int) bool {
+	for _, req := range s.LLM.Requests()[from:] {
+		if strings.HasPrefix(req.LastUserMessage().Content, "<conversation>") {
+			return true
+		}
+	}
+	return false
+}
+
 // lastSession returns the ID of the most recently written prompt-mode
 // session. Caretz does not print it in prompt mode, so it is read from the
 // config root's session store.
@@ -624,6 +668,17 @@ func (th *Then) Conversation(m Matcher) *Then {
 		}
 	}
 	th.assert("the conversation the assistant received", b.String(), m)
+	return th
+}
+
+// Compacted fails unless caretz compacted the conversation in any run of the
+// scenario, by asking the assistant for a summary.
+func (th *Then) Compacted() *Then {
+	th.s.t.Helper()
+	th.s.record(phaseThen, "caretz compacted the conversation", nil)
+	if !th.s.askedForSummary(0) {
+		th.s.t.Fatalf("caretz never asked the assistant to summarize the conversation\n%s", th.s.Res.Dump())
+	}
 	return th
 }
 

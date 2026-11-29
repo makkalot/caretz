@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path"
+	"strings"
 	"testing"
 	"time"
 
@@ -460,5 +461,51 @@ func TestContextSessionStore_WhatsPending(t *testing.T) {
 	}
 	if len(pending) != 0 {
 		t.Fatalf("expected no pending after response, got %d", len(pending))
+	}
+}
+
+func TestContextSessionStore_StoredUserMessage(t *testing.T) {
+	ctxStore, _, cleanup := setupContextSessionStore(t)
+	defer cleanup()
+
+	for _, m := range []struct {
+		version uint64
+		content string
+	}{
+		{3, "plain"},
+		{5, "fix it [stamp]"},
+		{5, "fix it, plan mode [stamp]"},
+	} {
+		event := eventing.NewLLMUserMessage("ch-1", "audit", m.version, llm.Message{Role: llm.RoleUser, Content: m.content})
+		if err := ctxStore.AppendUserMessage(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stripStamp := func(s string) string { return strings.TrimSuffix(s, " [stamp]") }
+
+	cases := []struct {
+		name      string
+		version   uint64
+		normalize func(string) string
+		contents  []string
+		want      string
+		wantOK    bool
+	}{
+		{"exact match without normalize", 3, nil, []string{"plain"}, "plain", true},
+		{"stamped copy needs normalize", 5, nil, []string{"fix it"}, "", false},
+		{"normalized match returns the stored copy", 5, stripStamp, []string{"fix it"}, "fix it [stamp]", true},
+		{"contents are tried in order", 5, stripStamp, []string{"fix it, plan mode", "fix it"}, "fix it, plan mode [stamp]", true},
+		{"another log event does not match", 4, stripStamp, []string{"fix it", "plain"}, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok, err := ctxStore.StoredUserMessage(tc.version, tc.normalize, tc.contents...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || ok != tc.wantOK {
+				t.Fatalf("StoredUserMessage() = %q, %v; want %q, %v", got, ok, tc.want, tc.wantOK)
+			}
+		})
 	}
 }

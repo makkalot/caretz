@@ -50,6 +50,7 @@ type Profile struct {
 	Output         Output         `json:"output"`
 	Plan           *bool          `json:"plan"`
 	Incognito      *bool          `json:"incognito"`
+	CurrentDate    *bool          `json:"currentDate"`
 	Request        RequestPolicy  `json:"request"`
 	ModelDiscovery ModelDiscovery `json:"modelDiscovery"`
 }
@@ -933,6 +934,9 @@ func mergeProfile(base, override Profile) Profile {
 	}
 	if override.Incognito != nil {
 		base.Incognito = override.Incognito
+	}
+	if override.CurrentDate != nil {
+		base.CurrentDate = override.CurrentDate
 	}
 	if override.Request.Timeout.Set {
 		base.Request.Timeout = override.Request.Timeout

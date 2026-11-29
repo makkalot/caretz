@@ -137,7 +137,7 @@ func TestReportsWaitForTheCurrentTurn(t *testing.T) {
 	awaitAsyncResult(t, completed, "succeeded")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(lasts) != 2 || lasts[0] != "user question" || !strings.Contains(lasts[1], "first") || !strings.Contains(lasts[1], "second") {
+	if len(lasts) != 2 || StripDateStamp(lasts[0]) != "user question" || !strings.Contains(lasts[1], "first") || !strings.Contains(lasts[1], "second") {
 		t.Fatalf("turns = %q", lasts)
 	}
 }

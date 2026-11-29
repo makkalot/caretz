@@ -25,6 +25,7 @@ func (a *AgentSession) CompactNow(ctx context.Context) (*CompactionResult, error
 }
 
 func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOriginatorID string, parentOriginatorVersion uint64, reason, activeUserRequest string) (*CompactionResult, error) {
+	activeUserRequest = StripDateStamp(activeUserRequest)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -93,7 +94,7 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 	if err := a.contextSessionStore.AppendUserMessage(llmSummaryPromptEvent); err != nil {
 		return nil, fmt.Errorf("failed to append user summary message to context session store: %w", err)
 	}
-	summaryEvent := newSummaryResponseEventFromPrompt(originatorID, parentOriginatorID, parentOriginatorVersion, llmSummaryPromptEvent, summaryResp)
+	summaryEvent := newSummaryResponseEventFromPrompt(originatorID, parentOriginatorID, parentOriginatorVersion, llmSummaryPromptEvent, a.dateStampedSummary(summaryResp))
 	if _, err := a.contextSessionStore.AppendAgentResponse(summaryEvent); err != nil {
 		return nil, fmt.Errorf("failed to append summary response to context store: %w", err)
 	}
@@ -123,6 +124,7 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 }
 
 func (a *AgentLoop) compactActiveToolChainContext(ctx context.Context, originatorID, parentOriginatorID string, parentOriginatorVersion uint64, reason, activeUserRequest string) (*CompactionResult, error) {
+	activeUserRequest = StripDateStamp(activeUserRequest)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -183,7 +185,7 @@ func (a *AgentLoop) compactActiveToolChainContext(ctx context.Context, originato
 	if err := a.contextSessionStore.AppendUserMessage(llmSummaryPromptEvent); err != nil {
 		return nil, fmt.Errorf("failed to append active tool-chain summary prompt to context store: %w", err)
 	}
-	summaryEvent := newSummaryResponseEventFromPrompt(originatorID, parentOriginatorID, parentOriginatorVersion, llmSummaryPromptEvent, summaryResp)
+	summaryEvent := newSummaryResponseEventFromPrompt(originatorID, parentOriginatorID, parentOriginatorVersion, llmSummaryPromptEvent, a.dateStampedSummary(summaryResp))
 	if _, err := a.contextSessionStore.AppendAgentResponse(summaryEvent); err != nil {
 		return nil, fmt.Errorf("failed to append active tool-chain summary response to context store: %w", err)
 	}
@@ -204,6 +206,18 @@ func (a *AgentLoop) compactActiveToolChainContext(ctx context.Context, originato
 		return nil, fmt.Errorf("failed to publish active tool-chain compaction completed event: %w", err)
 	}
 	return result, nil
+}
+
+// dateStampedSummary returns the summary the model sees after compaction,
+// stamped with the current date: the summary may have dropped or garbled
+// earlier stamps. The next new message is stamped as well.
+func (a *AgentLoop) dateStampedSummary(summaryResp *llm.Response) *llm.Response {
+	if a.dates == nil || summaryResp == nil {
+		return summaryResp
+	}
+	stamped := *summaryResp
+	stamped.Message.Content = a.dates.forceStamp(stamped.Message.Content)
+	return &stamped
 }
 
 func newSummaryResponseEventFromPrompt(originatorID, parentOriginatorID string, parentOriginatorVersion uint64, promptEvent *types.Event, summaryResp *llm.Response) *types.Event {

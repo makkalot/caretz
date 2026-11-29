@@ -218,7 +218,7 @@ func (o *CLIOutput) HandleLLMUserMessageCreated(e *types.Event) error {
 		return err
 	}
 
-	payload.Message.Content = agent.StripModeNotice(payload.Message.Content)
+	payload.Message.Content = agent.StripDateStamp(agent.StripModeNotice(payload.Message.Content))
 	o.renderMessage(payload.Message)
 	return nil
 }
@@ -514,6 +514,7 @@ func (o *CLIOutput) ReplayMessages(messages []llm.Message) {
 		if messages[i].Role == llm.RoleUser {
 			messages[i].Content = agent.StripModeNotice(messages[i].Content)
 		}
+		messages[i].Content = agent.StripDateStamp(messages[i].Content)
 	}
 	if o.mode == ModeCompact {
 		o.replayCompactConversation(messages)
@@ -759,6 +760,7 @@ func (o *CLIOutput) HandleLLMToolCallResultCreated(e *types.Event) error {
 		return err
 	}
 
+	payload.Message.Content = agent.StripDateStamp(payload.Message.Content)
 	o.renderMessageWithTool(payload.Message, payload.Tool)
 	return nil
 }

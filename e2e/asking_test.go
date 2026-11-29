@@ -23,6 +23,35 @@ func TestAskingAnswersAQuestion(t *testing.T) {
 		Prompt(story.Contains("say hello"))
 }
 
+// dateStamp matches the date caretz appends to a message.
+const dateStamp = `<current_date>local: \d{4}-\d{2}-\d{2} [A-Z][a-z]+day \(UTC[+-]\d{2}:\d{2}\), utc: \d{4}-\d{2}-\d{2}</current_date>`
+
+const dateStampPattern = dateStamp + `$`
+
+func TestAskingKnowsTodaysDate(t *testing.T) {
+	s := asking.Scenario(t, "caretz tells the assistant today's date without a tool call")
+	s.Given().Model(story.Replies("Today is Sunday."))
+	s.When().Ask("what's today's date?")
+	s.Then().
+		Succeeds().
+		RequestCount(1).
+		Prompt(story.Matches(`^what's today's date\?\n\n` + dateStampPattern)).
+		Instructions(story.Contains("The latest <current_date> tag is today's date.")).
+		Stdout(story.Not(story.Contains("<current_date>")))
+}
+
+func TestAskingWithoutTodaysDate(t *testing.T) {
+	s := asking.Scenario(t, "I turn the date off for runs that must not change from day to day")
+	s.Given().
+		Config(`{"profiles": {"general": {"currentDate": false}}}`).
+		Model(story.Replies("I don't know the date."))
+	s.When().Ask("what's today's date?")
+	s.Then().
+		Succeeds().
+		Prompt(story.Equals("what's today's date?")).
+		Instructions(story.Not(story.Contains("<current_date>")))
+}
+
 func TestAskingRunsACommand(t *testing.T) {
 	s := asking.Scenario(t, "caretz runs a command to get the work done")
 	s.Given().

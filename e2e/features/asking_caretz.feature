@@ -12,6 +12,28 @@ Feature: Asking caretz
     And caretz's answer contains "Hello! How can I help?"
     And the prompt the assistant received contains "say hello"
 
+  # Test: TestAskingKnowsTodaysDate (e2e/asking_test.go)
+  Scenario: caretz tells the assistant today's date without a tool call
+    Given the assistant replies "Today is Sunday."
+    When I ask caretz "what's today's date?"
+    Then caretz finishes successfully
+    And caretz contacted the assistant once
+    And the prompt the assistant received matches the pattern "^what's today's date\\?\\n\\n<current_date>local: \\d{4}-\\d{2}-\\d{2} [A-Z][a-z]+day \\(UTC[+-]\\d{2}:\\d{2}\\), utc: \\d{4}-\\d{2}-\\d{2}</current_date>$"
+    And the instructions the assistant received contains "The latest <current_date> tag is today's date."
+    And caretz's answer does not contain "<current_date>"
+
+  # Test: TestAskingWithoutTodaysDate (e2e/asking_test.go)
+  Scenario: I turn the date off for runs that must not change from day to day
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"currentDate": false}}}
+      """
+    And the assistant replies "I don't know the date."
+    When I ask caretz "what's today's date?"
+    Then caretz finishes successfully
+    And the prompt the assistant received is "what's today's date?"
+    And the instructions the assistant received does not contain "<current_date>"
+
   # Test: TestAskingRunsACommand (e2e/asking_test.go)
   Scenario: caretz runs a command to get the work done
     Given the assistant runs:

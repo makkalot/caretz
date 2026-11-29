@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/makkalot/caretz"
+	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/lib/conversation"
 	"github.com/makkalot/caretz/lib/llm"
 	libruntime "github.com/makkalot/caretz/lib/runtime"
@@ -221,10 +223,16 @@ func TestClientStateDirRestoresConversationHistory(t *testing.T) {
 	if len(secondProvider.lastMessages) != 3 {
 		t.Fatalf("restored message count = %d, want 3", len(secondProvider.lastMessages))
 	}
-	if secondProvider.lastMessages[0].Content != "first prompt" ||
+	if agent.StripDateStamp(secondProvider.lastMessages[0].Content) != "first prompt" ||
 		secondProvider.lastMessages[1].Content != "first response" ||
-		secondProvider.lastMessages[2].Content != "second prompt" {
+		agent.StripDateStamp(secondProvider.lastMessages[2].Content) != "second prompt" {
 		t.Fatalf("restored messages = %#v", secondProvider.lastMessages)
+	}
+	// Each client opens the session afresh, so each prompt carries the date.
+	for _, i := range []int{0, 2} {
+		if !strings.Contains(secondProvider.lastMessages[i].Content, "<current_date>") {
+			t.Fatalf("message %d = %q, want a date stamp", i, secondProvider.lastMessages[i].Content)
+		}
 	}
 }
 

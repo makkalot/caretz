@@ -21,7 +21,7 @@ Put rules that apply to every request in `AGENTS.md` at the workspace root:
 Caretz includes this content in the system prompt. `--system-prompt` and
 `--system-prompt-file` replace the built-in base prompt, but discovered skills,
 `AGENTS.md`, available-tool guidance, and the working-directory section are
-still appended.
+still appended. Caretz also tells the model [today's date](current-date.md).
 
 Caretz reads one `AGENTS.md` from the workspace root. It does not currently
 merge parent or nested `AGENTS.md` files.

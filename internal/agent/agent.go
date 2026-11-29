@@ -152,6 +152,11 @@ type SessionParams struct {
 	// ChildSession marks a session run by another session. It gets no tools for
 	// managing subagents, because it cannot start any.
 	ChildSession bool
+	// DisableCurrentDate stops stamping messages with the current date, for
+	// reproducible runs.
+	DisableCurrentDate bool
+	// Now is the clock for date stamps; nil uses time.Now. Tests set it.
+	Now func() time.Time
 }
 
 func NewAgentSession(adapterType, channelId string, params SessionParams) (*AgentSession, error) {
@@ -246,6 +251,9 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 	if !disableTasks {
 		systemPrompt = systemPromptWithTaskGuidance(systemPrompt)
 	}
+	if !params.DisableCurrentDate {
+		systemPrompt = systemPromptWithDateGuidance(systemPrompt)
+	}
 	var eventsLog eventstore.Store
 	var contextStore eventstore.Store
 	if params.InMemorySessionStore {
@@ -336,6 +344,8 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 		TaskState:                  taskState,
 		TaskMutationsSinceSnapshot: mutationsSinceSnapshot,
 		DisableTasks:               disableTasks,
+		DisableCurrentDate:         params.DisableCurrentDate,
+		Now:                        params.Now,
 	})
 	loop.ownsSessionExecution = ownsSessionExecution
 
@@ -741,6 +751,8 @@ func (a *AgentSession) NewSiblingSession(channelID string) (*AgentSession, error
 		DisableContextManager: a.disableContextManager,
 		DisableTasks:          a.disableTasks,
 		PermissionTimeout:     a.permissionTimeout,
+		DisableCurrentDate:    a.disableCurrentDate,
+		Now:                   a.dates.clock(),
 	})
 	if err != nil {
 		return nil, err
@@ -803,6 +815,8 @@ func (a *AgentSession) NewChildSessionWithOptions(opts ChildSessionOptions) (*Ag
 			DisableTasks:          a.disableTasks,
 			PermissionTimeout:     a.permissionTimeout,
 			ChildSession:          true,
+			DisableCurrentDate:    a.disableCurrentDate,
+			Now:                   a.dates.clock(),
 		})
 	}
 	child, err := open()
@@ -1239,6 +1253,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 					ToolCallID: tc.ID,
 				}
 				loopGuard.afterToolResult(ctx, a, tc, contentErr, true, lastInBatch)
+				if !summary {
+					toolCallMessage.Content = a.dates.stamp(toolCallMessage.Content)
+				}
 
 				messages = append(messages, toolCallMessage)
 				if !summary {
@@ -1256,6 +1273,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 
 			a.logger.Info("%s tool %s ok %s %dB %s", modelTag, tc.Name, formatDuration(time.Since(toolStart)), len(toolCallRes.Content), toolArgSummary(tc.Arguments))
 			loopGuard.afterToolResult(ctx, a, tc, toolCallRes.Content, false, lastInBatch)
+			if !summary {
+				toolCallRes.Content = a.dates.stamp(toolCallRes.Content)
+			}
 			messages = append(messages, toolCallRes)
 			if !summary {
 				a.setActiveMessages(messages)
@@ -1590,20 +1610,19 @@ func (a *AgentSession) convertToContextEvent(e *types.Event) (*types.Event, bool
 		return nil, false, err
 	}
 
-	// A retried or restored turn must reuse the stored copy, mode notice
-	// included, so context matching by content still finds it.
+	// A retried or restored turn must reuse the stored copy exactly, mode
+	// notice and date stamp included, so context matching by content still
+	// finds it, even on a later day when a new stamp would read differently.
 	variants := modeNoticeVariants(logMessage.Content)
-	candidates := make([]*types.Event, len(variants))
-	for i, content := range variants {
-		candidates[i] = eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content})
+	stored, ok, err := a.StoredUserMessage(e.Originator.Version, StripDateStamp, variants...)
+	if err != nil {
+		a.logger.Debug("Could not read context events to find the stored copy of a restored message; stamping it with today's date instead: %v", err)
 	}
-	if index, err := a.FirstUserEventInContext(candidates...); err == nil && index >= 0 {
-		return candidates[index], true, nil
+	content := stored
+	if !ok {
+		content = a.dates.stamp(a.withModeNotice(logMessage.Content))
 	}
-	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{
-		Role:    llm.RoleUser,
-		Content: a.withModeNotice(logMessage.Content),
-	}), true, nil
+	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content}), true, nil
 }
 
 func (a *AgentSession) convertEventToLLMMessage(e *types.Event) (*llm.Message, error) {

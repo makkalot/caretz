@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	ctxstore "github.com/makkalot/caretz/internal/context"
 	"github.com/makkalot/caretz/internal/log"
@@ -51,6 +52,11 @@ type AgentLoop struct {
 
 	loopGuardMu sync.RWMutex
 	loopGuard   *loopGuardHooks
+
+	// dates stamps new messages with the current date; nil when the date is
+	// turned off.
+	dates              *dateStamper
+	disableCurrentDate bool
 }
 
 type AgentLoopParams struct {
@@ -65,10 +71,20 @@ type AgentLoopParams struct {
 	TaskState                  *tasks.State
 	TaskMutationsSinceSnapshot int
 	DisableTasks               bool
+	// DisableCurrentDate stops stamping messages with the current date.
+	DisableCurrentDate bool
+	// Now is the clock for date stamps; nil uses time.Now.
+	Now func() time.Time
 }
 
 func NewAgentLoop(params AgentLoopParams) *AgentLoop {
+	var dates *dateStamper
+	if !params.DisableCurrentDate {
+		dates = newDateStamper(params.Now)
+	}
 	return &AgentLoop{
+		dates:                      dates,
+		disableCurrentDate:         params.DisableCurrentDate,
 		systemPrompt:               params.SystemPrompt,
 		llmMessages:                cloneMessages(params.Messages),
 		llmToolDefinitions:         append([]llm.ToolDefinition(nil), params.ToolDefinitions...),
@@ -104,11 +120,13 @@ func (l *AgentLoop) IsUserEventInContext(e *types.Event) (bool, error) {
 	return l.contextSessionStore.IsUserEventInContext(e)
 }
 
-func (l *AgentLoop) FirstUserEventInContext(candidates ...*types.Event) (int, error) {
+// StoredUserMessage returns the stored copy of the user message from the log
+// event at parentVersion; see ctxstore.ContextSessionStore.StoredUserMessage.
+func (l *AgentLoop) StoredUserMessage(parentVersion uint64, normalize func(string) string, contents ...string) (string, bool, error) {
 	if l == nil || l.contextSessionStore == nil {
-		return -1, fmt.Errorf("agent loop context store is required")
+		return "", false, fmt.Errorf("agent loop context store is required")
 	}
-	return l.contextSessionStore.FirstUserEventInContext(candidates...)
+	return l.contextSessionStore.StoredUserMessage(parentVersion, normalize, contents...)
 }
 
 func (l *AgentLoop) AppendUserMessage(e *types.Event) error {
