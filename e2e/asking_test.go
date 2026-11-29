@@ -23,7 +23,10 @@ func TestAskingAnswersAQuestion(t *testing.T) {
 		Prompt(story.Contains("say hello"))
 }
 
-const dateStampPattern = `<current_date>local: \d{4}-\d{2}-\d{2} [A-Z][a-z]+day \(UTC[+-]\d{2}:\d{2}\), utc: \d{4}-\d{2}-\d{2}</current_date>$`
+// dateStamp matches the date caretz appends to a message.
+const dateStamp = `<current_date>local: \d{4}-\d{2}-\d{2} [A-Z][a-z]+day \(UTC[+-]\d{2}:\d{2}\), utc: \d{4}-\d{2}-\d{2}</current_date>`
+
+const dateStampPattern = dateStamp + `$`
 
 func TestAskingKnowsTodaysDate(t *testing.T) {
 	s := asking.Scenario(t, "caretz tells the assistant today's date without a tool call")

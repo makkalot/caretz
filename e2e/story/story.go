@@ -134,6 +134,13 @@ func Replies(text string) Part {
 	return Part{text: text, verb: fmt.Sprintf("replies %q", text)}
 }
 
+// Summarizes is the summary the assistant writes when caretz compacts the
+// conversation. Script it right after the reply to the prompt given to
+// When().ContinueAndCompact.
+func Summarizes(text string) Part {
+	return Part{text: text, verb: fmt.Sprintf("summarizes the conversation as %q", text)}
+}
+
 // As attributes a reply to a subagent, for scripting the turns a child agent
 // takes after Delegates: `the "reviewer" agent replies "..."`.
 func (p Part) As(agent string) Part {
@@ -422,6 +429,35 @@ func (w *When) Continue(prompt string, flags ...string) *When {
 	w.s.record(phaseWhen, text, nil)
 	args := append([]string{"-s", w.s.lastSession(), "-p", prompt}, w.s.expandAll(flags)...)
 	w.s.Res = w.s.Env.Run(args...)
+	return w
+}
+
+// compactFlags shrink the context window so far that caretz compacts the
+// conversation right after its reply: only the newest messages fit in the
+// part of the window kept verbatim, so everything older gets summarized.
+var compactFlags = []string{
+	"--context-window", "2000",
+	"--reserved-tokens", "100",
+	"--keep-recent-tokens", "1",
+	"--summary-tokens", "100",
+}
+
+// ContinueAndCompact resumes the previous session like Continue, with a
+// context window so small that caretz compacts the conversation after
+// answering. Script two replies for it: the answer, then Summarizes. It fails
+// unless caretz asked the assistant for a summary.
+func (w *When) ContinueAndCompact(prompt string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I continue that session with %q and caretz compacts the conversation", prompt), nil)
+	before := len(w.s.LLM.Requests())
+	args := append([]string{"-s", w.s.lastSession(), "-p", prompt}, compactFlags...)
+	w.s.Res = w.s.Env.Run(args...)
+	for _, req := range w.s.LLM.Requests()[before:] {
+		if strings.HasPrefix(req.LastUserMessage().Content, "<conversation>") {
+			return w
+		}
+	}
+	w.s.t.Fatalf("story: caretz did not compact the conversation\n%s", w.s.Res.Dump())
 	return w
 }
 

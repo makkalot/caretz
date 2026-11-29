@@ -349,7 +349,7 @@ func TestDateStampOffChangesNothing(t *testing.T) {
 	}
 }
 
-func TestStoredDateStampedUserContentMatchesRetryOnALaterDay(t *testing.T) {
+func TestStoredUserMessageMatchesStampedRetryOnALaterDay(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, 11, 29, 10, 0, 0, 0, pacific)}
 	session := newDateTestSession(t, &dateRecordingProvider{}, clock, nil)
 	stored := "retry me\n\n" + stampFor(clock.now())
@@ -358,11 +358,28 @@ func TestStoredDateStampedUserContentMatchesRetryOnALaterDay(t *testing.T) {
 	}
 	clock.set(time.Date(2026, 11, 30, 10, 0, 0, 0, pacific))
 
-	if got, ok := session.storedDateStampedUserContent(modeNoticeVariants("retry me"), 7); !ok || got != stored {
-		t.Fatalf("stored copy = %q, %v; want %q", got, ok, stored)
+	got, ok, err := session.StoredUserMessage(7, StripDateStamp, modeNoticeVariants("retry me")...)
+	if err != nil || !ok || got != stored {
+		t.Fatalf("stored copy = %q, %v, %v; want %q", got, ok, err, stored)
 	}
-	if _, ok := session.storedDateStampedUserContent(modeNoticeVariants("retry me"), 8); ok {
+	if _, ok, _ := session.StoredUserMessage(8, StripDateStamp, modeNoticeVariants("retry me")...); ok {
 		t.Fatal("matched a message from another user event")
+	}
+
+	// Retrying that turn reuses the stored copy with yesterday's stamp, not a
+	// fresh one, so the context still recognizes it.
+	logEvent := eventing.NewLogMessage("dates", "retry me")
+	logEvent.Originator.Version = 7
+	retry, converted, err := session.convertToContextEvent(logEvent)
+	if err != nil || !converted {
+		t.Fatalf("convertToContextEvent() = %v, %v", converted, err)
+	}
+	msg, err := eventing.EventToLLMMessage(retry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Content != stored {
+		t.Fatalf("retried message = %q, want the stored copy %q", msg.Content, stored)
 	}
 }
 

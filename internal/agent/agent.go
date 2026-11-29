@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -752,7 +751,7 @@ func (a *AgentSession) NewSiblingSession(channelID string) (*AgentSession, error
 		DisableContextManager: a.disableContextManager,
 		DisableTasks:          a.disableTasks,
 		PermissionTimeout:     a.permissionTimeout,
-		DisableCurrentDate:    a.dates == nil,
+		DisableCurrentDate:    a.disableCurrentDate,
 		Now:                   a.dates.clock(),
 	})
 	if err != nil {
@@ -816,7 +815,7 @@ func (a *AgentSession) NewChildSessionWithOptions(opts ChildSessionOptions) (*Ag
 			DisableTasks:          a.disableTasks,
 			PermissionTimeout:     a.permissionTimeout,
 			ChildSession:          true,
-			DisableCurrentDate:    a.dates == nil,
+			DisableCurrentDate:    a.disableCurrentDate,
 			Now:                   a.dates.clock(),
 		})
 	}
@@ -1611,50 +1610,19 @@ func (a *AgentSession) convertToContextEvent(e *types.Event) (*types.Event, bool
 		return nil, false, err
 	}
 
-	// A retried or restored turn must reuse the stored copy, mode notice
-	// included, so context matching by content still finds it.
+	// A retried or restored turn must reuse the stored copy exactly, mode
+	// notice and date stamp included, so context matching by content still
+	// finds it, even on a later day when a new stamp would read differently.
 	variants := modeNoticeVariants(logMessage.Content)
-	candidates := make([]*types.Event, len(variants))
-	for i, content := range variants {
-		candidates[i] = eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content})
-	}
-	if index, err := a.FirstUserEventInContext(candidates...); err == nil && index >= 0 {
-		return candidates[index], true, nil
-	}
-	if stored, ok := a.storedDateStampedUserContent(variants, e.Originator.Version); ok {
-		return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: stored}), true, nil
-	}
-	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{
-		Role:    llm.RoleUser,
-		Content: a.dates.stamp(a.withModeNotice(logMessage.Content)),
-	}), true, nil
-}
-
-// storedDateStampedUserContent finds the stored copy of a user message that
-// was saved with a date stamp, so a retried or restored turn reuses it even
-// on a later day, when a new stamp would read differently.
-func (a *AgentSession) storedDateStampedUserContent(variants []string, parentVersion uint64) (string, bool) {
-	events, err := a.contextSessionStore.GetAllContextEvents(a.channelId)
+	stored, ok, err := a.StoredUserMessage(e.Originator.Version, StripDateStamp, variants...)
 	if err != nil {
-		return "", false
+		a.logger.Debug("Could not read context events to find the stored copy of a restored message; stamping it with today's date instead: %v", err)
 	}
-	for _, ce := range events {
-		if ce.EventType != eventing.LLMUserMessageCreated {
-			continue
-		}
-		var payload eventing.LLMUserMessage
-		if err := json.Unmarshal([]byte(ce.Payload), &payload); err != nil || payload.ParentOriginatorVersion != parentVersion {
-			continue
-		}
-		content := payload.Message.Content
-		if !strings.Contains(content, "<current_date>") {
-			continue
-		}
-		if slices.Contains(variants, StripDateStamp(content)) {
-			return content, true
-		}
+	content := stored
+	if !ok {
+		content = a.dates.stamp(a.withModeNotice(logMessage.Content))
 	}
-	return "", false
+	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content}), true, nil
 }
 
 func (a *AgentSession) convertEventToLLMMessage(e *types.Event) (*llm.Message, error) {

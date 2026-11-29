@@ -55,7 +55,8 @@ type AgentLoop struct {
 
 	// dates stamps new messages with the current date; nil when the date is
 	// turned off.
-	dates *dateStamper
+	dates              *dateStamper
+	disableCurrentDate bool
 }
 
 type AgentLoopParams struct {
@@ -83,6 +84,7 @@ func NewAgentLoop(params AgentLoopParams) *AgentLoop {
 	}
 	return &AgentLoop{
 		dates:                      dates,
+		disableCurrentDate:         params.DisableCurrentDate,
 		systemPrompt:               params.SystemPrompt,
 		llmMessages:                cloneMessages(params.Messages),
 		llmToolDefinitions:         append([]llm.ToolDefinition(nil), params.ToolDefinitions...),
@@ -118,11 +120,13 @@ func (l *AgentLoop) IsUserEventInContext(e *types.Event) (bool, error) {
 	return l.contextSessionStore.IsUserEventInContext(e)
 }
 
-func (l *AgentLoop) FirstUserEventInContext(candidates ...*types.Event) (int, error) {
+// StoredUserMessage returns the stored copy of the user message from the log
+// event at parentVersion; see ctxstore.ContextSessionStore.StoredUserMessage.
+func (l *AgentLoop) StoredUserMessage(parentVersion uint64, normalize func(string) string, contents ...string) (string, bool, error) {
 	if l == nil || l.contextSessionStore == nil {
-		return -1, fmt.Errorf("agent loop context store is required")
+		return "", false, fmt.Errorf("agent loop context store is required")
 	}
-	return l.contextSessionStore.FirstUserEventInContext(candidates...)
+	return l.contextSessionStore.StoredUserMessage(parentVersion, normalize, contents...)
 }
 
 func (l *AgentLoop) AppendUserMessage(e *types.Event) error {
