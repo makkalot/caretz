@@ -53,6 +53,7 @@ type Runtime struct {
 	Incognito          bool
 	PlanMode           bool
 	DisableTasks       bool
+	DisableCurrentDate bool
 	LoopGuard          loopguard.Config
 	StartupResources   startupResources
 	Profile            config.Profile
@@ -422,6 +423,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, agentsDirs...)
 	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath)}
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)
+	disableCurrentDate := profile.CurrentDate != nil && !*profile.CurrentDate
 	guardFlags := loopGuardFlags{Mode: baseFlags.LoopGuard, Model: baseFlags.LoopGuardModel, Reasoning: baseFlags.LoopGuardReasoning}
 	if baseFlags.Changed["loop-guard-check-every"] {
 		guardFlags.CheckEvery = &baseFlags.LoopGuardCheckEvery
@@ -634,16 +636,17 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 			ReadOnlyPaths:       sandboxSettings.ReadOnlyPaths,
 			Env:                 sandboxSettings.Environment,
 		},
-		State:             caretz.StateOptions{Dir: stateDir},
-		Logger:            logger,
-		TavilyAPIKey:      tavilyAPIKey,
-		BraveSearchAPIKey: braveSearchAPIKey,
-		ToolsConfig:       caretz.ToolOptions(profile.ToolConfig),
-		EnabledTools:      profileToolMap(profile.Tools, baseFlags.EnabledTools, baseFlags.Changed["tools"]),
-		DisabledTools:     toolNameMap(resolvedList(profile.DisabledTools, baseFlags.DisabledTools, baseFlags.Changed["disable-tool"])),
-		AgentsDirs:        agentsDirs,
-		AllowedAgents:     resourceNameMap(profile.Agents),
-		DisableTasks:      disableTasks,
+		State:              caretz.StateOptions{Dir: stateDir},
+		Logger:             logger,
+		TavilyAPIKey:       tavilyAPIKey,
+		BraveSearchAPIKey:  braveSearchAPIKey,
+		ToolsConfig:        caretz.ToolOptions(profile.ToolConfig),
+		EnabledTools:       profileToolMap(profile.Tools, baseFlags.EnabledTools, baseFlags.Changed["tools"]),
+		DisabledTools:      toolNameMap(resolvedList(profile.DisabledTools, baseFlags.DisabledTools, baseFlags.Changed["disable-tool"])),
+		AgentsDirs:         agentsDirs,
+		AllowedAgents:      resourceNameMap(profile.Agents),
+		DisableTasks:       disableTasks,
+		DisableCurrentDate: disableCurrentDate,
 		SubagentModelResolver: publicSubagentModelResolver{inner: subagentModelResolver{
 			fileConfig:     fileConfig,
 			policyFor:      fileConfig.PolicyForWorkspace,
@@ -680,6 +683,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Incognito:          baseFlags.Incognito,
 		PlanMode:           baseFlags.PlanMode,
 		DisableTasks:       disableTasks,
+		DisableCurrentDate: disableCurrentDate,
 		LoopGuard:          loopGuard,
 		StartupResources:   startupResources,
 		Profile:            profile,

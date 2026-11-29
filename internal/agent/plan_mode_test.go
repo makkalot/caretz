@@ -46,7 +46,7 @@ func TestPlanModeToggleNotifiesModelOnNextUserMessageOnly(t *testing.T) {
 
 	want := []string{"look around", "plan the change\n\n" + planModeNotice, "refine it", "implement it\n\n" + buildModeNotice}
 	for i, content := range want {
-		if provider.lastUser[i] != content {
+		if StripDateStamp(provider.lastUser[i]) != content {
 			t.Fatalf("message %d = %q, want %q", i, provider.lastUser[i], content)
 		}
 	}

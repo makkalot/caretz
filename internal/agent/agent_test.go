@@ -436,8 +436,8 @@ func TestNewAgentSessionComposesAgentLoop(t *testing.T) {
 	if session.Model() != "mock-model" {
 		t.Fatalf("Model() = %q, want mock-model", session.Model())
 	}
-	if session.systemPrompt != "system\n\n"+taskSystemGuidance {
-		t.Fatalf("loop systemPrompt = %q, want task guidance appended", session.systemPrompt)
+	if session.systemPrompt != "system\n\n"+taskSystemGuidance+"\n\n"+dateStampGuidance {
+		t.Fatalf("loop systemPrompt = %q, want task and date guidance appended", session.systemPrompt)
 	}
 }
 
@@ -1566,8 +1566,8 @@ func TestAgentSession_MinimalCustomPromptAndAllowlistedTools(t *testing.T) {
 		t.Fatalf("provider requests = %d, want 1", len(provider.requests))
 	}
 	request := provider.requests[0]
-	if request.SystemPrompt != "custom minimal prompt" {
-		t.Fatalf("system prompt = %q, want custom prompt", request.SystemPrompt)
+	if request.SystemPrompt != "custom minimal prompt\n\n"+dateStampGuidance {
+		t.Fatalf("system prompt = %q, want custom prompt with date guidance", request.SystemPrompt)
 	}
 	if strings.Contains(request.SystemPrompt, "Task guidance:") {
 		t.Fatalf("system prompt included task guidance:\n%s", request.SystemPrompt)
@@ -3892,7 +3892,7 @@ func TestAgentSession_NormalContextSizeErrorCompactsAndRetries(t *testing.T) {
 		if strings.Contains(msg.Content, "<summary>") && strings.Contains(msg.Content, summary) {
 			summaryCount++
 		}
-		if msg.Role == llm.RoleUser && msg.Content == pendingPrompt {
+		if msg.Role == llm.RoleUser && StripDateStamp(msg.Content) == pendingPrompt {
 			pendingCount++
 		}
 	}
@@ -3933,7 +3933,7 @@ func TestAgentSession_ContextSizeRetryTrimsUnsummarizableActiveToolTurn(t *testi
 		t.Fatalf("normal calls = %d, want initial, failed oversized request, and trimmed retry", len(provider.normalMessages))
 	}
 	retryMessages := provider.normalMessages[2]
-	if len(retryMessages) != 1 || retryMessages[0].Role != llm.RoleUser || retryMessages[0].Content != "build the extension" {
+	if len(retryMessages) != 1 || retryMessages[0].Role != llm.RoleUser || StripDateStamp(retryMessages[0].Content) != "build the extension" {
 		t.Fatalf("retry should keep only the active user request after trimming tool turn, got %#v", retryMessages)
 	}
 	for _, msg := range retryMessages {
@@ -3966,7 +3966,7 @@ func TestAgentSession_ContextSizeRecoveryResetsAfterSuccessfulToolResponse(t *te
 		t.Fatalf("normal calls = %d, want initial requests, first trimmed retry, second failed request, and final active-compacted retry", len(provider.normalMessages))
 	}
 	firstRetry := provider.normalMessages[2]
-	if len(firstRetry) != 1 || firstRetry[0].Role != llm.RoleUser || firstRetry[0].Content != "build the extension" {
+	if len(firstRetry) != 1 || firstRetry[0].Role != llm.RoleUser || StripDateStamp(firstRetry[0].Content) != "build the extension" {
 		t.Fatalf("first retry should keep only active user request after emergency trim, got %#v", firstRetry)
 	}
 	if len(provider.summaryPrompts) != 1 {
@@ -4099,7 +4099,7 @@ func TestAgentSession_Compaction_PersistsOversizedSummaryWithoutCompression(t *t
 	if len(summaries) != 1 {
 		t.Fatalf("summary event count = %d, want 1", len(summaries))
 	}
-	if summaries[0].Content != oversizedSummary {
+	if StripDateStamp(summaries[0].Content) != oversizedSummary {
 		t.Fatalf("persisted summary = %q, want original summary %q", summaries[0].Content, oversizedSummary)
 	}
 }
@@ -4411,7 +4411,7 @@ func TestAgentSession_Compaction_PreflightCompactsBeforeNormalRequest(t *testing
 	if len(normalMessages) >= 18 {
 		t.Fatalf("expected normal request to use compacted context, got %d messages", len(normalMessages))
 	}
-	if normalMessages[len(normalMessages)-1].Content != "new prompt after large history" {
+	if StripDateStamp(normalMessages[len(normalMessages)-1].Content) != "new prompt after large history" {
 		t.Fatalf("expected new prompt to be sent once at the end, got %q", normalMessages[len(normalMessages)-1].Content)
 	}
 }
@@ -4497,7 +4497,7 @@ func TestAgentSession_Compaction_PreflightRetryPreservesSummary(t *testing.T) {
 		if strings.Contains(msg.Content, "<summary>") && strings.Contains(msg.Content, summary) {
 			summaryCount++
 		}
-		if msg.Role == llm.RoleUser && msg.Content == pendingPrompt {
+		if msg.Role == llm.RoleUser && StripDateStamp(msg.Content) == pendingPrompt {
 			pendingCount++
 		}
 	}

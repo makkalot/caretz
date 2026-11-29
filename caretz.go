@@ -131,6 +131,7 @@ type ClientOptions struct {
 	AgentsDirs            []string
 	AllowedAgents         map[string]bool
 	DisableTasks          bool
+	DisableCurrentDate    bool
 	SubagentModelResolver SubagentModelResolver
 }
 
@@ -157,6 +158,7 @@ type Client struct {
 	agentsDirs    []string
 	allowedAgents map[string]bool
 	disableTasks  bool
+	disableDate   bool
 	resolver      SubagentModelResolver
 
 	mu       sync.Mutex
@@ -320,6 +322,7 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 		agentsDirs:    append([]string(nil), opts.AgentsDirs...),
 		allowedAgents: cloneBoolMap(opts.AllowedAgents),
 		disableTasks:  opts.DisableTasks,
+		disableDate:   opts.DisableCurrentDate,
 		resolver:      opts.SubagentModelResolver,
 		sessions:      map[string]*Session{},
 	}, nil
@@ -388,6 +391,7 @@ func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
 		SummaryTokens:        model.SummaryTokens,
 		InMemorySessionStore: c.inMemory,
 		DisableTasks:         c.disableTasks,
+		DisableCurrentDate:   c.disableDate,
 		PermissionTimeout:    opts.PermissionTimeout,
 	})
 	if err != nil {

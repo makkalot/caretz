@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	ctxstore "github.com/makkalot/caretz/internal/context"
 	"github.com/makkalot/caretz/internal/log"
@@ -51,6 +52,10 @@ type AgentLoop struct {
 
 	loopGuardMu sync.RWMutex
 	loopGuard   *loopGuardHooks
+
+	// dates stamps new messages with the current date; nil when the date is
+	// turned off.
+	dates *dateStamper
 }
 
 type AgentLoopParams struct {
@@ -65,10 +70,19 @@ type AgentLoopParams struct {
 	TaskState                  *tasks.State
 	TaskMutationsSinceSnapshot int
 	DisableTasks               bool
+	// DisableCurrentDate stops stamping messages with the current date.
+	DisableCurrentDate bool
+	// Now is the clock for date stamps; nil uses time.Now.
+	Now func() time.Time
 }
 
 func NewAgentLoop(params AgentLoopParams) *AgentLoop {
+	var dates *dateStamper
+	if !params.DisableCurrentDate {
+		dates = newDateStamper(params.Now)
+	}
 	return &AgentLoop{
+		dates:                      dates,
 		systemPrompt:               params.SystemPrompt,
 		llmMessages:                cloneMessages(params.Messages),
 		llmToolDefinitions:         append([]llm.ToolDefinition(nil), params.ToolDefinitions...),

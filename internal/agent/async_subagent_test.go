@@ -126,7 +126,7 @@ func TestAsyncSubagentDoesNotBlockUserTurns(t *testing.T) {
 	close(release)
 	awaitAsyncResult(t, completed, "succeeded")
 	messages := session.GetContextMessages()
-	if len(messages) != 4 || messages[0].Content != "hello during background work" || messages[1].Content != "parent reply" || !strings.Contains(messages[2].Content, "child result") || messages[3].Content != "parent reply" {
+	if len(messages) != 4 || StripDateStamp(messages[0].Content) != "hello during background work" || messages[1].Content != "parent reply" || !strings.Contains(messages[2].Content, "child result") || messages[3].Content != "parent reply" {
 		t.Fatalf("parent conversation = %+v", messages)
 	}
 }

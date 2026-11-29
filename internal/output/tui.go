@@ -139,6 +139,7 @@ func (o *TUIOutput) HandleLLMToolCallResultCreated(e *types.Event) error {
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return fmt.Errorf("failed to unmarshal LLMToolCallResult: %w", err)
 	}
+	payload.Message.Content = agent.StripDateStamp(payload.Message.Content)
 	o.send(TUIToolResult{Payload: payload})
 	return nil
 }

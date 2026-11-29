@@ -110,7 +110,7 @@ func TestCancellationAfterUserAuditPersistsInterruption(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 	messages := session.GetContextMessages()
-	if len(messages) != 2 || messages[0].Content != "stop before preflight" || !strings.Contains(messages[1].Content, "stopped by the user") {
+	if len(messages) != 2 || StripDateStamp(messages[0].Content) != "stop before preflight" || !strings.Contains(messages[1].Content, "stopped by the user") {
 		t.Fatalf("messages = %+v", messages)
 	}
 }
@@ -299,7 +299,7 @@ func TestCancellationDuringPreflightPersistsUserAndInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	messages := session.GetContextMessages()
-	if len(messages) != 2 || messages[0].Content != "cancel during compaction" || !strings.Contains(messages[1].Content, "stopped by the user") {
+	if len(messages) != 2 || StripDateStamp(messages[0].Content) != "cancel during compaction" || !strings.Contains(messages[1].Content, "stopped by the user") {
 		t.Fatalf("messages = %+v", messages)
 	}
 	stored, err := session.contextManager.RestoreContext(session.ChannelID())
