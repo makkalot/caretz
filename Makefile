@@ -27,7 +27,7 @@ VFLAG := $(if $(V),-$(V),)
 .PHONY: help setup tidy ci doccheck build build-bench run test test-bench test-bench-daily perf perf-compare fmt vet golangci-lint lint site-build site-serve clean install submit \
 	worktree worktree-from-branch worktree-from-remote \
 	build-linux-amd64 build-linux-arm64 build-jetson build-all run-linux test-linux test-docker \
-	test-sandbox-linux test-sandbox-darwin test-e2e test-e2e-linux e2e-features test-skills-e2e test-compaction-e2e
+	test-sandbox-linux test-sandbox-darwin test-e2e test-e2e-linux e2e-features test-skills-e2e
 
 ## help: Show this help message (default)
 help:
@@ -241,7 +241,3 @@ test-e2e-linux:
 ## test-skills-e2e: Run end-to-end skills validation
 test-skills-e2e: build
 	bash scripts/test-skills-e2e.sh
-
-## test-compaction-e2e: Run end-to-end compaction validation
-test-compaction-e2e: build
-	bash scripts/test-compaction-e2e.sh

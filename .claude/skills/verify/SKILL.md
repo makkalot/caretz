@@ -20,7 +20,6 @@ untracked) and runs only the checks they trigger:
 | `bench/**` | `make test-bench` |
 | `internal/sandbox/**` | sandbox integration tests on this OS |
 | `*.md`, `docs/**`, `site/**` | `make doccheck` |
-| compaction / context code | `make test-compaction-e2e` (real model, skipped if none configured) |
 | `internal/skills/**` | `make test-skills-e2e` (real model, skipped if none configured) |
 
 Pass `--all` to run everything regardless of the diff.

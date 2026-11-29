@@ -452,13 +452,21 @@ func (w *When) ContinueAndCompact(prompt string) *When {
 	before := len(w.s.LLM.Requests())
 	args := append([]string{"-s", w.s.lastSession(), "-p", prompt}, compactFlags...)
 	w.s.Res = w.s.Env.Run(args...)
-	for _, req := range w.s.LLM.Requests()[before:] {
+	if !w.s.askedForSummary(before) {
+		w.s.t.Fatalf("story: caretz did not compact the conversation\n%s", w.s.Res.Dump())
+	}
+	return w
+}
+
+// askedForSummary reports whether any request from index from on asked the
+// assistant to summarize the conversation, which is how caretz compacts it.
+func (s *Story) askedForSummary(from int) bool {
+	for _, req := range s.LLM.Requests()[from:] {
 		if strings.HasPrefix(req.LastUserMessage().Content, "<conversation>") {
-			return w
+			return true
 		}
 	}
-	w.s.t.Fatalf("story: caretz did not compact the conversation\n%s", w.s.Res.Dump())
-	return w
+	return false
 }
 
 // lastSession returns the ID of the most recently written prompt-mode
@@ -660,6 +668,17 @@ func (th *Then) Conversation(m Matcher) *Then {
 		}
 	}
 	th.assert("the conversation the assistant received", b.String(), m)
+	return th
+}
+
+// Compacted fails unless caretz compacted the conversation in any run of the
+// scenario, by asking the assistant for a summary.
+func (th *Then) Compacted() *Then {
+	th.s.t.Helper()
+	th.s.record(phaseThen, "caretz compacted the conversation", nil)
+	if !th.s.askedForSummary(0) {
+		th.s.t.Fatalf("caretz never asked the assistant to summarize the conversation\n%s", th.s.Res.Dump())
+	}
 	return th
 }
 

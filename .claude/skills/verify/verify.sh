@@ -117,11 +117,7 @@ if has '\.md$|^docs/|^site/|^\.doccheck/'; then
 fi
 
 # --- Real-model e2e (local only, needs a provider) ---------------------------
-if has '^internal/(context|agent)/compaction|^internal/slashcmd/(goal_)?compact'; then
-  if has_model; then run compaction-e2e make -s test-compaction-e2e
-  else skip compaction-e2e "no model configured"; fi
-fi
-
+# Compaction is covered by the fake-LLM e2e scenarios (e2e/compaction_test.go).
 if has '^internal/skills/'; then
   if has_model; then run skills-e2e make -s test-skills-e2e
   else skip skills-e2e "no model configured"; fi
