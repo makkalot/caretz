@@ -73,14 +73,18 @@ func FormatReadOutput(content []byte, filePath string, offset, limit int) string
 		lines = lines[:len(lines)-1]
 	}
 
-	if offset <= 0 {
+	totalLines := len(lines)
+
+	// A negative offset counts back from the end: -20 is the last 20 lines.
+	if offset < 0 {
+		offset = max(totalLines+offset+1, 1)
+	}
+	if offset == 0 {
 		offset = 1
 	}
 	if limit <= 0 {
 		limit = DefaultReadLimit
 	}
-
-	totalLines := len(lines)
 
 	startIdx := offset - 1
 	if startIdx > totalLines {
@@ -132,6 +136,9 @@ func (r *Registry) handleReadToolCall(ctx context.Context, readTool llm.ToolCall
 
 	r.logDebug("Read tool called: %s (offset=%d, limit=%d)", args.FilePath, args.Offset, args.Limit)
 	r.logDebug("Read arguments: %s", readTool.Arguments)
+	if strings.TrimSpace(args.FilePath) == "" {
+		return llm.Message{}, withUnexpectedArgs(readTool, &args, fmt.Errorf("file_path is required"))
+	}
 
 	filePath, cwd, err := r.resolveWorkspacePath(args.FilePath)
 	if err != nil {
@@ -145,27 +152,14 @@ func (r *Registry) handleReadToolCall(ctx context.Context, readTool llm.ToolCall
 
 	res, err := os.ReadFile(filePath)
 	if err != nil {
-		return llm.Message{}, fmt.Errorf("reading the file failed")
+		return llm.Message{}, r.readFileError(err, args.FilePath, filePath, cwd)
 	}
 	if IsBinaryContent(res, args.FilePath) {
 		r.logDebug("Read tool skipped binary contents for %s: %d bytes", filePath, len(res))
 		return llm.Message{Role: llm.RoleTool, Content: FormatBinaryReadOutput(res, args.FilePath), ToolCallID: readTool.ID}, nil
 	}
 
-	totalLines := len(strings.Split(string(res), "\n"))
-	offset := args.Offset
-	limit := args.Limit
-	if offset <= 0 {
-		offset = 1
-	}
-	if limit <= 0 {
-		limit = DefaultReadLimit
-	}
-	endLine := offset - 1 + limit
-	if endLine > totalLines {
-		endLine = totalLines
-	}
-	r.logDebug("Read tool completed for %s: lines %d-%d of %d, %d bytes", filePath, offset, endLine, totalLines, len(res))
 	output := FormatReadOutput(res, args.FilePath, args.Offset, args.Limit)
+	r.logDebug("Read tool completed for %s (offset=%d, limit=%d): %d bytes", filePath, args.Offset, args.Limit, len(res))
 	return llm.Message{Role: llm.RoleTool, Content: output, ToolCallID: readTool.ID}, nil
 }

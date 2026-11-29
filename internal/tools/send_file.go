@@ -58,7 +58,7 @@ func (r *Registry) handleSendFileToolCall(ctx context.Context, sendFileTool llm.
 		return llm.Message{}, fmt.Errorf("invalid arguments: %w", err)
 	}
 	if strings.TrimSpace(args.FilePath) == "" {
-		return llm.Message{}, fmt.Errorf("file_path is required")
+		return llm.Message{}, withUnexpectedArgs(sendFileTool, &args, fmt.Errorf("file_path is required"))
 	}
 	if r == nil || r.FileSender == nil {
 		return llm.Message{}, fmt.Errorf("file sender is not configured")

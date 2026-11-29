@@ -1075,6 +1075,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		}
 		contextSizeRecoveries = 0
 		result = normalizeLLMResponse(result)
+		a.resolveToolCallNames(&result)
 		speed := result.Speed()
 		a.logger.Info("%s #%d ← %s prompt=%d completion=%d reasoning=%d tok/s=%.1f ttft=%dms %s", requestKind, iteration, formatDuration(time.Since(requestStart)),
 			result.Usage.PromptTokens, result.Usage.CompletionTokens, result.Usage.ReasoningTokens, speed.TokensPerSecond, speed.TTFTMs, describeResponse(result))
@@ -1175,7 +1176,11 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 					// returns calls doesn't get them run.
 					err = errors.New("not run: the loop guard ended tool use for this turn; reply with your final answer")
 				} else if !summary && a.toolRegistry != nil && !a.toolRegistry.IsToolEnabled(tc.Name) {
-					err = fmt.Errorf("tool %s is disabled", tc.Name)
+					offered := toolDefs
+					if len(offered) == 0 {
+						offered = a.llmToolDefinitions
+					}
+					err = a.toolRegistry.UnavailableToolError(tc.Name, offered)
 				} else if !summary && tc.Name == updateTasksToolName {
 					toolCallRes, err = a.handleUpdateTasksToolCall(originatorID, parentOriginatorID, parentOriginatorVersion, tc)
 				} else if !summary && tc.Name == listTasksToolName {
@@ -1531,6 +1536,28 @@ func normalizeLLMResponse(resp llm.Response) llm.Response {
 		resp.ToolCalls = append([]llm.ToolCall{}, resp.Message.ToolCalls...)
 	}
 	return resp
+}
+
+// resolveToolCallNames rewrites near-miss tool names ("bash", "web_search")
+// to the registered names before the response is saved, so the history,
+// the UI and permission prompts all see the tool that actually runs, and
+// the model sees the correct spelling on its next turn.
+func (a *AgentLoop) resolveToolCallNames(resp *llm.Response) {
+	if a.toolRegistry == nil {
+		return
+	}
+	resolve := func(calls []llm.ToolCall) {
+		for i := range calls {
+			name, ok := a.toolRegistry.ResolveToolName(calls[i].Name)
+			if !ok || name == calls[i].Name {
+				continue
+			}
+			a.logger.Debug("Resolved tool name %q to %q", calls[i].Name, name)
+			calls[i].Name = name
+		}
+	}
+	resolve(resp.ToolCalls)
+	resolve(resp.Message.ToolCalls)
 }
 
 func isEmptyLLMResponse(resp llm.Response) bool {

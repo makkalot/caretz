@@ -21,7 +21,7 @@ func (r *Registry) handleWriteToolCall(ctx context.Context, writeTool llm.ToolCa
 	}
 
 	if args.FilePath == "" {
-		return llm.Message{}, fmt.Errorf("file_path is required")
+		return llm.Message{}, withUnexpectedArgs(writeTool, &args, fmt.Errorf("file_path is required"))
 	}
 
 	filePath, cwd, err := r.resolveWorkspacePath(args.FilePath)

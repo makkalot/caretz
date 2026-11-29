@@ -17,6 +17,8 @@ make run PROMPT="hello" V=vv    # Run with debug-level logging
 make test         # Run all tests
 make test-sandbox-darwin  # Run sandbox tests with native macOS integration
 make test-sandbox-linux   # Run sandbox tests with Linux integration in Docker
+make perf         # Run Go micro-benchmarks (PERF_PATTERN=regexp to filter)
+make perf-compare # Compare benchmarks against main (PERF_BASE=ref) with benchstat
 make lint         # Run gofmt + go vet + golangci-lint
 make doccheck     # Verify documentation examples, CLI/config references, links, and Hugo
 make install      # Build and install to ~/bin/caretz

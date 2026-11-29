@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -56,7 +57,7 @@ func FindEditMatch(content string, oldText string) (int, int, error) {
 	normOld := NormalizeText(oldText)
 	normIdx := strings.Index(normContent, normOld)
 	if normIdx < 0 {
-		return 0, 0, fmt.Errorf("not found in file")
+		return 0, 0, errEditNotFound
 	}
 	if strings.Count(normContent, normOld) > 1 {
 		return 0, 0, fmt.Errorf("matches multiple locations (after normalization); make it more specific")
@@ -116,6 +117,9 @@ func ApplyEdits(content string, edits []EditEntry) (string, error) {
 
 	for i, edit := range edits {
 		start, end, err := FindEditMatch(content, edit.OldText)
+		if errors.Is(err, errEditNotFound) {
+			err = editMissError(content, edit)
+		}
 		if err != nil {
 			return "", fmt.Errorf("edit %d: %w", i+1, err)
 		}
@@ -205,8 +209,11 @@ func (r *Registry) handleEditToolCall(ctx context.Context, editTool llm.ToolCall
 		return llm.Message{}, fmt.Errorf("invalid arguments: %w", err)
 	}
 
+	if strings.TrimSpace(args.FilePath) == "" {
+		return llm.Message{}, withUnexpectedArgs(editTool, &args, fmt.Errorf("file_path is required"))
+	}
 	if len(args.Edits) == 0 {
-		return llm.Message{}, fmt.Errorf("edits array is empty")
+		return llm.Message{}, withUnexpectedArgs(editTool, &args, fmt.Errorf("edits array is empty"))
 	}
 
 	r.logDebug("Edit tool called: %s (%d edits)", args.FilePath, len(args.Edits))

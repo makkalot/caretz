@@ -24,7 +24,7 @@ PROMPT ?=
 V ?=
 VFLAG := $(if $(V),-$(V),)
 
-.PHONY: help setup tidy ci doccheck build build-bench run test test-bench test-bench-daily fmt vet golangci-lint lint site-build site-serve clean install submit \
+.PHONY: help setup tidy ci doccheck build build-bench run test test-bench test-bench-daily perf perf-compare fmt vet golangci-lint lint site-build site-serve clean install submit \
 	worktree worktree-from-branch worktree-from-remote \
 	build-linux-amd64 build-linux-arm64 build-jetson build-all run-linux test-linux test-docker \
 	test-sandbox-linux test-sandbox-darwin test-e2e test-e2e-linux e2e-features test-skills-e2e test-compaction-e2e
@@ -101,6 +101,28 @@ test-bench:
 ## test-bench-daily: Check every daily-suite verifier against its reference solution
 test-bench-daily:
 	bash $(BENCH_MODULE)/verifiers/daily/selftest.sh
+
+PERF_PACKAGES ?= ./internal/... ./lib/...
+PERF_PATTERN ?= .
+PERF_COUNT ?= 8
+PERF_BASE ?= main
+PERF_DIR := $(BINARY_DIR)/perf
+PERF_GO_TEST = go test $(PERF_PACKAGES) -run '^$$' -bench '$(PERF_PATTERN)' -benchmem -count $(PERF_COUNT)
+
+## perf: Run Go micro-benchmarks (PERF_PATTERN=regexp PERF_COUNT=n PERF_PACKAGES=pkgs)
+perf:
+	$(PERF_GO_TEST)
+
+## perf-compare: Compare Go micro-benchmarks against PERF_BASE (default main) with benchstat
+perf-compare:
+	@set -e; mkdir -p $(PERF_DIR); tmp=$$(mktemp -d); \
+	trap 'git worktree remove --force "$$tmp/base" >/dev/null 2>&1 || true; rm -rf "$$tmp"' EXIT; \
+	git worktree add --detach "$$tmp/base" $(PERF_BASE) >/dev/null; \
+	echo "benchmarking $(PERF_BASE) -> $(PERF_DIR)/base.txt"; \
+	(cd "$$tmp/base" && $(PERF_GO_TEST)) > $(PERF_DIR)/base.txt; \
+	echo "benchmarking working tree -> $(PERF_DIR)/head.txt"; \
+	$(PERF_GO_TEST) > $(PERF_DIR)/head.txt; \
+	go run golang.org/x/perf/cmd/benchstat@latest $(PERF_DIR)/base.txt $(PERF_DIR)/head.txt
 
 ## fmt: Format Go source files in every module
 fmt:
