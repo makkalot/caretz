@@ -469,6 +469,7 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		ctx = context.Background()
 	}
 	ctx = llm.WithSessionID(ctx, a.llmSessionID())
+	ctx = llm.WithTurnState(ctx)
 	if e == nil || e.EventType != eventing.LogMessageUserCreated {
 		return nil, fmt.Errorf("expected %s event", eventing.LogMessageUserCreated)
 	}

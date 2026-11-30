@@ -25,7 +25,8 @@ export BRAVE_SEARCH_API_KEY=...
 caretz -p "find the latest release notes for Go and summarize the changes"
 ```
 
-When both keys are set, Caretz searches with Brave. A Tavily key also makes
+When both keys are set, Caretz searches with Brave and falls back to Tavily if
+Brave fails, for example when the free monthly quota runs out. A Tavily key also makes
 `WebFetch` use Tavily Extract, which returns cleaner text for complex pages.
 
 ## What the Tools Do

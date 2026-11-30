@@ -24,7 +24,7 @@ canonical built-in names.
 
 `WebSearch` requires `BRAVE_SEARCH_API_KEY` or `TAVILY_API_KEY`, or a key saved
 with `caretz auth set search/brave` or `caretz auth set search/tavily`; restart
-Caretz after adding the key. See [Web search and fetch](../tools/web.md). Brave takes precedence when both exist. `WebFetch`
+Caretz after adding the key. See [Web search and fetch](../tools/web.md). Brave takes precedence when both exist, and Tavily is tried if Brave fails. `WebFetch`
 does not require a key and can still retrieve a public text/HTML page directly.
 
 If direct fetch reports a blocked target, verify that the URL is public.

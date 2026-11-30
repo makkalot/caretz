@@ -30,7 +30,7 @@ func (p braveSearchProvider) Search(ctx context.Context, args WebSearchToolArgum
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	reqURL, err := url.Parse(braveSearchURL)
+	reqURL, err := url.Parse(braveSearchEndpoint)
 	if err != nil {
 		return WebSearchResponse{}, fmt.Errorf("parse brave search url: %w", err)
 	}

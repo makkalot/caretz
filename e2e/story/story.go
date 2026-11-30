@@ -338,6 +338,32 @@ func (g *Given) Website(host, body string) *Given {
 	return g
 }
 
+// SearchProvider starts a local stand-in for a web search provider, "brave"
+// or "tavily", that answers every search with status and body, and gives
+// caretz an API key for it so WebSearch uses it. It relies on the e2e build
+// of caretz (see harness.BuildBinary), which reads the fake's address.
+func (g *Given) SearchProvider(name string, status int, body string) *Given {
+	g.s.t.Helper()
+	var keyEnv, urlEnv string
+	switch name {
+	case "brave":
+		keyEnv, urlEnv = "BRAVE_SEARCH_API_KEY", "CARETZ_E2E_BRAVE_SEARCH_URL"
+	case "tavily":
+		keyEnv, urlEnv = "TAVILY_API_KEY", "CARETZ_E2E_TAVILY_SEARCH_URL"
+	default:
+		g.s.t.Fatalf("story: unknown search provider %q; use brave or tavily", name)
+	}
+	g.s.record(phaseGiven, fmt.Sprintf("the %s search service answers with status %d:", name, status), &body)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	g.s.t.Cleanup(srv.Close)
+	g.s.Env.ExtraEnv = append(g.s.Env.ExtraEnv, keyEnv+"=fake-"+name+"-key", urlEnv+"="+srv.URL)
+	return g
+}
+
 type website struct {
 	addr   string // 127.0.0.2:port, or 127.0.0.1:port where 127.0.0.2 is unavailable
 	visits atomic.Int32

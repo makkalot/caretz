@@ -135,17 +135,29 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 	maxResults := clampWebSearchResults(args.MaxResults)
 	args.MaxResults = maxResults
 
-	provider := r.webSearchProvider()
-	if provider == nil {
+	providers := r.webSearchProviders()
+	if len(providers) == 0 {
 		return llm.Message{}, fmt.Errorf("web search provider is not configured")
 	}
-	resp, err := provider.Search(ctx, args)
-	if err != nil {
-		return llm.Message{}, err
+	// Try providers in preference order so a quota, rate-limit, or outage
+	// error from one (e.g. Brave's 402 USAGE_LIMIT_EXCEEDED) falls through
+	// to the next configured provider.
+	var failures []string
+	for _, p := range providers {
+		resp, err := p.provider.Search(ctx, args)
+		if err == nil {
+			output := formatWebSearchOutput(args.Query, maxResults, p.name, resp)
+			return llm.Message{Role: llm.RoleTool, Content: output, ToolCallID: searchTool.ID}, nil
+		}
+		if ctx.Err() != nil {
+			return llm.Message{}, ctx.Err()
+		}
+		failures = append(failures, fmt.Sprintf("%s: %v", p.name, err))
 	}
-
-	output := formatWebSearchOutput(args.Query, maxResults, resp)
-	return llm.Message{Role: llm.RoleTool, Content: output, ToolCallID: searchTool.ID}, nil
+	if len(failures) == 1 {
+		return llm.Message{}, fmt.Errorf("web search failed: %s", failures[0])
+	}
+	return llm.Message{}, fmt.Errorf("all web search providers failed: %s", strings.Join(failures, "; "))
 }
 
 func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.ToolCall) (llm.Message, error) {
@@ -195,17 +207,25 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 	return llm.Message{Role: llm.RoleTool, Content: b.String(), ToolCallID: fetchTool.ID}, nil
 }
 
-func (r *Registry) webSearchProvider() WebSearchProvider {
+type namedWebSearchProvider struct {
+	name     string
+	provider WebSearchProvider
+}
+
+// webSearchProviders returns every configured search provider in preference
+// order: Brave first, then Tavily.
+func (r *Registry) webSearchProviders() []namedWebSearchProvider {
 	if r == nil {
 		return nil
 	}
+	var providers []namedWebSearchProvider
 	if strings.TrimSpace(r.BraveSearchAPIKey) != "" {
-		return braveSearchProvider{apiKey: r.BraveSearchAPIKey, client: r.httpClient()}
+		providers = append(providers, namedWebSearchProvider{"brave", braveSearchProvider{apiKey: r.BraveSearchAPIKey, client: r.httpClient()}})
 	}
 	if strings.TrimSpace(r.TavilyAPIKey) != "" {
-		return tavilySearchProvider{apiKey: r.TavilyAPIKey, client: r.httpClient()}
+		providers = append(providers, namedWebSearchProvider{"tavily", tavilySearchProvider{apiKey: r.TavilyAPIKey, client: r.httpClient()}})
 	}
-	return nil
+	return providers
 }
 
 func clampWebSearchResults(n int) int {
@@ -228,9 +248,9 @@ func clampWebFetchBytes(n int) int {
 	return n
 }
 
-func formatWebSearchOutput(query string, maxResults int, resp WebSearchResponse) string {
+func formatWebSearchOutput(query string, maxResults int, source string, resp WebSearchResponse) string {
 	var b strings.Builder
-	_, _ = fmt.Fprintf(&b, "[WebSearch: %s, max_results=%d]\n", query, maxResults)
+	_, _ = fmt.Fprintf(&b, "[WebSearch: %s, max_results=%d, source=%s]\n", query, maxResults, source)
 	if strings.TrimSpace(resp.Answer) != "" {
 		_, _ = fmt.Fprintf(&b, "Answer: %s\n\n", strings.TrimSpace(resp.Answer))
 	}

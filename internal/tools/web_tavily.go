@@ -63,7 +63,7 @@ func (p tavilySearchProvider) Search(ctx context.Context, args WebSearchToolArgu
 	}
 
 	var resp tavilySearchResponse
-	if err := p.post(ctx, tavilySearchURL, body, &resp); err != nil {
+	if err := p.post(ctx, tavilySearchEndpoint, body, &resp); err != nil {
 		return WebSearchResponse{}, err
 	}
 
