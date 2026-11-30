@@ -54,9 +54,8 @@ type OpenAIProviderOptions struct {
 	Logf       func(string, ...any)
 	HTTPClient *http.Client
 	// ChatGPTPlan shapes requests for ChatGPT plan usage ("Sign in with
-	// ChatGPT"): Responses API only, store:false, developer instead of system
-	// items, and the session ID as prompt_cache_key. HTTPClient must then
-	// supply the account's bearer token.
+	// ChatGPT"): Responses API only, store:false, and developer instead of
+	// system items. HTTPClient must then supply the account's bearer token.
 	ChatGPTPlan bool
 }
 
@@ -498,13 +497,14 @@ func normalizeProtocol(protocol string) string {
 func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPrompt string, messages []Message, tools []ToolDefinition, onDelta func(string)) (Response, error) {
 	params := p.responseNewParams(systemPrompt, messages, tools)
 	params.Stream = true
+	// The cache key routes a session's requests to the same prompt cache,
+	// which raises hit rates on the shared prefix. Empty without a session.
+	params.PromptCacheKey = sessionIDFromContext(ctx)
 	if p.chatGPTPlan {
 		// Plan usage keeps nothing server side, so every turn resends the
-		// history. The cache key groups a session's requests for prompt
-		// caching; the route accepts it even while it caches nothing.
+		// history.
 		store := false
 		params.Store = &store
-		params.PromptCacheKey = sessionIDFromContext(ctx)
 	}
 
 	// The Responses stream shows only a summary of the model's thinking, so
@@ -615,11 +615,19 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 }
 
 func (p *openAIProvider) responseNewParams(systemPrompt string, messages []Message, tools []ToolDefinition) responsesRequest {
+	// The system prompt goes first in input as a developer message rather
+	// than in instructions: models don't count instructions toward the
+	// cacheable prefix, so every step would pay for it as uncached input.
+	// It must stay byte-identical between steps to remain in that prefix.
+	var input []responsesInputItem
+	if systemPrompt != "" {
+		input = append(input, responsesInputItem{Type: "message", Role: "developer", Content: stringPointer(systemPrompt)})
+	}
+	input = append(input, p.toResponsesInput(messages)...)
 	responseParams := responsesRequest{
-		Model:        p.model,
-		Instructions: systemPrompt,
-		Input:        p.toResponsesInput(messages),
-		Tools:        p.toResponsesTools(tools),
+		Model: p.model,
+		Input: input,
+		Tools: p.toResponsesTools(tools),
 		Reasoning: responsesReasoning{
 			Summary: "auto",
 		},
@@ -940,12 +948,18 @@ func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any,
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 	p.setOpenCodeHeaders(req, true)
+	if p.chatGPTPlan {
+		setChatGPTRoutingHeaders(req)
+	}
 
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		if p.chatGPTPlan {
+			captureChatGPTTurnState(ctx, resp)
+		}
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()

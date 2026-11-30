@@ -320,8 +320,13 @@ func TestOpenAIResponsesRequestShapeUsesReasoningSummaryAndToolCallIDs(t *testin
 		t.Fatalf("failed to marshal params: %v", err)
 	}
 	shape := string(requestJSON)
+	if strings.Contains(shape, `"instructions"`) {
+		t.Fatalf("system prompt must not be sent as instructions: %s", shape)
+	}
+	if !strings.HasPrefix(shape[strings.Index(shape, `"input":`):], `"input":[{"type":"message","role":"developer","content":"system prompt"}`) {
+		t.Fatalf("system prompt must be the first input item: %s", shape)
+	}
 	for _, want := range []string{
-		`"instructions":"system prompt"`,
 		`"summary":"auto"`,
 		`"effort":"high"`,
 		`"type":"function_call"`,
@@ -335,6 +340,67 @@ func TestOpenAIResponsesRequestShapeUsesReasoningSummaryAndToolCallIDs(t *testin
 	}
 	if strings.Contains(shape, "reasoning_summary") {
 		t.Fatalf("display-only reasoning field leaked into responses input: %s", shape)
+	}
+}
+
+// Each step of a turn resends the previous step's input plus new items, so
+// the earlier input must be a byte-for-byte prefix of the later one for the
+// prompt cache to cover it, system prompt included.
+func TestOpenAIResponsesInputIsStablePrefixAcrossSteps(t *testing.T) {
+	provider := NewOpenAIProviderWithOptions("test-key", "http://mock", "mock-model", OpenAIProviderOptions{Protocol: ProtocolResponses}).(*openAIProvider)
+	history := []Message{{Role: RoleUser, Content: "read main.go"}}
+	next := append(append([]Message(nil), history...),
+		Message{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "call-1", Name: "Read", Arguments: `{"file_path":"main.go"}`}}},
+		Message{Role: RoleTool, ToolCallID: "call-1", Content: "package main"},
+	)
+
+	encodeInput := func(messages []Message) string {
+		t.Helper()
+		raw, err := json.Marshal(provider.responseNewParams("system prompt", messages, nil).Input)
+		if err != nil {
+			t.Fatalf("marshal input: %v", err)
+		}
+		return string(raw)
+	}
+	first := encodeInput(history)
+	second := encodeInput(next)
+	if !strings.HasPrefix(second, strings.TrimSuffix(first, "]")) {
+		t.Fatalf("step input is not a prefix of the next step's input:\nfirst:  %s\nsecond: %s", first, second)
+	}
+}
+
+func TestOpenAIResponsesOmitsLeadingItemWithoutSystemPrompt(t *testing.T) {
+	provider := NewOpenAIProviderWithOptions("test-key", "http://mock", "mock-model", OpenAIProviderOptions{Protocol: ProtocolResponses}).(*openAIProvider)
+	params := provider.responseNewParams("", []Message{{Role: RoleUser, Content: "hi"}}, nil)
+	if len(params.Input) != 1 || params.Input[0].Role != "user" {
+		t.Fatalf("input = %#v, want only the user message", params.Input)
+	}
+	if params.Instructions != "" {
+		t.Fatalf("instructions = %q, want empty", params.Instructions)
+	}
+}
+
+func TestOpenAIResponsesSendsSessionAsPromptCacheKey(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"response.completed","response":{"usage":{"input_tokens":3}}}` + "\n\n"))
+	}))
+	defer server.Close()
+
+	provider := NewOpenAIProviderWithOptions("test-key", server.URL, "gpt-test", OpenAIProviderOptions{Protocol: ProtocolResponses}).(*openAIProvider)
+	ctx := WithSessionID(contextWithTimeout(t), "session-abc")
+	if _, err := provider.ChatContext(ctx, "sys", []Message{{Role: RoleUser, Content: "hi"}}, nil, nil); err != nil {
+		t.Fatalf("ChatContext() error: %v", err)
+	}
+	if body["prompt_cache_key"] != "session-abc" {
+		t.Fatalf("prompt_cache_key = %v, want the session ID", body["prompt_cache_key"])
+	}
+	if _, ok := body["store"]; ok {
+		t.Fatalf("store is plan-only, got %v", body["store"])
 	}
 }
 
@@ -644,8 +710,14 @@ func TestOpenAIResponsesStreamingMapsReasoningToolCallsAndUsage(t *testing.T) {
 	if !requestShape.Stream {
 		t.Fatalf("responses stream flag was not set: %#v", requestShape)
 	}
-	if requestShape.Instructions != "system prompt" || requestShape.Reasoning.Summary != "auto" || requestShape.Reasoning.Effort != "high" {
+	if requestShape.Instructions != "" || requestShape.Reasoning.Summary != "auto" || requestShape.Reasoning.Effort != "high" {
 		t.Fatalf("responses request reasoning/system shape wrong: %#v", requestShape)
+	}
+	if len(requestShape.Input) == 0 || requestShape.Input[0].Role != "developer" || requestShape.Input[0].Content == nil || *requestShape.Input[0].Content != "system prompt" {
+		t.Fatalf("system prompt must lead input as a developer message: %#v", requestShape.Input)
+	}
+	if requestShape.PromptCacheKey != "" {
+		t.Fatalf("prompt_cache_key = %q without a session, want empty", requestShape.PromptCacheKey)
 	}
 	if resp.Content != "done" || resp.ReasoningSummary != "checked" {
 		t.Fatalf("response text/reasoning not mapped: %#v", resp)

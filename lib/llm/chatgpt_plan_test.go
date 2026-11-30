@@ -54,12 +54,74 @@ func TestChatGPTPlanRequestShape(t *testing.T) {
 	}
 }
 
+// The ChatGPT backend keys cache affinity on the session-id header and pins a
+// turn to one server with the token from the turn's first response, which
+// every later request of that turn must replay.
+func TestChatGPTPlanSendsRoutingHeaders(t *testing.T) {
+	type seen struct{ sessionID, turnState string }
+	var requests []seen
+	var served atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, seen{r.Header.Get("session-id"), r.Header.Get("x-codex-turn-state")})
+		w.Header().Set("x-codex-turn-state", fmt.Sprintf("token-%d", served.Add(1)))
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3}}}\n\n")
+	}))
+	defer server.Close()
+
+	provider := NewOpenAIProviderWithOptions("", server.URL, "gpt-test", OpenAIProviderOptions{ChatGPTPlan: true}).(*openAIProvider)
+	session := WithSessionID(context.Background(), "session-123")
+	chat := func(ctx context.Context) {
+		t.Helper()
+		if _, err := provider.ChatContext(ctx, "sys", []Message{{Role: RoleUser, Content: "hi"}}, nil, nil); err != nil {
+			t.Fatalf("ChatContext() error: %v", err)
+		}
+	}
+	firstTurn := WithTurnState(session)
+	chat(firstTurn)
+	chat(firstTurn)
+	chat(firstTurn)
+	chat(WithTurnState(session))
+
+	want := []seen{
+		{"session-123", ""},
+		{"session-123", "token-1"},
+		{"session-123", "token-1"},
+		{"session-123", ""},
+	}
+	if fmt.Sprint(requests) != fmt.Sprint(want) {
+		t.Fatalf("routing headers = %v, want %v", requests, want)
+	}
+}
+
+func TestRegularRequestsOmitChatGPTRoutingHeaders(t *testing.T) {
+	var header http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Clone()
+		w.Header().Set("x-codex-turn-state", "token")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3}}}\n\n")
+	}))
+	defer server.Close()
+
+	provider := NewOpenAIProviderWithOptions("key", server.URL, "gpt-test", OpenAIProviderOptions{Protocol: ProtocolResponses}).(*openAIProvider)
+	ctx := WithTurnState(WithSessionID(context.Background(), "session-123"))
+	for range 2 {
+		if _, err := provider.ChatContext(ctx, "sys", []Message{{Role: RoleUser, Content: "hi"}}, nil, nil); err != nil {
+			t.Fatalf("ChatContext() error: %v", err)
+		}
+	}
+	if header.Get("session-id") != "" || header.Get("x-codex-turn-state") != "" {
+		t.Fatalf("plan routing headers leaked into a regular request: %v", header)
+	}
+}
+
 func TestResponsesRequestOmitsPlanFieldsByDefault(t *testing.T) {
 	provider := NewOpenAIProviderWithOptions("key", "http://mock", "m", OpenAIProviderOptions{Protocol: ProtocolResponses}).(*openAIProvider)
 	params := provider.responseNewParams("sys", []Message{{Role: RoleSystem, Content: "x"}}, nil)
 	raw, _ := json.Marshal(params)
 	shape := string(raw)
-	if strings.Contains(shape, `"store"`) || strings.Contains(shape, `"prompt_cache_key"`) {
+	if strings.Contains(shape, `"store"`) {
 		t.Fatalf("plan-only fields leaked into a regular request: %s", shape)
 	}
 	if !strings.Contains(shape, `"role":"system"`) {

@@ -66,3 +66,4 @@ Library/
 skills-lock.json
 .known_hosts.tmp
 __pycache__/
+.local/

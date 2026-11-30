@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -223,6 +225,86 @@ func TestHandleWebSearchToolCall_BravePreferredOverTavily(t *testing.T) {
 	}
 	if !strings.Contains(msg.Content, "No results found.") {
 		t.Fatalf("unexpected output:\n%s", msg.Content)
+	}
+}
+
+func TestHandleWebSearchToolCall_FallsBackToTavilyWhenBraveFails(t *testing.T) {
+	var calls []string
+	registry := &Registry{
+		BraveSearchAPIKey: "brave-key",
+		TavilyAPIKey:      "tavily-key",
+		HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodGet {
+				calls = append(calls, "brave")
+				return jsonResponse(402, `{"type":"ErrorResponse","error":{"status":402,"detail":"Usage limit exceeded.","code":"USAGE_LIMIT_EXCEEDED"}}`), nil
+			}
+			calls = append(calls, "tavily")
+			return jsonResponse(200, `{"results":[{"title":"Go","url":"https://go.dev","content":"The Go programming language"}]}`), nil
+		}),
+	}
+
+	msg, err := registry.HandleToolCall(makeToolCall("WebSearch", "web-1", map[string]any{
+		"query": "latest go",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Join(calls, ",") != "brave,tavily" {
+		t.Fatalf("calls = %v, want brave then tavily", calls)
+	}
+	for _, want := range []string{"source=tavily", "https://go.dev"} {
+		if !strings.Contains(msg.Content, want) {
+			t.Errorf("output missing %q:\n%s", want, msg.Content)
+		}
+	}
+}
+
+func TestHandleWebSearchToolCall_AllProvidersFail(t *testing.T) {
+	registry := &Registry{
+		BraveSearchAPIKey: "brave-key",
+		TavilyAPIKey:      "tavily-key",
+		HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodGet {
+				return jsonResponse(402, `brave quota`), nil
+			}
+			return jsonResponse(500, `tavily down`), nil
+		}),
+	}
+
+	_, err := registry.HandleToolCall(makeToolCall("WebSearch", "web-1", map[string]any{
+		"query": "latest go",
+	}))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"all web search providers failed", "brave:", "status 402", "brave quota", "tavily:", "status 500", "tavily down"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+}
+
+func TestHandleWebSearchToolCall_CanceledContextDoesNotFallBack(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls int
+	registry := &Registry{
+		BraveSearchAPIKey: "brave-key",
+		TavilyAPIKey:      "tavily-key",
+		HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			cancel()
+			return nil, context.Canceled
+		}),
+	}
+
+	_, err := registry.handleWebSearchToolCall(ctx, makeToolCall("WebSearch", "web-1", map[string]any{
+		"query": "latest go",
+	}))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (no fallback after cancel)", calls)
 	}
 }
 
