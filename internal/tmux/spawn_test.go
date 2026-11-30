@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/makkalot/caretz/internal/herdr"
+	"github.com/makkalot/caretz/internal/panes"
 )
 
 func insideTmux(key string) string {
@@ -37,15 +37,15 @@ func TestSpawnTabOpensWindowAndTilesPanes(t *testing.T) {
 			return nil, nil
 		},
 	})
-	panes, err := spawner.SpawnTab(context.Background(), "bots", "/work/my repo", herdr.LayoutDefault, []herdr.PaneCommand{
+	started, err := spawner.SpawnTab(context.Background(), "bots", "/work/my repo", panes.LayoutDefault, []panes.Command{
 		{Label: "reviewer", Command: []string{"/bin/caretz", "peer", "reviewer"}},
 		{Label: "planner", Command: []string{"/bin/caretz", "peer", "planner", "--config-root", "/work/it's"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(panes, []string{"%7", "%8"}) {
-		t.Fatalf("panes = %#v", panes)
+	if !reflect.DeepEqual(started, []string{"%7", "%8"}) {
+		t.Fatalf("started panes = %#v", started)
 	}
 	want := [][]string{
 		{"new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "bots", "-c", "/work/my repo"},
@@ -64,7 +64,7 @@ func TestSpawnTabOpensWindowAndTilesPanes(t *testing.T) {
 }
 
 func TestSpawnTabAppliesLayout(t *testing.T) {
-	for layout, want := range map[herdr.Layout]string{herdr.LayoutRows: "even-vertical", herdr.LayoutColumns: "even-horizontal"} {
+	for layout, want := range map[panes.Layout]string{panes.LayoutRows: "even-vertical", panes.LayoutColumns: "even-horizontal"} {
 		var applied []string
 		spawner := NewSpawnerFromEnvironment(SpawnerOptions{
 			Getenv:   insideTmux,
@@ -81,7 +81,7 @@ func TestSpawnTabAppliesLayout(t *testing.T) {
 				return nil, nil
 			},
 		})
-		_, err := spawner.SpawnTab(context.Background(), "impl", "/work", layout, []herdr.PaneCommand{
+		_, err := spawner.SpawnTab(context.Background(), "impl", "/work", layout, []panes.Command{
 			{Label: "a", Command: []string{"caretz", "peer", "a"}},
 			{Label: "b", Command: []string{"caretz", "peer", "b"}},
 		})

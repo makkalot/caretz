@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,7 +111,18 @@ func (e *Env) Run(args ...string) *Result {
 	defer cancel()
 
 	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
-	return e.run(ctx, append(full, args...))
+	return e.run(ctx, append(full, args...), "")
+}
+
+// RunWithInput is Run with input piped to caretz's stdin, as a user typing
+// into an interactive session does. Stdin then reaches EOF, which ends it.
+func (e *Env) RunWithInput(input string, args ...string) *Result {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+	defer cancel()
+
+	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	return e.run(ctx, append(full, args...), input)
 }
 
 // RunSubcommand runs a caretz subcommand such as `session repair ID`, which
@@ -120,14 +132,19 @@ func (e *Env) RunSubcommand(args ...string) *Result {
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()
 	full := append(append([]string{}, args...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
-	return e.run(ctx, full)
+	return e.run(ctx, full, "")
 }
 
-func (e *Env) run(ctx context.Context, full []string) *Result {
+// run executes caretz with full as its arguments and stdin as its input; an
+// empty stdin is the null device.
+func (e *Env) run(ctx context.Context, full []string, stdin string) *Result {
 	e.t.Helper()
 	cmd := exec.CommandContext(ctx, binaryPath, full...)
 	cmd.Dir = e.Workspace
 	cmd.Env = e.environ()
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
@@ -143,6 +160,66 @@ func (e *Env) run(ctx context.Context, full []string) *Result {
 		e.t.Fatalf("run caretz: %v", err)
 	}
 	return res
+}
+
+// RunUntil starts caretz like Run with stdin left open, as an interactive
+// session a user hasn't closed, and closes stdin once done reports true. done
+// is polled while caretz runs; it should check a durable effect, such as a
+// file caretz wrote, so closing stdin can't cut off work still in flight.
+// The test fails if caretz exits first or done never holds.
+func (e *Env) RunUntil(done func() bool, args ...string) *Result {
+	e.t.Helper()
+	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full = append(full, args...)
+	cmd := exec.Command(binaryPath, full...)
+	cmd.Dir = e.Workspace
+	cmd.Env = e.environ()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		e.t.Fatalf("stdin pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		e.t.Fatalf("start caretz: %v", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	res := &Result{t: e.t, Args: full}
+	finish := func(err error) *Result {
+		res.Stdout, res.Stderr = stdout.String(), stderr.String()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+		}
+		return res
+	}
+
+	timeout := time.NewTimer(DefaultTimeout)
+	defer timeout.Stop()
+	poll := time.NewTicker(25 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case <-poll.C:
+			if !done() {
+				continue
+			}
+			_ = stdin.Close()
+			select {
+			case err := <-exited:
+				return finish(err)
+			case <-timeout.C:
+				_ = cmd.Process.Kill()
+				e.t.Fatalf("caretz did not exit after its input closed within %s\n%s", DefaultTimeout, finish(<-exited).Dump())
+			}
+		case err := <-exited:
+			e.t.Fatalf("caretz exited (%v) before the awaited state was reached\n%s", err, finish(err).Dump())
+		case <-timeout.C:
+			_ = cmd.Process.Kill()
+			e.t.Fatalf("the awaited state was not reached within %s\n%s", DefaultTimeout, finish(<-exited).Dump())
+		}
+	}
 }
 
 // RunUntilKilled starts caretz like Run, then kills it with SIGKILL once

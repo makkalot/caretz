@@ -75,9 +75,14 @@ func New(t testing.TB) *Story {
 	return s
 }
 
-// expandRuns replaces each ResumesRun placeholder with the child session ID
-// of that agent's latest run.
+// ConfigRootPlaceholder stands for the scenario's config root in scripted tool
+// arguments, so a .feature file never shows a temporary path.
+const ConfigRootPlaceholder = "$CONFIG_ROOT"
+
+// expandRuns replaces ConfigRootPlaceholder with the config root and each
+// ResumesRun placeholder with the child session ID of that agent's latest run.
 func (s *Story) expandRuns(arguments string) string {
+	arguments = strings.ReplaceAll(arguments, ConfigRootPlaceholder, filepath.ToSlash(s.Env.ConfigRoot))
 	if !strings.Contains(arguments, "$RUN(") {
 		return arguments
 	}
@@ -425,6 +430,78 @@ func (w *When) Ask(prompt string, flags ...string) *When {
 	return w
 }
 
+// Talk starts the peer bot with `caretz peer bot`, types each line into its
+// interactive session, and ends the session.
+func (w *When) Talk(bot string, lines ...string) *When {
+	w.s.t.Helper()
+	text := fmt.Sprintf("I run `caretz peer %s`", bot)
+	if len(lines) > 0 {
+		text += " and type " + quoteLines(lines)
+	}
+	w.s.record(phaseWhen, text, nil)
+	input := ""
+	if len(lines) > 0 {
+		input = strings.Join(lines, "\n") + "\n"
+	}
+	w.s.Res = w.s.Env.RunWithInput(input, "peer", bot)
+	return w
+}
+
+// Type starts an interactive caretz session with any flags, types line into
+// it, and ends the session. Unlike Ask, the session can message peer bots.
+func (w *When) Type(line string, flags ...string) *When {
+	w.s.t.Helper()
+	text := "I start caretz"
+	if len(flags) > 0 {
+		text += " with " + shellJoin(flags)
+	}
+	w.s.record(phaseWhen, fmt.Sprintf("%s and type %q", text, line), nil)
+	w.s.Res = w.s.Env.RunWithInput(line+"\n", w.s.expandAll(flags)...)
+	return w
+}
+
+// Messages is the assistant sending content to the peer bot named bot with
+// SendMessage.
+func Messages(bot, content string) Part {
+	args := map[string]any{"to": bot, "content": content}
+	return toolPart("SendMessage", args, fmt.Sprintf("messages the %q bot:", bot), &content, fmt.Sprintf("messaging the %q bot", bot))
+}
+
+// BotAnswers starts the peer bot with `caretz peer bot` and keeps it running
+// until a reply it sent is waiting for an interactive session.
+func (w *When) BotAnswers(bot string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I run `caretz peer %s` and leave it running until it has answered", bot), nil)
+	w.s.Res = w.s.Env.RunUntil(func() bool {
+		replies, _ := filepath.Glob(filepath.Join(w.s.Env.ConfigRoot, "run", "*", "inbox", "session.*", "*.json"))
+		return len(replies) > 0
+	}, "peer", bot)
+	return w
+}
+
+// ReopenUntil reopens the interactive session the previous Type saved, as
+// `caretz -s <id>` does, and keeps it open until the session has recorded
+// text, such as the assistant's answer to a bot's reply.
+func (w *When) ReopenUntil(text string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I reopen that session and wait until it shows %q", text), nil)
+	id := w.s.lastSessionOf("tui")
+	contextFile := filepath.Join(w.s.Env.ConfigRoot, "sessions", "tui", id, "context.jsonpl")
+	w.s.Res = w.s.Env.RunUntil(func() bool {
+		data, err := os.ReadFile(contextFile)
+		return err == nil && strings.Contains(string(data), text)
+	}, "-s", id)
+	return w
+}
+
+func quoteLines(lines []string) string {
+	quoted := make([]string, len(lines))
+	for i, l := range lines {
+		quoted[i] = fmt.Sprintf("%q", l)
+	}
+	return strings.Join(quoted, ", then ")
+}
+
 // AskAndKill runs caretz -p prompt and kills the process with SIGKILL once it
 // reaches a StillWorking reply, as a crash would. Continue picks it up.
 func (w *When) AskAndKill(prompt string) *When {
@@ -500,7 +577,14 @@ func (s *Story) askedForSummary(from int) bool {
 // config root's session store.
 func (s *Story) lastSession() string {
 	s.t.Helper()
-	dir := filepath.Join(s.Env.ConfigRoot, "sessions", "cli")
+	return s.lastSessionOf("cli")
+}
+
+// lastSessionOf returns the ID of the most recently written top-level session
+// of adapter: "cli" for prompt mode, "tui" for interactive sessions.
+func (s *Story) lastSessionOf(adapter string) string {
+	s.t.Helper()
+	dir := filepath.Join(s.Env.ConfigRoot, "sessions", adapter)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		s.t.Fatalf("story: no saved session to continue: %v", err)

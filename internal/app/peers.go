@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/makkalot/caretz/internal/herdr"
 	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/output"
+	"github.com/makkalot/caretz/internal/panes"
 	"github.com/makkalot/caretz/internal/peers"
 	"github.com/makkalot/caretz/internal/sessiontools"
 	"github.com/makkalot/caretz/internal/slashcmd"
@@ -148,17 +150,54 @@ func preparePeerLaunch(rt *Runtime, name string) (*peerLaunch, error) {
 		return nil, err
 	}
 	launch := &peerLaunch{def: *def, runDir: runDir, lock: lock, mainDir: rt.CWD, workDir: rt.CWD}
-	if dir := strings.TrimSpace(def.Workspace); dir != "" {
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(rt.CWD, dir)
+	if spec := strings.TrimSpace(def.Workspace); spec != "" {
+		dir, err := botWorkspaceDir(rt.CWD, spec)
+		if err != nil {
+			_ = lock.Release()
+			return nil, fmt.Errorf("bot %q workspace %q (%s): %w", name, def.Workspace, def.Path, err)
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			_ = lock.Release()
 			return nil, fmt.Errorf("create bot workspace %s: %w", dir, err)
 		}
-		launch.workDir = filepath.Clean(dir)
+		launch.workDir = dir
 	}
 	return launch, nil
+}
+
+// botWorkspaceDir resolves a definition's workspace against mainDir. A bot
+// workspace narrows where the bot may write, so it must stay inside the main
+// workspace: definitions can come from an untrusted repo. Existing path
+// components below mainDir must not be symlinks, so the check can't be
+// redirected outside before the directory is created.
+func botWorkspaceDir(mainDir, dir string) (string, error) {
+	root := filepath.Clean(mainDir)
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	dir = filepath.Clean(dir)
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("must be inside the main workspace %s", root)
+	}
+	if rel == "." {
+		return root, nil
+	}
+	cur := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("must not pass through the symlink %s", cur)
+		}
+	}
+	return dir, nil
 }
 
 func (l *peerLaunch) confined() bool { return l.workDir != l.mainDir }
@@ -260,7 +299,7 @@ func botCommand(executable string, def subagents.Definition, rootFlags []string,
 
 // botSpawner opens one tab or window with a pane per command.
 type botSpawner interface {
-	SpawnTab(ctx context.Context, label, cwd string, layout herdr.Layout, commands []herdr.PaneCommand) ([]string, error)
+	SpawnTab(ctx context.Context, label, cwd string, layout panes.Layout, commands []panes.Command) ([]string, error)
 }
 
 // defaultBotTab holds the bots the peers layout does not place.
@@ -269,7 +308,7 @@ const defaultBotTab = "bots"
 // botTab is one tab --start-peers opens and the offline bots it holds.
 type botTab struct {
 	label  string
-	layout herdr.Layout
+	layout panes.Layout
 	defs   []subagents.Definition
 }
 
@@ -281,7 +320,7 @@ func botTabs(layout *config.Peers, offline []subagents.Definition) []botTab {
 	placed := map[string]int{}
 	if layout != nil {
 		for _, tab := range layout.Tabs {
-			tabs = append(tabs, botTab{label: strings.TrimSpace(tab.Name), layout: herdr.Layout(strings.TrimSpace(tab.Layout))})
+			tabs = append(tabs, botTab{label: strings.TrimSpace(tab.Name), layout: panes.Layout(strings.TrimSpace(tab.Layout))})
 			for _, bot := range tab.Bots {
 				placed[strings.TrimSpace(bot)] = len(tabs) - 1
 			}
@@ -346,7 +385,7 @@ func prepareBotStart(rt *Runtime, rootFlags []string) (*botStart, error) {
 		var b strings.Builder
 		b.WriteString("--start-peers needs Herdr or tmux to open the bots' panes. Start them in separate terminals instead:")
 		for _, def := range offline {
-			b.WriteString("\n  " + herdr.ShellQuote(botCommand(caretCommandName(), def, rootFlags, rt.ConfigRoot, rt.ConfigRootSupplied)))
+			b.WriteString("\n  " + panes.ShellQuote(botCommand(caretCommandName(), def, rootFlags, rt.ConfigRoot, rt.ConfigRootSupplied)))
 		}
 		return nil, fmt.Errorf("%s", b.String())
 	}
@@ -483,9 +522,9 @@ func startPeerBots(rt *Runtime, start *botStart, logger *log.Logger) {
 		defer func() { _ = spawnLock.Release() }()
 		spawned := false
 		for _, tab := range tabs {
-			commands := make([]herdr.PaneCommand, 0, len(tab.defs))
+			commands := make([]panes.Command, 0, len(tab.defs))
 			for _, def := range tab.defs {
-				commands = append(commands, herdr.PaneCommand{Label: def.Name, Command: botCommand(executable, def, start.rootFlags, rt.ConfigRoot, rt.ConfigRootSupplied)})
+				commands = append(commands, panes.Command{Label: def.Name, Command: botCommand(executable, def, start.rootFlags, rt.ConfigRoot, rt.ConfigRootSupplied)})
 			}
 			if _, err := start.spawner.SpawnTab(context.Background(), tab.label, paneDir, tab.layout, commands); err != nil {
 				logger.Info("peers: starting bots in tab %s failed: %v", tab.label, err)

@@ -13,8 +13,8 @@ import (
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/config"
-	"github.com/makkalot/caretz/internal/herdr"
 	"github.com/makkalot/caretz/internal/log"
+	"github.com/makkalot/caretz/internal/panes"
 	"github.com/makkalot/caretz/internal/peers"
 	"github.com/makkalot/caretz/internal/subagents"
 	"github.com/makkalot/caretz/internal/tools"
@@ -202,6 +202,48 @@ func TestMainPeerRunsBotInPlaceOfRoot(t *testing.T) {
 	errOut.Reset()
 	if code := Run(context.Background(), append(peerArgs(workspace, configRoot), "--main-peer", "root"), &out, &errOut); code != 2 {
 		t.Fatalf("caretz peer --main-peer: exit = %d, stderr = %q", code, errOut.String())
+	}
+}
+
+func TestBotWorkspaceDirStaysInsideMainWorkspace(t *testing.T) {
+	main := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(main, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{outside, "..", "../sibling", "out/../../x", "/", "link", "link/sub"} {
+		if dir, err := botWorkspaceDir(main, spec); err == nil {
+			t.Errorf("workspace %q accepted as %s", spec, dir)
+		}
+	}
+	for spec, want := range map[string]string{
+		"out/reviewer":                      filepath.Join(main, "out", "reviewer"),
+		".":                                 main,
+		filepath.Join(main, "abs", "inner"): filepath.Join(main, "abs", "inner"),
+		"a/../b":                            filepath.Join(main, "b"),
+		"..foo":                             filepath.Join(main, "..foo"),
+	} {
+		if got, err := botWorkspaceDir(main, spec); err != nil || got != want {
+			t.Errorf("workspace %q = %q, %v; want %q", spec, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "sub")); !os.IsNotExist(err) {
+		t.Fatalf("rejected workspace was created outside: %v", err)
+	}
+}
+
+func TestPeerCommandRefusesWorkspaceOutsideMain(t *testing.T) {
+	outside := t.TempDir()
+	workspace, configRoot := writePeerWorkspace(t, "---\ndescription: Reviews\nmode: peer\nworkspace: "+filepath.Join(outside, "bot")+"\n---\nReview.")
+	_, _, restore := setupTUIStreams(t, "/exit\n")
+	defer restore()
+
+	var out, errOut strings.Builder
+	if code := Run(context.Background(), peerArgs(workspace, configRoot), &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "must be inside the main workspace") {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if _, err := os.Stat(filepath.Join(outside, "bot")); !os.IsNotExist(err) {
+		t.Fatalf("bot workspace was created outside the main workspace: %v", err)
 	}
 }
 
@@ -402,7 +444,7 @@ func TestPeerCommandRejectsSessionSelectionFlags(t *testing.T) {
 
 type fakeBotSpawner struct{}
 
-func (fakeBotSpawner) SpawnTab(context.Context, string, string, herdr.Layout, []herdr.PaneCommand) ([]string, error) {
+func (fakeBotSpawner) SpawnTab(context.Context, string, string, panes.Layout, []panes.Command) ([]string, error) {
 	return nil, nil
 }
 

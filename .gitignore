@@ -37,6 +37,7 @@ Thumbs.db
 !.caretz/agents/
 !.caretz/agents/**
 .bench/
+.tmp/
 bench/runs/
 bench/models/
 /caretz-debug/

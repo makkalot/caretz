@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/makkalot/caretz/internal/herdr"
+	"github.com/makkalot/caretz/internal/panes"
 )
 
 // OutputRunner invokes the tmux binary without a shell and returns stdout.
@@ -66,15 +66,15 @@ func NewSpawnerFromEnvironment(opts SpawnerOptions) *Spawner {
 // Commands are typed into each pane's shell, so a command that exits leaves
 // its output on screen. It returns the pane IDs it started, in order, even
 // when a later step fails.
-func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout herdr.Layout, commands []herdr.PaneCommand) ([]string, error) {
+func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout panes.Layout, commands []panes.Command) ([]string, error) {
 	if s == nil || len(commands) == 0 {
 		return nil, nil
 	}
 	tmuxLayout := "tiled"
 	switch layout {
-	case herdr.LayoutRows:
+	case panes.LayoutRows:
 		tmuxLayout = "even-vertical"
-	case herdr.LayoutColumns:
+	case panes.LayoutColumns:
 		tmuxLayout = "even-horizontal"
 	}
 	out, err := s.call(ctx, "new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", tabLabel, "-c", cwd)
@@ -102,7 +102,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout her
 		if command.Label != "" {
 			_, _ = s.call(ctx, "select-pane", "-t", pane, "-T", command.Label)
 		}
-		if _, err := s.call(ctx, "send-keys", "-t", pane, "-l", herdr.ShellQuote(command.Command)); err != nil {
+		if _, err := s.call(ctx, "send-keys", "-t", pane, "-l", panes.ShellQuote(command.Command)); err != nil {
 			return started, fmt.Errorf("start %s in tmux pane: %w", command.Label, err)
 		}
 		if _, err := s.call(ctx, "send-keys", "-t", pane, "Enter"); err != nil {

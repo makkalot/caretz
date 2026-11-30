@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/makkalot/caretz/internal/panes"
 )
 
 // OutputRunner invokes the Herdr binary without a shell and returns stdout.
@@ -54,30 +56,10 @@ func NewSpawnerFromEnvironment(opts SpawnerOptions) *Spawner {
 	return &Spawner{bin: bin, workspace: strings.TrimSpace(getenv("HERDR_WORKSPACE_ID")), run: run, timeout: timeout}
 }
 
-// PaneCommand is a labelled command to start in its own pane.
-type PaneCommand struct {
-	Label string
-	// Command is shell-quoted by the spawner before Herdr types it.
-	Command []string
-}
-
-// Layout arranges the panes of a spawned tab.
-type Layout string
-
-const (
-	// LayoutDefault keeps the multiplexer's usual arrangement: stacked rows
-	// in Herdr, tiled in tmux.
-	LayoutDefault Layout = ""
-	// LayoutRows stacks panes top to bottom.
-	LayoutRows Layout = "rows"
-	// LayoutColumns places panes side by side.
-	LayoutColumns Layout = "columns"
-)
-
 // SpawnTab opens one background tab labelled tabLabel in cwd and starts each
 // command in its own pane, stacked vertically unless layout is columns. It
 // returns the pane IDs it started, in order, even when a later step fails.
-func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout Layout, commands []PaneCommand) ([]string, error) {
+func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout panes.Layout, commands []panes.Command) ([]string, error) {
 	if s == nil || len(commands) == 0 {
 		return nil, nil
 	}
@@ -100,7 +82,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout Lay
 		return nil, fmt.Errorf("create herdr tab: response has no root pane")
 	}
 	direction := "down"
-	if layout == LayoutColumns {
+	if layout == panes.LayoutColumns {
 		direction = "right"
 	}
 	var started []string
@@ -124,7 +106,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout Lay
 		if command.Label != "" {
 			_ = s.call(ctx, []string{"pane", "rename", pane, command.Label}, nil)
 		}
-		if err := s.call(ctx, []string{"pane", "run", pane, ShellQuote(command.Command)}, nil); err != nil {
+		if err := s.call(ctx, []string{"pane", "run", pane, panes.ShellQuote(command.Command)}, nil); err != nil {
 			return started, fmt.Errorf("start %s in herdr pane: %w", command.Label, err)
 		}
 		started = append(started, pane)
@@ -143,24 +125,6 @@ func (s *Spawner) call(ctx context.Context, args []string, out any) error {
 		return nil
 	}
 	return json.Unmarshal(data, out)
-}
-
-// ShellQuote joins args into one POSIX shell command line.
-func ShellQuote(args []string) string {
-	quoted := make([]string, len(args))
-	for i, arg := range args {
-		if arg != "" && strings.IndexFunc(arg, needsShellQuote) < 0 {
-			quoted[i] = arg
-			continue
-		}
-		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
-	}
-	return strings.Join(quoted, " ")
-}
-
-func needsShellQuote(r rune) bool {
-	safe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:@%+,", r)
-	return !safe
 }
 
 func runOutputCommand(ctx context.Context, path string, args []string) ([]byte, error) {

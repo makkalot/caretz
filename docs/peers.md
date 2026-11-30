@@ -53,7 +53,8 @@ run_timeout: 2h
 - `workspace` limits where the bot can write. The bot runs in that directory and
   can write only there, while the main workspace stays readable. Relative paths
   are resolved from the main workspace, and the directory is created on first
-  start.
+  start. It must stay inside the main workspace and can't pass through a
+  symlink; a bot whose `workspace` points elsewhere refuses to start.
 - `profile` picks the [runtime profile](profiles/_index.md) the bot runs with,
   so a reviewer can run read-only with its own tools and skills while your main
   session uses another profile.

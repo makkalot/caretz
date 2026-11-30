@@ -4,6 +4,8 @@ import (
 	"context"
 	"reflect"
 	"testing"
+
+	"github.com/makkalot/caretz/internal/panes"
 )
 
 func TestSpawnTabCreatesTabAndStacksPanes(t *testing.T) {
@@ -33,15 +35,15 @@ func TestSpawnTabCreatesTabAndStacksPanes(t *testing.T) {
 			return []byte(`{"result":{}}`), nil
 		},
 	})
-	panes, err := spawner.SpawnTab(context.Background(), "bots", "/work/my repo", LayoutDefault, []PaneCommand{
+	started, err := spawner.SpawnTab(context.Background(), "bots", "/work/my repo", panes.LayoutDefault, []panes.Command{
 		{Label: "reviewer", Command: []string{"/bin/caretz", "peer", "reviewer"}},
 		{Label: "planner", Command: []string{"/bin/caretz", "peer", "planner", "--config-root", "/work/it's"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(panes, []string{"w1:p7", "w1:p8"}) {
-		t.Fatalf("panes = %#v", panes)
+	if !reflect.DeepEqual(started, []string{"w1:p7", "w1:p8"}) {
+		t.Fatalf("started panes = %#v", started)
 	}
 	want := [][]string{
 		{"tab", "create", "--label", "bots", "--cwd", "/work/my repo", "--no-focus", "--workspace", "w1"},
@@ -71,7 +73,7 @@ func TestSpawnTabColumnsSplitsRight(t *testing.T) {
 			return []byte(`{"result":{}}`), nil
 		},
 	})
-	_, err := spawner.SpawnTab(context.Background(), "impl", "/work", LayoutColumns, []PaneCommand{
+	_, err := spawner.SpawnTab(context.Background(), "impl", "/work", panes.LayoutColumns, []panes.Command{
 		{Label: "a", Command: []string{"caretz", "peer", "a"}},
 		{Label: "b", Command: []string{"caretz", "peer", "b"}},
 	})
