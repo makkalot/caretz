@@ -375,9 +375,6 @@ func TestOpenAIResponsesOmitsLeadingItemWithoutSystemPrompt(t *testing.T) {
 	if len(params.Input) != 1 || params.Input[0].Role != "user" {
 		t.Fatalf("input = %#v, want only the user message", params.Input)
 	}
-	if params.Instructions != "" {
-		t.Fatalf("instructions = %q, want empty", params.Instructions)
-	}
 }
 
 func TestOpenAIResponsesSendsSessionAsPromptCacheKey(t *testing.T) {
@@ -710,7 +707,7 @@ func TestOpenAIResponsesStreamingMapsReasoningToolCallsAndUsage(t *testing.T) {
 	if !requestShape.Stream {
 		t.Fatalf("responses stream flag was not set: %#v", requestShape)
 	}
-	if requestShape.Instructions != "" || requestShape.Reasoning.Summary != "auto" || requestShape.Reasoning.Effort != "high" {
+	if requestShape.Reasoning.Summary != "auto" || requestShape.Reasoning.Effort != "high" {
 		t.Fatalf("responses request reasoning/system shape wrong: %#v", requestShape)
 	}
 	if len(requestShape.Input) == 0 || requestShape.Input[0].Role != "developer" || requestShape.Input[0].Content == nil || *requestShape.Input[0].Content != "system prompt" {

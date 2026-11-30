@@ -21,8 +21,10 @@ const DefaultTimeout = 2 * time.Minute
 var binaryPath string
 
 // BuildBinary compiles caretz once for the test package. Call it from TestMain
-// and pass the returned cleanup to defer. CARETZ_E2E_BINARY skips the build
-// and uses a prebuilt binary instead.
+// and pass the returned cleanup to defer. The binary is built with -tags e2e,
+// which lets scenarios point WebSearch at local fake providers.
+// CARETZ_E2E_BINARY skips the build and uses a prebuilt binary instead; build
+// it with -tags e2e too, or the web search scenarios reach no fake provider.
 func BuildBinary() (cleanup func(), err error) {
 	if prebuilt := os.Getenv("CARETZ_E2E_BINARY"); prebuilt != "" {
 		binaryPath = prebuilt
@@ -34,7 +36,7 @@ func BuildBinary() (cleanup func(), err error) {
 	}
 	cleanup = func() { _ = os.RemoveAll(dir) }
 	binaryPath = filepath.Join(dir, "caretz")
-	cmd := exec.Command("go", "build", "-o", binaryPath, "./cmd/caretz")
+	cmd := exec.Command("go", "build", "-tags", "e2e", "-o", binaryPath, "./cmd/caretz")
 	cmd.Dir = repoRoot()
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {

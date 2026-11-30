@@ -109,7 +109,6 @@ type chatFunctionToolDef struct {
 
 type responsesRequest struct {
 	Model          string                `json:"model"`
-	Instructions   string                `json:"instructions,omitempty"`
 	Input          []responsesInputItem  `json:"input"`
 	Tools          []responsesTool       `json:"tools,omitempty"`
 	Reasoning      responsesReasoning    `json:"reasoning,omitempty"`
