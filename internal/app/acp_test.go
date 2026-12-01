@@ -148,7 +148,7 @@ func TestACPPreparesTextAndImageAttachment(t *testing.T) {
 	if len(attachments) != 1 || attachments[0].Name != "camera_photo.jpg" || attachments[0].Kind != "image" {
 		t.Fatalf("attachments = %#v", attachments)
 	}
-	path := filepath.Join(acpAttachmentsDir(rt.SessionsDir, session.id), attachments[0].ID, attachments[0].Name)
+	path := filepath.Join(acpAttachmentsDir(rt.SessionsDir, acpAdapterType, session.id), attachments[0].ID, attachments[0].Name)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestACPAttachmentFailureRollsBackEarlierFiles(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid base64 was accepted")
 	}
-	entries, readErr := os.ReadDir(acpAttachmentsDir(rt.SessionsDir, session.id))
+	entries, readErr := os.ReadDir(acpAttachmentsDir(rt.SessionsDir, acpAdapterType, session.id))
 	if readErr != nil && !os.IsNotExist(readErr) {
 		t.Fatal(readErr)
 	}
@@ -255,7 +255,7 @@ func TestACPSendFilePersistsAndReplaysDownloadMetadata(t *testing.T) {
 		t.Fatalf("sent file metadata = %#v", file)
 	}
 	id := fmt.Sprint(file["id"])
-	stored := filepath.Join(acpAttachmentsDir(rt.SessionsDir, session.id), id, "report.txt")
+	stored := filepath.Join(acpAttachmentsDir(rt.SessionsDir, acpAdapterType, session.id), id, "report.txt")
 	if data, err := os.ReadFile(stored); err != nil || string(data) != "report contents" {
 		t.Fatalf("stored sent file = %q, %v", data, err)
 	}

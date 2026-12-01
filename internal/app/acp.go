@@ -1288,8 +1288,11 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(cwd)
 	ensureAgentsDirs(agentsDirs, s.rt.Logger)
+	if adapter == peerAdapter {
+		s.moveLegacyPeerAttachments(id)
+	}
 	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
-	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, id))
+	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, adapter, id))
 	fileSender := &acpFileSender{server: s, sessionID: id}
 	registry := s.acpToolRegistryForMode(cwd, s.currentACPMode(), readableRoots...).WithFileSender(fileSender)
 	systemPrompt, err := s.systemPromptForWorkspace(cwd, skillDirs, registry)
@@ -1696,7 +1699,7 @@ func (s *acpServer) switchACPMode(session *acpSession, mode string) error {
 	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(session.cwd)
 	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
-	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, session.id))
+	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, s.sessionAdapter(), session.id))
 	registry := s.acpToolRegistryForMode(session.cwd, mode, readableRoots...)
 	if session.fileSender != nil {
 		registry = registry.WithFileSender(session.fileSender)
@@ -2470,8 +2473,39 @@ func decodeParams(data json.RawMessage, target any) error {
 	return json.Unmarshal(data, target)
 }
 
-func acpAttachmentsDir(sessionsDir, sessionID string) string {
-	return filepath.Join(sessionsDir, acpAdapterType, sessionID, "attachments")
+// acpAttachmentsDir holds a session's prompt attachments and sent files,
+// inside the session's own directory: sessions/acp/<id> for an ordinary
+// session, sessions/peer/<bot> for a peer bot's.
+func acpAttachmentsDir(sessionsDir, adapter, sessionID string) string {
+	return filepath.Join(sessionsDir, adapter, sessionID, "attachments")
+}
+
+// moveLegacyPeerAttachments moves the files a bot stored under
+// sessions/acp/<bot>/attachments, before they lived in its own session
+// directory, into place, so they download through the bot's route again.
+// Prompt text in the bot's history still names their old paths, which the
+// bot can no longer read. A failure is logged and the bot opens anyway: only
+// the old files stay unreachable. Remove once deployed bots have restarted.
+func (s *acpServer) moveLegacyPeerAttachments(name string) {
+	legacy := acpAttachmentsDir(s.rt.SessionsDir, acpAdapterType, name)
+	current := acpAttachmentsDir(s.rt.SessionsDir, peerAdapter, name)
+	if _, err := os.Lstat(legacy); err != nil {
+		return
+	}
+	if _, err := os.Lstat(current); err == nil {
+		s.rt.Logger.Warn("Peer bot %s: not moving its old attachments from %s: %s already exists", name, legacy, current)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(current), 0o755); err != nil {
+		s.rt.Logger.Warn("Peer bot %s: moving its old attachments: %v", name, err)
+		return
+	}
+	if err := os.Rename(legacy, current); err != nil {
+		s.rt.Logger.Warn("Peer bot %s: moving its old attachments: %v", name, err)
+		return
+	}
+	// Leave no empty sessions/acp/<bot> behind; it holds nothing else.
+	_ = os.Remove(filepath.Dir(legacy))
 }
 
 func (f *acpFileSender) SendFile(ctx context.Context, sourcePath, caption, messageID string) (string, error) {
@@ -2513,7 +2547,7 @@ func (f *acpFileSender) SendFile(ctx context.Context, sourcePath, caption, messa
 		kind = "image"
 	}
 	id := uuid.NewV4().String()
-	root := acpAttachmentsDir(f.server.rt.SessionsDir, f.sessionID)
+	root := acpAttachmentsDir(f.server.rt.SessionsDir, f.server.sessionAdapter(), f.sessionID)
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", fmt.Errorf("create sent-file directory: %w", err)
 	}
@@ -2656,7 +2690,7 @@ func (s *acpServer) storeACPAttachment(session *acpSession, kind, name, mimeType
 	}
 	name = sanitizeACPAttachmentName(name, kind)
 	id := uuid.NewV4().String()
-	root := acpAttachmentsDir(s.rt.SessionsDir, session.id)
+	root := acpAttachmentsDir(s.rt.SessionsDir, s.sessionAdapter(), session.id)
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return eventing.MessageAttachment{}, "", "", fmt.Errorf("create attachment directory: %w", err)
 	}

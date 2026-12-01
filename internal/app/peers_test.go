@@ -601,3 +601,77 @@ func TestPeerSessionUpdatedAtMatchesSessionListFormat(t *testing.T) {
 		t.Fatalf("updatedAt = %q, %v", updatedAt, ok)
 	}
 }
+
+func TestPeerBotStoresAttachmentsInItsSessionDir(t *testing.T) {
+	root := t.TempDir()
+	rt := newTestACPRuntime(t, root, &acpMockProvider{})
+	writeFile := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readFile := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	legacyDir := acpAttachmentsDir(rt.SessionsDir, acpAdapterType, "reviewer")
+	botDir := acpAttachmentsDir(rt.SessionsDir, peerAdapter, "reviewer")
+	// A file the bot sent before its attachments lived in its session directory.
+	writeFile(filepath.Join(legacyDir, "old-id", "old.html"), "old report")
+
+	var out strings.Builder
+	server := &acpServer{rt: rt, out: &out, sessions: map[string]*acpSession{}, peer: &peerLaunch{
+		def:     subagents.Definition{Name: "reviewer", Mode: subagents.ModePeer},
+		mainDir: root,
+		workDir: root,
+	}}
+	open := func() *acpSession {
+		t.Helper()
+		session, err := server.openSession("reviewer", root)
+		if err != nil {
+			t.Fatalf("openSession() error = %v", err)
+		}
+		return session
+	}
+
+	session := open()
+	if got := readFile(filepath.Join(botDir, "old-id", "old.html")); got != "old report" {
+		t.Fatalf("moved file = %q", got)
+	}
+	if _, err := os.Stat(filepath.Dir(legacyDir)); !os.IsNotExist(err) {
+		t.Fatalf("legacy session directory left behind: %v", err)
+	}
+
+	// A file the bot sends now is stored with its own session.
+	writeFile(filepath.Join(root, "report.html"), "<html>report</html>")
+	if _, err := session.fileSender.SendFile(context.Background(), filepath.Join(root, "report.html"), "", ""); err != nil {
+		t.Fatalf("SendFile() error = %v", err)
+	}
+	file := findSentFileUpdate(t, decodeJSONLines(t, out.String()))
+	id := fmt.Sprint(file["id"])
+	if got := readFile(filepath.Join(botDir, id, "report.html")); got != "<html>report</html>" {
+		t.Fatalf("sent file = %q", got)
+	}
+	if file["downloadPath"] != "sessions/reviewer/attachments/"+id {
+		t.Fatalf("downloadPath = %v", file["downloadPath"])
+	}
+	_ = session.session.Close()
+
+	// With the bot's directory in place, a legacy one is left alone.
+	writeFile(filepath.Join(legacyDir, "stray", "x.html"), "stray")
+	_ = open().session.Close()
+	if got := readFile(filepath.Join(legacyDir, "stray", "x.html")); got != "stray" {
+		t.Fatalf("stray legacy file = %q", got)
+	}
+	if got := readFile(filepath.Join(botDir, id, "report.html")); got != "<html>report</html>" {
+		t.Fatalf("sent file after reopening = %q", got)
+	}
+}
