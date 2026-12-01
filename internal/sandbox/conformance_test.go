@@ -173,6 +173,33 @@ func TestConformanceFilesystemExtraRoots(t *testing.T) {
 	})
 }
 
+// A workspace inside a readable root, such as a confined peer bot's directory
+// inside the main workspace, stays writable; the rest of the root does not.
+func TestConformanceFilesystemWorkspaceInsideReadableRoot(t *testing.T) {
+	requireConformance(t)
+	readRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(readRoot, "input"), []byte("readable"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := NewRunner(Config{ReadableRoots: []string{readRoot}})
+	conformanceModes(t, runner, func(t *testing.T, run func(string, string, RunOptions) (string, string, error)) {
+		cwd := filepath.Join(readRoot, t.Name()[strings.LastIndex(t.Name(), "/")+1:])
+		if err := os.Mkdir(cwd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		denied := filepath.Join(readRoot, "denied-"+filepath.Base(cwd))
+		command := fmt.Sprintf(`cat ../input && printf ok > value; if printf bad > %q 2>/dev/null; then exit 20; fi`, denied)
+		out, stderr, err := run(cwd, command, RunOptions{})
+		if err != nil || out != "readable" {
+			t.Fatalf("out=%q stderr=%q err=%v", out, stderr, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(cwd, "value")); err != nil || string(data) != "ok" {
+			t.Fatalf("workspace write=%q err=%v", data, err)
+		}
+		requireHostAbsent(t, denied)
+	})
+}
+
 func TestConformanceFilesystemPerCommandRoots(t *testing.T) {
 	requireConformance(t)
 	readRoot, writeRoot := t.TempDir(), t.TempDir()
