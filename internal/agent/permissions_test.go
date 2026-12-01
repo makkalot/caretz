@@ -301,6 +301,44 @@ func TestPermissionRequestWithoutTimeoutWaitsForAnswer(t *testing.T) {
 	}
 }
 
+func TestQuestionIgnoresPermissionTimeout(t *testing.T) {
+	session, err := NewAgentSession("test", "question-no-timeout", SessionParams{
+		InMemorySessionStore: true,
+		Provider:             &mockProvider{},
+		PermissionTimeout:    10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+
+	questions := []eventing.Question{{Header: "Storage", Question: "Which?", Options: []eventing.QuestionOption{{Label: "SQLite"}, {Label: "Files"}}}}
+	done := make(chan eventing.PermissionResolution, 1)
+	go func() {
+		resolution, _ := session.askQuestions(context.Background(), llm.ToolCall{ID: "call-ask", Name: tools.AskUserToolName}, questions)
+		done <- resolution
+	}()
+	var pending []eventing.PermissionRequest
+	for deadline := time.Now().Add(time.Second); len(pending) == 0 && time.Now().Before(deadline); {
+		pending = session.PendingPermissions()
+		time.Sleep(time.Millisecond)
+	}
+	if len(pending) != 1 || !pending[0].ExpiresAt.IsZero() {
+		t.Fatalf("pending = %+v, want one question without an expiry", pending)
+	}
+	select {
+	case got := <-done:
+		t.Fatalf("question resolved without an answer: %+v", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := session.ResolvePermission(eventing.PermissionResolution{RequestID: pending[0].RequestID, Decision: eventing.PermissionDecisionDeny}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.Decision != eventing.PermissionDecisionDeny || got.Resolver == "permission-timeout" {
+		t.Fatalf("resolution = %+v, want the user's dismissal", got)
+	}
+}
+
 func TestPermissionResolutionRejectsConflict(t *testing.T) {
 	session := &AgentSession{
 		channelId:             "permission-conflict",

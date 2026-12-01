@@ -32,6 +32,8 @@ type acpCommandOptions struct {
 	Incognito     bool           `flag:"incognito" help:"Keep the agent session in memory instead of writing session files" group:"Session state"`
 	AllowedModels stringListFlag `flag:"allowed-model" help:"Restrict ACP to these configured provider/model references. Can be specified multiple times." group:"Model and context"`
 	Peer          string         `flag:"peer" help:"Run the named peer bot and serve only its session, which clients open with session/load" group:"Session state"`
+	// DisableAskUser keeps the AskUser tool off every ACP turn.
+	DisableAskUser bool `flag:"disable-ask-user" help:"Never offer the AskUser tool, even to clients that declare they can show questions" group:"Execution and sandbox"`
 }
 
 type cliEnvironment struct {
@@ -79,7 +81,7 @@ func newCaretzCLICommand(env cliEnvironment) *clicmd.Command {
 				return code
 			}
 			rt.printModelNotices(env.stderr)
-			return runACPServerWithAllowedModels(ctx, rt, os.Stdin, env.stdout, env.stderr, values.AllowedModels)
+			return runACPServerWithOptions(ctx, rt, os.Stdin, env.stdout, env.stderr, ACPServerOptions{AllowedModels: values.AllowedModels, DisableAskUser: values.DisableAskUser})
 		},
 	}
 	// A bot is a normal session that keeps running, so it takes every root flag.

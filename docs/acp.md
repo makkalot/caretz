@@ -135,6 +135,45 @@ during one waits for it. When no prompt is running, the editor's stop action
 cancels it. Nobody can approve anything during it, so a command that needs
 approval is refused.
 
+## Questions From the Agent
+
+The `AskUser` tool lets the model stop and ask 1-4 multiple-choice questions.
+Standard ACP has no way to show them, so caretz offers the tool only to a
+client that says it can: `initialize` advertises
+`_meta.caretz.permissionKinds: ["question"]`, and the client declares the same
+on each `session/prompt`:
+
+```text
+{"sessionId":"…","prompt":[…],"_meta":{"caretz":{"permissionKinds":["question"]}}}
+```
+
+Editors such as Zed never declare it, so their models never ask. Turns you
+didn't start, such as a peer bot's message or a schedule, never ask either.
+A peer bot's session asks like any other when you prompt it. `caretz acp
+--disable-ask-user` turns the tool off for every client.
+
+A question arrives as `caretz/permission_requested` with a `requestId`, the
+`questions` (`header`, `question`, `multiSelect`, `options`), and the
+`turnId` and `toolCallId` it belongs to. The client answers or dismisses it
+with the `caretz/resolve_permission` method:
+
+```text
+{"sessionId":"…","requestId":"…","decision":"allow","answers":[{"selected":["SQLite"]},{"selected":[],"other":"Use Redis"}]}
+{"sessionId":"…","requestId":"…","decision":"deny"}
+```
+
+Each answer names its question's options, gives its own `other` text, or
+both; a single-select question takes one option. A request that is no longer
+pending fails with JSON-RPC error `-32010`. `caretz/permission_resolved` then
+reports the `outcome` (`answered` with the `answers`, `dismissed`, or
+`cancelled` when the turn is stopped) to every client.
+
+A question waits until it is answered, dismissed, or the turn is stopped;
+`--permission-timeout` doesn't apply to it. Session setup results carry the
+waiting ones in `pendingPermissions`. The `AskUser` tool call carries the
+questions in `_meta.caretz.question`, and its result adds the `requestId`,
+`outcome`, and `answers`, live and in history.
+
 ## When It Doesn't Work
 
 Add `-v` after `acp` in `args` to write

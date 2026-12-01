@@ -26,7 +26,9 @@ When the sandbox blocks a command, Caretz shows what was refused and asks:
 Judge the command itself, not the reason the model gives. The same offer
 applies to commands you type with `!`, such as `!sudo systemctl status ollama`.
 Caretz waits as long as it takes for an answer; for unattended runs,
-`--permission-timeout 5m` denies any prompt left unanswered that long.
+`--permission-timeout 5m` denies any prompt left unanswered that long. It
+doesn't apply to the model's multiple-choice questions, which wait until you
+answer or stop the turn.
 
 ## When Caretz Asks
 

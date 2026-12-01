@@ -63,6 +63,8 @@ type acpServer struct {
 	// peer, when set, makes this server run one peer bot: it serves only the
 	// bot's durable session, which runs whether or not a client is attached.
 	peer *peerLaunch
+	// disableAskUser keeps AskUser off every turn; see ACPServerOptions.
+	disableAskUser bool
 }
 
 func (s *acpServer) fileConfig() config.Config {
@@ -107,6 +109,11 @@ type acpSession struct {
 	background *acpTurn
 	// turn describes the running turn, prompted or not, for activeTurn.
 	turn *acpTurnInfo
+	// pendingQuestions are the AskUser questions waiting for an answer, by
+	// request ID; askedQuestions are finished ones, by tool call ID, until
+	// their tool result is sent. mu guards both.
+	pendingQuestions map[string]*acpPendingQuestion
+	askedQuestions   map[string]acpAskedQuestion
 	// detached is set while no client has the session open, which only a
 	// peer bot's session can be. Its live updates are dropped meanwhile;
 	// session/load replays them from history.
@@ -213,6 +220,7 @@ type acpPromptParams struct {
 	Prompt    []acpContentBlock `json:"prompt"`
 	Content   []acpContentBlock `json:"content"`
 	Message   string            `json:"message"`
+	Meta      acpCaretzMeta     `json:"_meta"`
 }
 
 type acpSetConfigOptionParams struct {
@@ -269,11 +277,11 @@ func RunACP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 }
 
 func runACPServer(ctx context.Context, rt *Runtime, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runACPServerWithAllowedModels(ctx, rt, stdin, stdout, stderr, nil)
+	return runACPServerWithOptions(ctx, rt, stdin, stdout, stderr, ACPServerOptions{})
 }
 
-func runACPServerWithAllowedModels(ctx context.Context, rt *Runtime, stdin io.Reader, stdout, stderr io.Writer, allowedModels []string) int {
-	server, err := NewACPServer(rt, allowedModels)
+func runACPServerWithOptions(ctx context.Context, rt *Runtime, stdin io.Reader, stdout, stderr io.Writer, opts ACPServerOptions) int {
+	server, err := NewACPServerWithOptions(rt, opts)
 	if err != nil {
 		output.Errorf(stderr, "%v", err)
 		return 1
@@ -285,13 +293,29 @@ func runACPServerWithAllowedModels(ctx context.Context, rt *Runtime, stdin io.Re
 	return 0
 }
 
+// ACPServerOptions controls one ACP server.
+type ACPServerOptions struct {
+	// AllowedModels restricts the server to these configured models; empty
+	// allows every model.
+	AllowedModels []string
+	// DisableAskUser stops the server from offering AskUser, whatever kinds
+	// a client's prompt declares.
+	DisableAskUser bool
+}
+
 // NewACPServer constructs an ACP server over an existing configured runtime.
 func NewACPServer(rt *Runtime, allowedModels []string) (ACPServer, error) {
+	return NewACPServerWithOptions(rt, ACPServerOptions{AllowedModels: allowedModels})
+}
+
+// NewACPServerWithOptions constructs an ACP server over an existing
+// configured runtime.
+func NewACPServerWithOptions(rt *Runtime, opts ACPServerOptions) (ACPServer, error) {
 	if rt == nil {
 		return nil, fmt.Errorf("runtime is nil")
 	}
-	allowed := make(map[string]bool, len(allowedModels))
-	for _, ref := range allowedModels {
+	allowed := make(map[string]bool, len(opts.AllowedModels))
+	for _, ref := range opts.AllowedModels {
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
 			continue
@@ -303,9 +327,10 @@ func NewACPServer(rt *Runtime, allowedModels []string) (ACPServer, error) {
 	}
 
 	server := &acpServer{
-		rt:            rt,
-		sessions:      map[string]*acpSession{},
-		allowedModels: allowed,
+		rt:             rt,
+		sessions:       map[string]*acpSession{},
+		allowedModels:  allowed,
+		disableAskUser: opts.DisableAskUser,
 	}
 	return server, nil
 }
@@ -527,6 +552,7 @@ func (s *acpServer) handle(ctx context.Context, req acpRequest) (any, *acpError)
 				},
 			},
 			"authMethods": []any{},
+			"_meta":       map[string]any{"caretz": map[string]any{"permissionKinds": s.permissionKinds()}},
 		}, nil
 	case "session/new":
 		return s.handleSessionNew(req.Params)
@@ -553,6 +579,8 @@ func (s *acpServer) handle(ctx context.Context, req acpRequest) (any, *acpError)
 		return s.handleSetConfigOption(ctx, params)
 	case "session/set_config_option":
 		return s.handleSetConfigOption(ctx, req.Params)
+	case "caretz/resolve_permission":
+		return s.handleResolvePermission(req.Params)
 	default:
 		return nil, &acpError{Code: -32601, Message: "method not found"}
 	}
@@ -901,10 +929,14 @@ func (s *acpServer) handlePrompt(ctx context.Context, requestID json.RawMessage,
 		session.debugf("session/prompt command complete: stopReason=end_turn")
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}
+	agentCtx := turnCtx
+	if s.questionsOffered(p.Meta) {
+		agentCtx = session.session.WithQuestions(turnCtx)
+	}
 	if committed {
-		_, err = session.session.ProcessUserEventUntilStop(turnCtx, userEvent, turn.stop)
+		_, err = session.session.ProcessUserEventUntilStop(agentCtx, userEvent, turn.stop)
 	} else {
-		_, err = session.session.CallUserEvent(turnCtx, userEvent, accepted)
+		_, err = session.session.CallUserEvent(agentCtx, userEvent, accepted)
 	}
 	if err != nil {
 		if agent.IsCleanStop(err) {
@@ -1052,7 +1084,7 @@ func (s *acpServer) handleSetConfigOption(ctx context.Context, params json.RawMe
 func (s *acpServer) sessionSetupResult(session *acpSession) map[string]any {
 	// activeTurn is null when no turn runs; otherwise the client can show the
 	// session busy and match the prompt response by promptRequestId.
-	result := map[string]any{"sessionId": session.id, "activeTurn": session.activeTurn()}
+	result := map[string]any{"sessionId": session.id, "activeTurn": session.activeTurn(), "pendingPermissions": session.pendingPermissions()}
 	if options := s.configOptionsForSession(session); len(options) > 0 {
 		result["configOptions"] = options
 	}
@@ -1899,6 +1931,9 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 			return err
 		}
 	}
+	if err := s.registerQuestionEvents(session); err != nil {
+		return err
+	}
 	// Turns the client did not prompt, such as one started by a peer bot's
 	// message, record their own user message; echo it so live output matches
 	// what session/load replays.
@@ -1938,7 +1973,7 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 			s.notifyProvisionalClear(session.id)
 		}
 		for _, tc := range p.Message.ToolCalls {
-			s.notifyToolCall(session.id, tc)
+			s.notifyToolCall(session.id, tc, acpAskUserCallMeta(tc))
 		}
 		return nil
 	}); err != nil {
@@ -1949,7 +1984,11 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
 			return nil
 		}
-		s.notifyToolResult(session.id, p)
+		var question map[string]any
+		if asked, ok := session.takeAskedQuestion(p.Tool.ID); ok {
+			question = asked.meta()
+		}
+		s.notifyToolResult(session.id, p, question)
 		return nil
 	}); err != nil {
 		return err
@@ -1989,6 +2028,7 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 	events := append(append([]*types.Event{}, audit...), contextEvents...)
 	sort.SliceStable(events, func(i, j int) bool { return events[i].OccurredOn.Before(events[j].OccurredOn) })
 	reasoningDelta := map[string]bool{}
+	questions := acpQuestionHistory(audit)
 	for _, event := range events {
 		switch event.EventType {
 		case eventing.LogMessageUserCreated, eventing.LogMessageAgentCreated, eventing.LogMessageAgentInterrupted:
@@ -2043,12 +2083,16 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 				s.notifyLocked("session/update", acpThoughtUpdate(session.id, session.reasoningMessageID(key), payload.ReasoningSummary))
 			}
 			for _, call := range payload.Message.ToolCalls {
-				s.notifyLocked("session/update", acpToolCallUpdate(session.id, call))
+				s.notifyLocked("session/update", withQuestionMeta(acpToolCallUpdate(session.id, call), acpAskUserCallMeta(call)))
 			}
 		case eventing.LLMToolCallResultCreated:
 			var payload eventing.LLMToolCallResult
 			if json.Unmarshal([]byte(event.Payload), &payload) == nil {
-				s.notifyLocked("session/update", acpToolResultUpdate(session.id, payload))
+				var question map[string]any
+				if asked, ok := questions[payload.Tool.ID]; ok {
+					question = asked.meta()
+				}
+				s.notifyLocked("session/update", withQuestionMeta(acpToolResultUpdate(session.id, payload), question))
 			}
 		case eventing.LLMToolCallRecoveryResultCreated:
 			recovery, decodeErr := eventing.DecodeRecoveryPayload(event)
@@ -2191,8 +2235,10 @@ func (s *acpServer) notifyAgentThoughtText(sessionID, messageID, text string) {
 	})
 }
 
-func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall) {
-	s.notify("session/update", map[string]any{
+// notifyToolCall announces a tool call. question, when set, is the AskUser
+// call's _meta.caretz.question.
+func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall, question map[string]any) {
+	s.notify("session/update", withQuestionMeta(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "tool_call",
@@ -2202,7 +2248,7 @@ func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall) {
 			"status":        "pending",
 			"rawInput":      acpToolRawInput(tc.Arguments),
 		},
-	})
+	}, question))
 	s.notify("session/update", map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
@@ -2213,7 +2259,9 @@ func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall) {
 	})
 }
 
-func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCallResult) {
+// notifyToolResult reports a tool's result. question, when set, is the
+// finished AskUser question's _meta.caretz.question.
+func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCallResult, question map[string]any) {
 	status := "completed"
 	if result.Error != "" {
 		status = "failed"
@@ -2222,7 +2270,7 @@ func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCa
 	if result.Error != "" && content == "" {
 		content = result.Error
 	}
-	s.notify("session/update", map[string]any{
+	s.notify("session/update", withQuestionMeta(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "tool_call_update",
@@ -2232,7 +2280,7 @@ func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCa
 				{"type": "content", "content": acpTextContent(content)},
 			},
 		},
-	})
+	}, question))
 }
 
 // notifyStatus shows a long-running command's progress, such as a local

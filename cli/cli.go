@@ -147,7 +147,7 @@ func (r *Runtime) NewACPServer(opts acp.ServerOptions) (acp.Server, error) {
 	if r == nil || r.inner == nil {
 		return nil, fmt.Errorf("runtime is nil")
 	}
-	return caretzapp.NewACPServer(r.inner, opts.AllowedModels)
+	return caretzapp.NewACPServerWithOptions(r.inner, caretzapp.ACPServerOptions{AllowedModels: opts.AllowedModels, DisableAskUser: opts.DisableAskUser})
 }
 
 // PeerBot is a peer bot the runtime's workspace defines. Running and PID say
