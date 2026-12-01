@@ -295,8 +295,14 @@ func TestConfinedBotWritesOnlyItsWorkspace(t *testing.T) {
 	if err := launch.configureSession(session); err != nil {
 		t.Fatal(err)
 	}
-	if prompt := launch.systemPrompt(); !strings.Contains(prompt, "read-only for you") || !strings.Contains(prompt, "Review carefully.") {
+	if prompt := launch.systemPrompt(); !strings.Contains(prompt, "read-only for you") || !strings.Contains(prompt, "Review carefully.") ||
+		!strings.Contains(prompt, "send with SendFile, such as reports, inside "+botDir+", not in /tmp") {
 		t.Fatalf("system prompt = %q", prompt)
+	}
+	// An unconfined bot is told to write files it sends into the workspace.
+	unconfined := &peerLaunch{def: launch.def, mainDir: mainDir, workDir: mainDir}
+	if prompt := unconfined.systemPrompt(); strings.Contains(prompt, "read-only for you") || !strings.Contains(prompt, "inside "+mainDir+", not in /tmp") {
+		t.Fatalf("unconfined system prompt = %q", prompt)
 	}
 
 	call := func(name string, args map[string]string) string {

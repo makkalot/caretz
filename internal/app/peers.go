@@ -223,6 +223,9 @@ func (l *peerLaunch) systemPrompt() string {
 	if l.confined() {
 		fmt.Fprintf(&b, "\nWorking directory: %s\nYou may write only inside %s. The main workspace %s is read-only for you.", l.workDir, l.workDir, l.mainDir)
 	}
+	// A bot's turns often run with nobody to approve reading a file outside
+	// its roots, so a file it sends must already be somewhere it can read.
+	fmt.Fprintf(&b, "\n\nWrite files you will send with SendFile, such as reports, inside %s, not in /tmp or another directory outside it: SendFile can't send them from there.", l.workDir)
 	return b.String()
 }
 
