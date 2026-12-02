@@ -26,6 +26,9 @@ func questionResolution(terminal *ansi.Terminal, request eventing.PermissionRequ
 	resolution := eventing.PermissionResolution{RequestID: request.RequestID, Resolver: "tui"}
 	switch outcome {
 	case questionsAnswered:
+		if err := eventing.ValidateQuestionAnswers(questions, answers); err != nil {
+			return eventing.PermissionResolution{}, err
+		}
 		resolution.Decision = eventing.PermissionDecisionAllow
 		resolution.Metadata = eventing.QuestionAnswersMetadata(answers)
 	case questionsDismissed:

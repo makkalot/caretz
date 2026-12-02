@@ -135,7 +135,9 @@ func (a *AgentSession) requestPermission(ctx context.Context, call llm.ToolCall,
 
 func (a *AgentSession) awaitPermission(ctx context.Context, request eventing.PermissionRequest) (eventing.PermissionResolution, error) {
 	var expired <-chan time.Time
-	if a.permissionTimeout > 0 {
+	// A question waits until someone answers or the turn ends: a user who
+	// comes back to it later must not find it expired.
+	if a.permissionTimeout > 0 && request.Capability != eventing.PermissionCapabilityQuestion {
 		request.ExpiresAt = time.Now().Add(a.permissionTimeout)
 		timer := time.NewTimer(a.permissionTimeout)
 		defer timer.Stop()

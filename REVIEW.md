@@ -95,7 +95,11 @@ and quote the entry. Each entry gives the pattern, why it's fine, and who
 decided when. Add entries with `/review-triage`, never by hand in a feature
 change.
 
-- *(none yet)*
+- **SendMessage from plan mode or a read-only session**: a session that
+  can't edit may still message peer bots, which act under their own
+  `permission`, `workspace`, and `accept_from`. Not a problem because a
+  read-only bot is meant to delegate. Still a finding if a message widens
+  the receiving bot's limits. (makkalot, 2026-11-30, from R2-SEC-1)
 
 ## Security
 

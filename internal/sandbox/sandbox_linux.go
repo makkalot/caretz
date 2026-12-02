@@ -277,15 +277,21 @@ func bwrapArgsForContainerMode(workDir, binaryPath string, unrestrictedNetwork b
 			args = append(args, "--bind", scratch, scratch)
 		}
 	} else {
-		args = append(args, "--bind", workDir, workDir)
+		// A later bind covers earlier ones beneath it, so readable roots go
+		// first: a writable directory inside one, such as a confined peer
+		// bot's directory inside the main workspace, must stay writable.
+		// Readable roots inside a writable directory are still skipped, so
+		// they never turn part of it read-only.
+		writableBinds := []string{workDir}
 		for _, root := range writableRoots {
-			if root == "" || root == workDir {
-				continue
+			if root != "" && root != workDir {
+				writableBinds = append(writableBinds, root)
 			}
-			args = append(args, "--bind", root, root)
-			coveredBinds = append(coveredBinds, root)
 		}
-		args, coveredBinds = appendReadOnlyRootBinds(args, readableRoots, coveredBinds)
+		args, coveredBinds = appendReadOnlyRootBinds(args, readableRoots, append(coveredBinds, writableBinds[1:]...))
+		for _, root := range writableBinds {
+			args = append(args, "--bind", root, root)
+		}
 	}
 
 	args = append(args, []string{

@@ -27,6 +27,14 @@ func (a *AgentSession) askQuestions(ctx context.Context, call llm.ToolCall, ques
 	return a.awaitPermission(ctx, request)
 }
 
+// WithQuestions lets a turn run with ctx ask the user AskUser questions,
+// which wait in PendingPermissions until ResolvePermission answers them. A
+// client that can show questions, such as an ACP client that declared the
+// question kind, installs it on its own turns.
+func (a *AgentSession) WithQuestions(ctx context.Context) context.Context {
+	return tools.WithQuestionAsker(ctx, a.askQuestions)
+}
+
 // withAskUser adds AskUser to a turn someone can answer. Prompt mode,
 // scheduled runs and registries that disable it, such as subagents', never
 // see it.

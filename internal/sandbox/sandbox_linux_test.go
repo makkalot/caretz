@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -336,6 +337,34 @@ func TestBwrapArgsReadableRoots(t *testing.T) {
 	readOnly := bwrapArgs("/work", "/caretz-test", false, nil, true, []string{"/readonly"}, nil, "")
 	if !containsSequence(readOnly, "--ro-bind", "/readonly", "/readonly") {
 		t.Fatalf("expected read-only args to bind readable root read-only: %v", readOnly)
+	}
+}
+
+// A later bind covers earlier ones beneath it, so a readable root that holds
+// the workspace or a writable root is bound before them, and one inside a
+// writable root is not bound at all.
+// parity: policy.readable-roots policy.writable-roots
+func TestBwrapArgsBindWritableDirectoriesAfterReadableParents(t *testing.T) {
+	args := bwrapArgs("/main/bot", "/caretz-test", false, nil, false, []string{"/main", "/shared/out/docs"}, []string{"/shared/out"}, "")
+	index := func(want ...string) int {
+		t.Helper()
+		for i := 0; i+len(want) <= len(args); i++ {
+			if slices.Equal(args[i:i+len(want)], want) {
+				return i
+			}
+		}
+		t.Fatalf("args missing %q: %v", want, args)
+		return -1
+	}
+	parent := index("--ro-bind", "/main", "/main")
+	if workspace := index("--bind", "/main/bot", "/main/bot"); workspace < parent {
+		t.Fatalf("workspace bound before its readable parent: %v", args)
+	}
+	if writable := index("--bind", "/shared/out", "/shared/out"); writable < parent {
+		t.Fatalf("writable root bound before a readable root: %v", args)
+	}
+	if containsSequence(args, "--ro-bind", "/shared/out/docs", "/shared/out/docs") {
+		t.Fatalf("readable root inside a writable root made part of it read-only: %v", args)
 	}
 }
 

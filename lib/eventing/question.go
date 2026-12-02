@@ -3,6 +3,7 @@ package eventing
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // PermissionCapabilityQuestion marks a PermissionRequest that asks the user
@@ -61,6 +62,45 @@ func DecodeQuestions(request PermissionRequest) ([]Question, error) {
 func QuestionAnswersMetadata(answers []QuestionAnswer) map[string]string {
 	data, _ := json.Marshal(answers)
 	return map[string]string{QuestionAnswersKey: string(data)}
+}
+
+// ValidateQuestionAnswers checks answers against the questions they answer:
+// exactly one answer per question, each with a chosen option, its own text,
+// or both; every chosen label one of that question's options, chosen once;
+// and at most one label for a single-select question.
+func ValidateQuestionAnswers(questions []Question, answers []QuestionAnswer) error {
+	if len(answers) != len(questions) {
+		return fmt.Errorf("got %d answers for %d questions", len(answers), len(questions))
+	}
+	for i, q := range questions {
+		n, answer := i+1, answers[i]
+		if len(answer.Selected) == 0 && strings.TrimSpace(answer.Other) == "" {
+			return fmt.Errorf("answer %d: choose an option or give your own answer", n)
+		}
+		if !q.MultiSelect && len(answer.Selected) > 1 {
+			return fmt.Errorf("answer %d: question %q takes one option", n, q.Header)
+		}
+		seen := map[string]bool{}
+		for _, label := range answer.Selected {
+			if seen[label] {
+				return fmt.Errorf("answer %d: option %q chosen twice", n, label)
+			}
+			seen[label] = true
+			if !questionHasOption(q, label) {
+				return fmt.Errorf("answer %d: %q is not an option of question %q", n, label, q.Header)
+			}
+		}
+	}
+	return nil
+}
+
+func questionHasOption(q Question, label string) bool {
+	for _, option := range q.Options {
+		if option.Label == label {
+			return true
+		}
+	}
+	return false
 }
 
 // DecodeQuestionAnswers returns the answers in a question resolution.

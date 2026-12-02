@@ -148,7 +148,7 @@ func TestACPPreparesTextAndImageAttachment(t *testing.T) {
 	if len(attachments) != 1 || attachments[0].Name != "camera_photo.jpg" || attachments[0].Kind != "image" {
 		t.Fatalf("attachments = %#v", attachments)
 	}
-	path := filepath.Join(acpAttachmentsDir(rt.SessionsDir, session.id), attachments[0].ID, attachments[0].Name)
+	path := filepath.Join(acpAttachmentsDir(rt.SessionsDir, acpAdapterType, session.id), attachments[0].ID, attachments[0].Name)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestACPAttachmentFailureRollsBackEarlierFiles(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid base64 was accepted")
 	}
-	entries, readErr := os.ReadDir(acpAttachmentsDir(rt.SessionsDir, session.id))
+	entries, readErr := os.ReadDir(acpAttachmentsDir(rt.SessionsDir, acpAdapterType, session.id))
 	if readErr != nil && !os.IsNotExist(readErr) {
 		t.Fatal(readErr)
 	}
@@ -255,7 +255,7 @@ func TestACPSendFilePersistsAndReplaysDownloadMetadata(t *testing.T) {
 		t.Fatalf("sent file metadata = %#v", file)
 	}
 	id := fmt.Sprint(file["id"])
-	stored := filepath.Join(acpAttachmentsDir(rt.SessionsDir, session.id), id, "report.txt")
+	stored := filepath.Join(acpAttachmentsDir(rt.SessionsDir, acpAdapterType, session.id), id, "report.txt")
 	if data, err := os.ReadFile(stored); err != nil || string(data) != "report contents" {
 		t.Fatalf("stored sent file = %q, %v", data, err)
 	}
@@ -986,7 +986,7 @@ func TestACPCancelWaitingPromptPersistsNothing(t *testing.T) {
 	ctx := progress.With(t.Context(), func(string) { close(waiting) })
 	done := make(chan *acpError, 1)
 	go func() {
-		_, err := server.handlePrompt(ctx, json.RawMessage(`{"sessionId":"waiting","message":"abandoned waiting prompt"}`))
+		_, err := server.handlePrompt(ctx, nil, json.RawMessage(`{"sessionId":"waiting","message":"abandoned waiting prompt"}`))
 		done <- err
 	}()
 	select {
@@ -1063,11 +1063,11 @@ func TestACPCancelStopsOnlyCurrentTurnOwnedWork(t *testing.T) {
 	defer func() { _ = session.session.Close() }()
 	server.sessions[session.id] = session
 	params := json.RawMessage(`{"sessionId":"owned","message":"launch background work"}`)
-	if _, rpcErr := server.handlePrompt(t.Context(), params); rpcErr != nil {
+	if _, rpcErr := server.handlePrompt(t.Context(), nil, params); rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
 	done := make(chan *acpError, 1)
-	go func() { _, err := server.handlePrompt(t.Context(), params); done <- err }()
+	go func() { _, err := server.handlePrompt(t.Context(), nil, params); done <- err }()
 	select {
 	case <-provider.entered:
 	case <-time.After(time.Second):

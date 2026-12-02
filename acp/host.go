@@ -23,6 +23,9 @@ var (
 // ServerOptions controls one workspace's ACP server.
 type ServerOptions struct {
 	AllowedModels []string
+	// DisableAskUser stops the server from offering the AskUser tool, even
+	// to a client whose prompt declares it can show questions.
+	DisableAskUser bool
 }
 
 // Server serves newline-delimited ACP messages over caller-owned streams.
