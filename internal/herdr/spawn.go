@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,22 +12,17 @@ import (
 	"github.com/makkalot/caretz/internal/panes"
 )
 
-// OutputRunner invokes the Herdr binary without a shell and returns stdout.
-type OutputRunner func(context.Context, string, []string) ([]byte, error)
-
 // Spawner opens panes for background processes in the containing Herdr
 // session.
 type Spawner struct {
-	bin       string
+	herdr     panes.Runner
 	workspace string
-	run       OutputRunner
-	timeout   time.Duration
 }
 
 // SpawnerOptions configures NewSpawnerFromEnvironment.
 type SpawnerOptions struct {
 	Getenv  func(string) string
-	Run     OutputRunner
+	Run     panes.OutputRunner
 	Timeout time.Duration
 }
 
@@ -45,15 +39,7 @@ func NewSpawnerFromEnvironment(opts SpawnerOptions) *Spawner {
 	if bin == "" || !filepath.IsAbs(bin) || strings.TrimSpace(getenv("HERDR_PANE_ID")) == "" || strings.TrimSpace(getenv("HERDR_SOCKET_PATH")) == "" {
 		return nil
 	}
-	run := opts.Run
-	if run == nil {
-		run = runOutputCommand
-	}
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	return &Spawner{bin: bin, workspace: strings.TrimSpace(getenv("HERDR_WORKSPACE_ID")), run: run, timeout: timeout}
+	return &Spawner{herdr: panes.NewRunner(bin, opts.Run, opts.Timeout), workspace: strings.TrimSpace(getenv("HERDR_WORKSPACE_ID"))}
 }
 
 // SpawnTab opens one background tab labelled tabLabel in cwd and starts each
@@ -62,6 +48,10 @@ func NewSpawnerFromEnvironment(opts SpawnerOptions) *Spawner {
 func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout panes.Layout, commands []panes.Command) ([]string, error) {
 	if s == nil || len(commands) == 0 {
 		return nil, nil
+	}
+	typedCommands, err := panes.TypedCommands(commands)
+	if err != nil {
+		return nil, fmt.Errorf("create herdr tab: %w", err)
 	}
 	args := []string{"tab", "create", "--label", tabLabel, "--cwd", cwd, "--no-focus"}
 	if s.workspace != "" {
@@ -87,6 +77,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout pan
 	}
 	var started []string
 	for index, command := range commands {
+		typed := typedCommands[index]
 		if index > 0 {
 			var split struct {
 				Result struct {
@@ -106,7 +97,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout pan
 		if command.Label != "" {
 			_ = s.call(ctx, []string{"pane", "rename", pane, command.Label}, nil)
 		}
-		if err := s.call(ctx, []string{"pane", "run", pane, panes.ShellQuote(command.Command)}, nil); err != nil {
+		if err := s.call(ctx, []string{"pane", "run", pane, typed}, nil); err != nil {
 			return started, fmt.Errorf("start %s in herdr pane: %w", command.Label, err)
 		}
 		started = append(started, pane)
@@ -115,9 +106,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout pan
 }
 
 func (s *Spawner) call(ctx context.Context, args []string, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	data, err := s.run(ctx, s.bin, args)
+	data, err := s.herdr.Output(ctx, args...)
 	if err != nil {
 		return err
 	}
@@ -125,10 +114,4 @@ func (s *Spawner) call(ctx context.Context, args []string, out any) error {
 		return nil
 	}
 	return json.Unmarshal(data, out)
-}
-
-func runOutputCommand(ctx context.Context, path string, args []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Stdin = nil
-	return cmd.Output()
 }

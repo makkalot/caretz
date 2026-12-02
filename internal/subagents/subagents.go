@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,12 @@ const (
 	ModeSubagent = "subagent"
 	ModePeer     = "peer"
 )
+
+// peerNamePattern is the name a peer bot's file may give it. The name comes
+// from a possibly untrusted workspace and becomes a message endpoint, a
+// session ID and part of the command typed into a terminal pane, so it holds
+// nothing a shell or terminal reads specially.
+var peerNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 type Frontmatter struct {
 	Description string
@@ -258,6 +265,9 @@ func LoadFile(path string) (Definition, error) {
 		return Definition{}, fmt.Errorf("parsing subagent %s: %w", path, err)
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if fm.Mode == ModePeer && !peerNamePattern.MatchString(name) {
+		return Definition{}, fmt.Errorf("peer bot %s: name %q must start with a letter or digit and use only letters, digits, '.', '_' and '-'", path, name)
+	}
 	absPath, _ := filepath.Abs(path)
 	return Definition{
 		Name:         name,

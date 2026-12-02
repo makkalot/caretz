@@ -39,8 +39,9 @@ You are the project's reviewer. Keep a running list of risks you have already
 raised, and do not repeat them. Answer with findings in severity order.
 ```
 
-Put it in `.caretz/agents/reviewer.md`. The filename is the bot's name. Bots
-accept the same `model`, `reasoning`, and `permission` fields as subagents, plus
+Put it in `.caretz/agents/reviewer.md`. The filename is the bot's name, so it
+must start with a letter or digit and use only letters, digits, `.`, `_`, and
+`-`; caretz skips a bot file named any other way. Bots accept the same `model`, `reasoning`, and `permission` fields as subagents, plus
 four bot-only fields:
 
 ```yaml

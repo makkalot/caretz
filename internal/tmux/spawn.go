@@ -13,21 +13,16 @@ import (
 	"github.com/makkalot/caretz/internal/panes"
 )
 
-// OutputRunner invokes the tmux binary without a shell and returns stdout.
-type OutputRunner func(context.Context, string, []string) ([]byte, error)
-
 // Spawner opens windows in the tmux session caretz runs in.
 type Spawner struct {
-	bin     string
-	run     OutputRunner
-	timeout time.Duration
+	tmux panes.Runner
 }
 
 // SpawnerOptions configures NewSpawnerFromEnvironment.
 type SpawnerOptions struct {
 	Getenv   func(string) string
 	LookPath func(string) (string, error)
-	Run      OutputRunner
+	Run      panes.OutputRunner
 	Timeout  time.Duration
 }
 
@@ -50,15 +45,7 @@ func NewSpawnerFromEnvironment(opts SpawnerOptions) *Spawner {
 	if err != nil {
 		return nil
 	}
-	run := opts.Run
-	if run == nil {
-		run = runOutputCommand
-	}
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	return &Spawner{bin: bin, run: run, timeout: timeout}
+	return &Spawner{tmux: panes.NewRunner(bin, opts.Run, opts.Timeout)}
 }
 
 // SpawnTab opens one background window named tabLabel in cwd and starts each
@@ -69,6 +56,10 @@ func NewSpawnerFromEnvironment(opts SpawnerOptions) *Spawner {
 func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout panes.Layout, commands []panes.Command) ([]string, error) {
 	if s == nil || len(commands) == 0 {
 		return nil, nil
+	}
+	typedCommands, err := panes.TypedCommands(commands)
+	if err != nil {
+		return nil, fmt.Errorf("open tmux window: %w", err)
 	}
 	tmuxLayout := "tiled"
 	switch layout {
@@ -88,6 +79,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout pan
 	window, pane := fields[0], fields[1]
 	var started []string
 	for index, command := range commands {
+		typed := typedCommands[index]
 		if index > 0 {
 			out, err := s.call(ctx, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", window, "-c", cwd)
 			if err != nil {
@@ -102,7 +94,7 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout pan
 		if command.Label != "" {
 			_, _ = s.call(ctx, "select-pane", "-t", pane, "-T", command.Label)
 		}
-		if _, err := s.call(ctx, "send-keys", "-t", pane, "-l", panes.ShellQuote(command.Command)); err != nil {
+		if _, err := s.call(ctx, "send-keys", "-t", pane, "-l", typed); err != nil {
 			return started, fmt.Errorf("start %s in tmux pane: %w", command.Label, err)
 		}
 		if _, err := s.call(ctx, "send-keys", "-t", pane, "Enter"); err != nil {
@@ -114,14 +106,6 @@ func (s *Spawner) SpawnTab(ctx context.Context, tabLabel, cwd string, layout pan
 }
 
 func (s *Spawner) call(ctx context.Context, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	data, err := s.run(ctx, s.bin, args)
+	data, err := s.tmux.Output(ctx, args...)
 	return string(data), err
-}
-
-func runOutputCommand(ctx context.Context, path string, args []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Stdin = nil
-	return cmd.Output()
 }

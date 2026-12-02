@@ -16,6 +16,7 @@
       "Bash(gofmt -l *)",
       "Bash(gofmt -d *)",
       "Bash(golangci-lint run *)",
+      "Bash(./bin/golangci-lint run *)",
       "Bash(make build)",
       "Bash(make test)",
       "Bash(make test *)",

