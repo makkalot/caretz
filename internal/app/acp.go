@@ -752,7 +752,7 @@ func (s *acpServer) notifyAfterResponse(req acpRequest, result any) {
 		if session := s.getSession(sessionID); session != nil {
 			s.notifyAvailableCommands(session)
 			for _, notice := range session.modelNotices {
-				s.notifyAgentText(session.id, notice)
+				s.notifyAgentText(session.id, notice, time.Now())
 			}
 			s.enablePeerMessaging(session)
 		}
@@ -767,7 +767,7 @@ func (s *acpServer) notifyAfterResponse(req acpRequest, result any) {
 		}
 		s.notifyAvailableCommands(session)
 		for _, notice := range session.modelNotices {
-			s.notifyAgentText(session.id, notice)
+			s.notifyAgentText(session.id, notice, time.Now())
 		}
 		s.enablePeerMessaging(session)
 	}
@@ -874,13 +874,13 @@ func (s *acpServer) handlePrompt(ctx context.Context, requestID json.RawMessage,
 	accepted := func() {
 		committed = true
 		message, _ := eventing.DecodeLogMessage(userEvent)
-		s.notify("session/update", map[string]any{
+		s.notify("session/update", withEventTime(map[string]any{
 			"sessionId": session.id,
 			"update": map[string]any{
 				"sessionUpdate": "user_message_chunk",
 				"content":       acpUserContent(session.id, message),
 			},
-		})
+		}, userEvent.OccurredOn))
 		turnInfo = s.beginTurn(session, acpTurnSourcePrompt, requestID)
 	}
 	if session.slashCommands.HandlesSessionInput(session.session, prompt) {
@@ -924,7 +924,8 @@ func (s *acpServer) handlePrompt(ctx context.Context, requestID json.RawMessage,
 			s.notifyConfigOptions(session)
 		}
 		if result.Message != "" && !result.MessagePublished {
-			s.notifyAgentText(session.id, result.Message)
+			// Not stored, so no event to date it by: it happened now.
+			s.notifyAgentText(session.id, result.Message, time.Now())
 		}
 		session.debugf("session/prompt command complete: stopReason=end_turn")
 		return map[string]any{"stopReason": "end_turn"}, nil
@@ -1044,7 +1045,7 @@ func (s *acpServer) handleSetConfigOption(ctx context.Context, params json.RawMe
 		if err != nil {
 			return nil, internalError(err)
 		}
-		s.notifyAgentText(session.id, "model switched to "+result.Ref)
+		s.notifyAgentText(session.id, "model switched to "+result.Ref, time.Now())
 		session.mu.Lock()
 		session.activeModelRef = result.Ref
 		session.activeReasoning = result.ReasoningEffort
@@ -1844,7 +1845,7 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 	if strings.TrimSpace(reasoningEffort) != "" {
 		settings.ReasoningEffort = strings.TrimSpace(reasoningEffort)
 	}
-	warn := func(message string) { s.notifyAgentText(session.ChannelID(), message) }
+	warn := func(message string) { s.notifyAgentText(session.ChannelID(), message, time.Now()) }
 	// ACP has no cloud prompt, so this only warns and no rule file is written.
 	if err := confirmCloudModelSwitch(ctx, session, switched, &policy, s.rt.HomeConfigPath, session.WorkspaceDir(), ref, settings.BaseURL, warn); err != nil {
 		return slashcmd.ModelSwitchResult{}, err
@@ -1910,14 +1911,14 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 			if e.EventType == eventing.StatusUpdated {
 				var p eventing.Status
 				if err := json.Unmarshal([]byte(e.Payload), &p); err == nil {
-					s.notifyStatus(session, p)
+					s.notifyStatus(session, p, e.OccurredOn)
 				}
 				return nil
 			}
 			if e.EventType == eventing.FileSent {
 				file, err := eventing.DecodeSentFile(e)
 				if err == nil {
-					s.notifySentFile(session.id, file)
+					s.notifySentFile(session.id, file, e.OccurredOn)
 				}
 				return nil
 			}
@@ -1925,7 +1926,7 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 			if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
 				return nil
 			}
-			s.notifySubagentInvocation(session, e.EventType, e.Originator.Version, p)
+			s.notifySubagentInvocation(session, e.EventType, e.Originator.Version, p, e.OccurredOn)
 			return nil
 		}); err != nil {
 			return err
@@ -1942,13 +1943,13 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err != nil || message.Content == "" || session.takeClientMessage(message.MessageID) {
 			return nil
 		}
-		s.notify("session/update", map[string]any{
+		s.notify("session/update", withEventTime(map[string]any{
 			"sessionId": session.id,
 			"update": map[string]any{
 				"sessionUpdate": "user_message_chunk",
 				"content":       acpUserContent(session.id, message),
 			},
-		})
+		}, e.OccurredOn))
 		return nil
 	}); err != nil {
 		return err
@@ -1958,7 +1959,7 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
 			return nil
 		}
-		s.notifyAgentThought(session, p)
+		s.notifyAgentThought(session, p, e.OccurredOn)
 		return nil
 	}); err != nil {
 		return err
@@ -1968,12 +1969,12 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
 			return nil
 		}
-		s.notifyReasoningSummary(session, p.ParentOriginatorID, p.ParentOriginatorVersion, p.ReasoningSummary)
+		s.notifyReasoningSummary(session, p.ParentOriginatorID, p.ParentOriginatorVersion, p.ReasoningSummary, e.OccurredOn)
 		if len(p.Message.ToolCalls) > 0 {
 			s.notifyProvisionalClear(session.id)
 		}
 		for _, tc := range p.Message.ToolCalls {
-			s.notifyToolCall(session.id, tc, acpAskUserCallMeta(tc))
+			s.notifyToolCall(session.id, tc, acpAskUserCallMeta(tc), e.OccurredOn)
 		}
 		return nil
 	}); err != nil {
@@ -1988,7 +1989,7 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if asked, ok := session.takeAskedQuestion(p.Tool.ID); ok {
 			question = asked.meta()
 		}
-		s.notifyToolResult(session.id, p, question)
+		s.notifyToolResult(session.id, p, question, e.OccurredOn)
 		return nil
 	}); err != nil {
 		return err
@@ -1998,9 +1999,9 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
 			return nil
 		}
-		s.notifyReasoningSummary(session, p.ParentOriginatorID, p.ParentOriginatorVersion, p.ReasoningSummary)
+		s.notifyReasoningSummary(session, p.ParentOriginatorID, p.ParentOriginatorVersion, p.ReasoningSummary, e.OccurredOn)
 		if p.Message.Content != "" {
-			s.notifyAgentText(session.id, p.Message.Content)
+			s.notifyAgentText(session.id, p.Message.Content, e.OccurredOn)
 		}
 		if p.Usage.TotalTokens > 0 {
 			s.notify("session/update", map[string]any{
@@ -2030,6 +2031,10 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 	reasoningDelta := map[string]bool{}
 	questions := acpQuestionHistory(audit)
 	for _, event := range events {
+		// Every update replays with the time of the event it came from.
+		notify := func(params map[string]any) {
+			s.notifyLocked("session/update", withEventTime(params, event.OccurredOn))
+		}
 		switch event.EventType {
 		case eventing.LogMessageUserCreated, eventing.LogMessageAgentCreated, eventing.LogMessageAgentInterrupted:
 			message, decodeErr := eventing.DecodeLogMessage(event)
@@ -2044,17 +2049,17 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 			if event.EventType == eventing.LogMessageUserCreated {
 				content = acpUserContent(session.id, message)
 			}
-			s.notifyLocked("session/update", map[string]any{"sessionId": session.id, "update": map[string]any{"sessionUpdate": kind, "content": content}})
+			notify(map[string]any{"sessionId": session.id, "update": map[string]any{"sessionUpdate": kind, "content": content}})
 			if event.EventType == eventing.LogMessageAgentInterrupted {
 				recovery, _ := eventing.DecodeRecoveryPayload(event)
 				for _, id := range recovery.PendingToolCallIDs {
-					s.notifyLocked("session/update", acpToolInterruptedUpdate(session.id, id))
+					notify(acpToolInterruptedUpdate(session.id, id))
 				}
 			}
 		case eventing.FileSent:
 			file, decodeErr := eventing.DecodeSentFile(event)
 			if decodeErr == nil {
-				s.notifyLocked("session/update", acpSentFileUpdate(session.id, file))
+				notify(acpSentFileUpdate(session.id, file))
 			}
 		case eventing.LLMReasoningDeltaCreated:
 			var payload eventing.LLMReasoningDelta
@@ -2072,7 +2077,7 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 			if payload.Delta != "" {
 				reasoningDelta[key] = true
 			}
-			s.notifyLocked("session/update", acpThoughtUpdate(session.id, session.reasoningMessageID(key), text))
+			notify(acpThoughtUpdate(session.id, session.reasoningMessageID(key), text))
 		case eventing.LLMAgentMessageCreated:
 			var payload eventing.LLMAgentMessage
 			if json.Unmarshal([]byte(event.Payload), &payload) != nil {
@@ -2080,10 +2085,10 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 			}
 			key := acpReasoningKey(payload.ParentOriginatorID, payload.ParentOriginatorVersion)
 			if payload.ReasoningSummary != "" && !reasoningDelta[key] {
-				s.notifyLocked("session/update", acpThoughtUpdate(session.id, session.reasoningMessageID(key), payload.ReasoningSummary))
+				notify(acpThoughtUpdate(session.id, session.reasoningMessageID(key), payload.ReasoningSummary))
 			}
 			for _, call := range payload.Message.ToolCalls {
-				s.notifyLocked("session/update", withQuestionMeta(acpToolCallUpdate(session.id, call), acpAskUserCallMeta(call)))
+				notify(withQuestionMeta(acpToolCallUpdate(session.id, call), acpAskUserCallMeta(call)))
 			}
 		case eventing.LLMToolCallResultCreated:
 			var payload eventing.LLMToolCallResult
@@ -2092,12 +2097,12 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 				if asked, ok := questions[payload.Tool.ID]; ok {
 					question = asked.meta()
 				}
-				s.notifyLocked("session/update", withQuestionMeta(acpToolResultUpdate(session.id, payload), question))
+				notify(withQuestionMeta(acpToolResultUpdate(session.id, payload), question))
 			}
 		case eventing.LLMToolCallRecoveryResultCreated:
 			recovery, decodeErr := eventing.DecodeRecoveryPayload(event)
 			if decodeErr == nil {
-				s.notifyLocked("session/update", acpToolInterruptedUpdate(session.id, recovery.ToolCallID))
+				notify(acpToolInterruptedUpdate(session.id, recovery.ToolCallID))
 			}
 		case eventing.LLMAgentResponseCreated:
 			var payload eventing.LLMAgentResponse
@@ -2106,11 +2111,46 @@ func (s *acpServer) replaySessionLocked(session *acpSession) error {
 			}
 			key := acpReasoningKey(payload.ParentOriginatorID, payload.ParentOriginatorVersion)
 			if payload.ReasoningSummary != "" && !reasoningDelta[key] {
-				s.notifyLocked("session/update", acpThoughtUpdate(session.id, session.reasoningMessageID(key), payload.ReasoningSummary))
+				notify(acpThoughtUpdate(session.id, session.reasoningMessageID(key), payload.ReasoningSummary))
 			}
 		}
 	}
 	return nil
+}
+
+// withEventTime sets a session/update's _meta.caretz.timestamp to when its
+// event happened: UTC RFC 3339, whole seconds, the format and clock of a
+// session's updatedAt. Live output and session/load take it from the same
+// stored event, so both send the same time. A zero time adds nothing.
+func withEventTime(params map[string]any, at time.Time) map[string]any {
+	if at.IsZero() {
+		return params
+	}
+	if caretz := updateCaretzMeta(params); caretz != nil {
+		caretz["timestamp"] = at.UTC().Format(time.RFC3339)
+	}
+	return params
+}
+
+// updateCaretzMeta is a session/update's _meta.caretz object, created when
+// missing, so several fields (timestamp, question) can share it. It is nil
+// when params has no update object.
+func updateCaretzMeta(params map[string]any) map[string]any {
+	update, ok := params["update"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	meta, ok := update["_meta"].(map[string]any)
+	if !ok {
+		meta = map[string]any{}
+		update["_meta"] = meta
+	}
+	caretz, ok := meta["caretz"].(map[string]any)
+	if !ok {
+		caretz = map[string]any{}
+		meta["caretz"] = caretz
+	}
+	return caretz
 }
 
 func acpThoughtUpdate(sessionID, messageID, text string) map[string]any {
@@ -2152,14 +2192,14 @@ func acpSentFileUpdate(sessionID string, file eventing.SentFile) map[string]any 
 	return map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "caretz/file", "file": metadata}}
 }
 
-func (s *acpServer) notifyAgentText(sessionID, text string) {
-	s.notify("session/update", map[string]any{
+func (s *acpServer) notifyAgentText(sessionID, text string, at time.Time) {
+	s.notify("session/update", withEventTime(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "agent_message_chunk",
 			"content":       acpTextContent(text),
 		},
-	})
+	}, at))
 }
 
 func (s *acpServer) notifyProvisionalDelta(sessionID, delta string) {
@@ -2170,8 +2210,8 @@ func (s *acpServer) notifyProvisionalClear(sessionID string) {
 	s.notify("session/update", map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "caretz/provisional_agent_message_clear"}})
 }
 
-func (s *acpServer) notifySentFile(sessionID string, file eventing.SentFile) {
-	s.notify("session/update", acpSentFileUpdate(sessionID, file))
+func (s *acpServer) notifySentFile(sessionID string, file eventing.SentFile, at time.Time) {
+	s.notify("session/update", withEventTime(acpSentFileUpdate(sessionID, file), at))
 }
 
 func (s *acpServer) notifyAvailableCommands(session *acpSession) {
@@ -2201,19 +2241,19 @@ func (s *acpServer) notifyAvailableCommands(session *acpSession) {
 	})
 }
 
-func (s *acpServer) notifyAgentThought(session *acpSession, p eventing.LLMReasoningDelta) {
+func (s *acpServer) notifyAgentThought(session *acpSession, p eventing.LLMReasoningDelta, at time.Time) {
 	key := acpReasoningKey(p.ParentOriginatorID, p.ParentOriginatorVersion)
 	if strings.TrimSpace(p.Delta) != "" {
 		session.markReasoningDelta(key)
-		s.notifyAgentThoughtText(session.id, session.reasoningMessageID(key), p.Delta)
+		s.notifyAgentThoughtText(session.id, session.reasoningMessageID(key), p.Delta, at)
 		return
 	}
 	if strings.TrimSpace(p.Text) != "" && !session.hasReasoningDelta(key) {
-		s.notifyAgentThoughtText(session.id, session.reasoningMessageID(key), p.Text)
+		s.notifyAgentThoughtText(session.id, session.reasoningMessageID(key), p.Text, at)
 	}
 }
 
-func (s *acpServer) notifyReasoningSummary(session *acpSession, parentOriginatorID string, parentOriginatorVersion uint64, summary string) {
+func (s *acpServer) notifyReasoningSummary(session *acpSession, parentOriginatorID string, parentOriginatorVersion uint64, summary string, at time.Time) {
 	if strings.TrimSpace(summary) == "" {
 		return
 	}
@@ -2221,24 +2261,18 @@ func (s *acpServer) notifyReasoningSummary(session *acpSession, parentOriginator
 	if session.hasReasoningDelta(key) {
 		return
 	}
-	s.notifyAgentThoughtText(session.id, session.reasoningMessageID(key), summary)
+	s.notifyAgentThoughtText(session.id, session.reasoningMessageID(key), summary, at)
 }
 
-func (s *acpServer) notifyAgentThoughtText(sessionID, messageID, text string) {
-	s.notify("session/update", map[string]any{
-		"sessionId": sessionID,
-		"update": map[string]any{
-			"sessionUpdate": "agent_thought_chunk",
-			"messageId":     messageID,
-			"content":       acpTextContent(text),
-		},
-	})
+func (s *acpServer) notifyAgentThoughtText(sessionID, messageID, text string, at time.Time) {
+	s.notify("session/update", withEventTime(acpThoughtUpdate(sessionID, messageID, text), at))
 }
 
-// notifyToolCall announces a tool call. question, when set, is the AskUser
-// call's _meta.caretz.question.
-func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall, question map[string]any) {
-	s.notify("session/update", withQuestionMeta(map[string]any{
+// notifyToolCall announces a tool call, dated at, the time of the agent
+// message that made it. question, when set, is the AskUser call's
+// _meta.caretz.question.
+func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall, question map[string]any, at time.Time) {
+	s.notify("session/update", withEventTime(withQuestionMeta(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "tool_call",
@@ -2248,20 +2282,21 @@ func (s *acpServer) notifyToolCall(sessionID string, tc llm.ToolCall, question m
 			"status":        "pending",
 			"rawInput":      acpToolRawInput(tc.Arguments),
 		},
-	}, question))
-	s.notify("session/update", map[string]any{
+	}, question), at))
+	s.notify("session/update", withEventTime(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "tool_call_update",
 			"toolCallId":    tc.ID,
 			"status":        "in_progress",
 		},
-	})
+	}, at))
 }
 
-// notifyToolResult reports a tool's result. question, when set, is the
-// finished AskUser question's _meta.caretz.question.
-func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCallResult, question map[string]any) {
+// notifyToolResult reports a tool's result, dated at, the time of the result
+// event. question, when set, is the finished AskUser question's
+// _meta.caretz.question.
+func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCallResult, question map[string]any, at time.Time) {
 	status := "completed"
 	if result.Error != "" {
 		status = "failed"
@@ -2270,7 +2305,7 @@ func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCa
 	if result.Error != "" && content == "" {
 		content = result.Error
 	}
-	s.notify("session/update", withQuestionMeta(map[string]any{
+	s.notify("session/update", withEventTime(withQuestionMeta(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "tool_call_update",
@@ -2280,39 +2315,25 @@ func (s *acpServer) notifyToolResult(sessionID string, result eventing.LLMToolCa
 				{"type": "content", "content": acpTextContent(content)},
 			},
 		},
-	}, question))
+	}, question), at))
 }
 
 // notifyStatus shows a long-running command's progress, such as a local
 // model server restart, as a thought chunk.
-func (s *acpServer) notifyStatus(session *acpSession, p eventing.Status) {
+func (s *acpServer) notifyStatus(session *acpSession, p eventing.Status, at time.Time) {
 	session.reasoningMu.Lock()
 	session.statusSeq++
 	seq := session.statusSeq
 	session.reasoningMu.Unlock()
-	s.notify("session/update", map[string]any{
-		"sessionId": session.id,
-		"update": map[string]any{
-			"sessionUpdate": "agent_thought_chunk",
-			"messageId":     fmt.Sprintf("status-%s-%d", p.Source, seq),
-			"content":       acpTextContent(fmt.Sprintf("[%s] %s", p.Source, p.Message)),
-		},
-	})
+	s.notifyAgentThoughtText(session.id, fmt.Sprintf("status-%s-%d", p.Source, seq), fmt.Sprintf("[%s] %s", p.Source, p.Message), at)
 }
 
-func (s *acpServer) notifySubagentInvocation(session *acpSession, eventType string, eventVersion uint64, p eventing.SubagentInvocation) {
+func (s *acpServer) notifySubagentInvocation(session *acpSession, eventType string, eventVersion uint64, p eventing.SubagentInvocation, at time.Time) {
 	kind, text := acpSubagentInvocationText(eventType, p)
 	if text == "" {
 		return
 	}
-	s.notify("session/update", map[string]any{
-		"sessionId": session.id,
-		"update": map[string]any{
-			"sessionUpdate": "agent_thought_chunk",
-			"messageId":     session.subagentMessageID(p, kind, eventVersion),
-			"content":       acpTextContent(text),
-		},
-	})
+	s.notifyAgentThoughtText(session.id, session.subagentMessageID(p, kind, eventVersion), text, at)
 }
 
 func acpSubagentInvocationText(eventType string, p eventing.SubagentInvocation) (string, string) {

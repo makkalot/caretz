@@ -135,6 +135,21 @@ during one waits for it. When no prompt is running, the editor's stop action
 cancels it. Nobody can approve anything during it, so a command that needs
 approval is refused.
 
+## When Things Happened
+
+Messages, reasoning, tool calls and results, and sent files carry the time
+they happened in the update's `_meta.caretz.timestamp`, live and in history:
+
+```text
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."},"_meta":{"caretz":{"timestamp":"2026-12-03T14:05:09Z"}}}
+```
+
+The time is UTC RFC 3339 in whole seconds, like a session's `updatedAt`. It
+is the time caretz stored with the event, so `session/load` sends the
+original time, not the time of the load. A session's `updatedAt` is never
+earlier than any message or sent file in it; reasoning and tool calls of a
+turn still running can be later, until the turn's last message.
+
 ## Questions From the Agent
 
 The `AskUser` tool lets the model stop and ask 1-4 multiple-choice questions.
