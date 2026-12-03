@@ -120,6 +120,12 @@ model answered, tries the same turns again next time.
 
 ## See and Edit It
 
+In a session, `/memory` shows both files as they are now, notes a file that
+changed since the session started (the session keeps what it loaded), and
+says how many turns are waiting for the background review.
+
+From the shell:
+
 ```sh
 caretz memory show
 caretz memory edit --project

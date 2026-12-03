@@ -170,6 +170,30 @@ func memoryTool(t *testing.T, store libmemory.Store, scope libmemory.Scope) func
 	}
 }
 
+func TestReportNotesChangesSinceTheSessionStarted(t *testing.T) {
+	store := &memStore{recall: libmemory.Recall{Project: "- Use make test. (2026-12-01)"}}
+	integration, err := NewIntegration(store, libmemory.Scope{Project: "p", Bot: "reviewer"}, IntegrationOptions{})(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reporter := integration.(interface {
+		Report(context.Context) (string, error)
+	})
+	store.recall.Project = "- Use make verify. (2026-12-03)"
+	report, err := reporter.Report(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Memory of peer bot reviewer (background review off)", "user memory\n(empty)", "project memory\n(changed since this session started", "- Use make verify."} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report lacks %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "user memory\n(changed") {
+		t.Fatalf("unchanged user memory flagged as changed:\n%s", report)
+	}
+}
+
 func TestToolSendsOpsToTheStore(t *testing.T) {
 	store := &fakeStore{}
 	scope := libmemory.Scope{Project: "p-1", Bot: "reviewer"}

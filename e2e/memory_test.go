@@ -208,6 +208,28 @@ func TestMemoryReviewOff(t *testing.T) {
 		CanUse("Memory")
 }
 
+func TestMemorySlashCommand(t *testing.T) {
+	s := memoryFeature.Scenario(t, "/memory shows what this session remembers and how to edit it")
+	s.Given().
+		File("../config-root/memory/memory.md", projectMemory).
+		Config(`{"profiles": {"general": {"memory": {"review": {"every": 3}}}}}`)
+	s.When().Ask("/memory", "--memory")
+	s.Then().
+		Succeeds().
+		RequestCount(0).
+		Stdout(story.Contains("background review every 3 turns; 0 waiting")).
+		Stdout(story.Contains("Run `make test` before saying a change is done.")).
+		Stdout(story.Contains("caretz memory edit --project"))
+}
+
+func TestMemorySlashCommandWhenOff(t *testing.T) {
+	s := memoryFeature.Scenario(t, "/memory tells me how to turn memory on")
+	s.When().Ask("/memory")
+	s.Then().
+		Succeeds().
+		Stdout(story.Contains("Memory is off in this session. Start caretz with --memory"))
+}
+
 func TestMemoryShow(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can read what caretz remembers")
 	s.Given().File("../config-root/memory/memory.md", projectMemory)

@@ -255,6 +255,31 @@ Feature: Remembering earlier sessions
     And caretz contacted the assistant once
     And the assistant can use the "Memory" tool
 
+  # Test: TestMemorySlashCommand (e2e/memory_test.go)
+  Scenario: /memory shows what this session remembers and how to edit it
+    Given a file "../config-root/memory/memory.md" containing:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"every": 3}}}}}
+      """
+    When I ask caretz "/memory" with --memory
+    Then caretz finishes successfully
+    And caretz did not contact the assistant
+    And caretz's answer contains "background review every 3 turns; 0 waiting"
+    And caretz's answer contains "Run `make test` before saying a change is done."
+    And caretz's answer contains "caretz memory edit --project"
+
+  # Test: TestMemorySlashCommandWhenOff (e2e/memory_test.go)
+  Scenario: /memory tells me how to turn memory on
+    When I ask caretz "/memory"
+    Then caretz finishes successfully
+    And caretz's answer contains "Memory is off in this session. Start caretz with --memory"
+
   # Test: TestMemoryShow (e2e/memory_test.go)
   Scenario: I can read what caretz remembers
     Given a file "../config-root/memory/memory.md" containing:
