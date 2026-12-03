@@ -52,8 +52,15 @@ type Profile struct {
 	Plan           *bool          `json:"plan"`
 	Incognito      *bool          `json:"incognito"`
 	CurrentDate    *bool          `json:"currentDate"`
+	Memory         Memory         `json:"memory"`
 	Request        RequestPolicy  `json:"request"`
 	ModelDiscovery ModelDiscovery `json:"modelDiscovery"`
+}
+
+// Memory turns on the notes caretz keeps between sessions. It is off unless
+// enabled; a workspace .caretz/config.json may turn it off but not on.
+type Memory struct {
+	Enabled *bool `json:"enabled"`
 }
 
 type RequestPolicy struct {
@@ -873,6 +880,13 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 			if _, present := profile.ToolConfig["localImage"]["endpoint"]; present {
 				return Config{}, false, fmt.Errorf("config %s: profiles.%s.toolConfig.localImage.endpoint is not allowed in workspace config; set it in ~/.config/caretz/config.json or a --config-root config", path, name)
 			}
+			// Memory loads notes from the user's home into the prompt, so a
+			// cloned repository may turn it off but never on.
+			if profile.Memory.Enabled != nil && *profile.Memory.Enabled {
+				profile.Memory.Enabled = nil
+				cfg.Profiles[name] = profile
+				cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("profiles.%s.memory.enabled in workspace config %s ignored; turn memory on in personal config, a --config-root config, or with --memory", name, path))
+			}
 		}
 	}
 	if ignoredRules {
@@ -959,6 +973,9 @@ func mergeProfile(base, override Profile) Profile {
 	}
 	if override.CurrentDate != nil {
 		base.CurrentDate = override.CurrentDate
+	}
+	if override.Memory.Enabled != nil {
+		base.Memory.Enabled = override.Memory.Enabled
 	}
 	if override.Request.Timeout.Set {
 		base.Request.Timeout = override.Request.Timeout

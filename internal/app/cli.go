@@ -94,7 +94,7 @@ func newCaretzCLICommand(env cliEnvironment) *clicmd.Command {
 		},
 	}
 	session := newSessionCLICommand(env)
-	root.AddCommand(setup, newAuthCLICommand(env), newModelsCLICommand(env), session, acp, peer)
+	root.AddCommand(setup, newAuthCLICommand(env), newModelsCLICommand(env), session, newMemoryCLICommand(env), acp, peer)
 	return root
 }
 

@@ -400,6 +400,8 @@ type baseFlagValues struct {
 	DisabledTools          stringListFlag `flag:"disable-tool" help:"Disable this tool. Can be specified multiple times or as comma-separated names." group:"Agent behavior"`
 	Tasks                  taskToggleFlag `flag:"tasks" help:"Enable internal task tracking tools" group:"Agent behavior"`
 	NoTasks                taskToggleFlag `flag:"no-tasks" help:"Disable internal task tracking tools" group:"Agent behavior"`
+	Memory                 bool           `flag:"memory" help:"Load the notes kept from earlier sessions into the prompt (overrides config)" group:"Agent behavior"`
+	NoMemory               bool           `flag:"no-memory" help:"Don't load the notes kept from earlier sessions (overrides config)" group:"Agent behavior"`
 	LoopGuard              string         `flag:"loop-guard" help:"Loop guard mode: off, shadow, or active (overrides config and CARETZ_LOOP_GUARD)" group:"Agent behavior"`
 	LoopGuardModel         string         `flag:"loop-guard-model" help:"Model REF the loop guard's judge runs on (overrides config; default: the session's model)" group:"Agent behavior"`
 	LoopGuardReasoning     string         `flag:"loop-guard-reasoning" help:"Reasoning effort for the loop guard's judge model (overrides config)" group:"Agent behavior"`
@@ -435,7 +437,7 @@ func prepareBaseFlags(values *baseFlagValues) {
 
 func recordBaseFlagVisits(parsed clicmd.ParsedOptions, values *baseFlagValues) {
 	values.Changed = map[string]bool{}
-	for _, name := range []string{"profile", "api-key", "base-url", "model", "reasoning", "no-model-discovery", "context-window", "reserved-tokens", "keep-recent-tokens", "summary-tokens", "llm-timeout", "llm-max-attempts", "permission-timeout", "system-prompt", "system-prompt-file", "tools", "disable-tool", "tasks", "no-tasks", "allow-docker", "allow-loopback", "ask-sandbox-off", "session-exec", "unrestricted-network", "plan", "read-root", "writable-root", "network-allow", "sandbox-env", "sandbox-env-file", "config-root", "incognito", "output", "theme", "loop-guard-check-every"} {
+	for _, name := range []string{"profile", "api-key", "base-url", "model", "reasoning", "no-model-discovery", "context-window", "reserved-tokens", "keep-recent-tokens", "summary-tokens", "llm-timeout", "llm-max-attempts", "permission-timeout", "system-prompt", "system-prompt-file", "tools", "disable-tool", "tasks", "no-tasks", "memory", "no-memory", "allow-docker", "allow-loopback", "ask-sandbox-off", "session-exec", "unrestricted-network", "plan", "read-root", "writable-root", "network-allow", "sandbox-env", "sandbox-env-file", "config-root", "incognito", "output", "theme", "loop-guard-check-every"} {
 		if parsed.Changed(name) {
 			values.Changed[name] = true
 		}
@@ -1062,6 +1064,22 @@ func resolveDisableTasks(fileConfig config.Config, mode taskFlagMode) bool {
 		disableTasks = true
 	}
 	return disableTasks
+}
+
+// resolveMemoryEnabled reads the profile's memory block; --memory and
+// --no-memory override it. Memory is off unless something turns it on.
+func resolveMemoryEnabled(profile config.Memory, flags baseFlagValues) (bool, error) {
+	if flags.Changed["memory"] && flags.Changed["no-memory"] {
+		return false, fmt.Errorf("--memory and --no-memory cannot be combined")
+	}
+	enabled := profile.Enabled != nil && *profile.Enabled
+	if flags.Changed["memory"] {
+		enabled = flags.Memory
+	}
+	if flags.Changed["no-memory"] {
+		enabled = !flags.NoMemory
+	}
+	return enabled, nil
 }
 
 type loopGuardFlags struct {

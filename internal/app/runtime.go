@@ -18,6 +18,7 @@ import (
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/loopguard"
+	"github.com/makkalot/caretz/internal/memory"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/peers"
 	"github.com/makkalot/caretz/internal/sandbox"
@@ -55,6 +56,7 @@ type Runtime struct {
 	PlanMode           bool
 	DisableTasks       bool
 	DisableCurrentDate bool
+	MemoryEnabled      bool
 	LoopGuard          loopguard.Config
 	StartupResources   startupResources
 	Profile            config.Profile
@@ -432,8 +434,16 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(skillDirs, agentsDirs)...)
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, agentsDirs...)
-	// The peer run directory holds the message signing key and spools.
-	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath), peers.RunRoot(configRoot)}
+	memoryEnabled, err := resolveMemoryEnabled(profile.Memory, baseFlags)
+	if err != nil {
+		output.Errorf(stderr, "%v", err)
+		return nil, 2
+	}
+	memoryScope := memory.Resolve(filepath.Dir(homeConfigPath), configRoot, configRootSupplied, cwd)
+	// The peer run directory holds the message signing key and spools. Memory
+	// is hidden even when off, so the agent never edits it behind the user's
+	// back.
+	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath), peers.RunRoot(configRoot), memoryScope.Root}
 	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, extraHiddenPaths...)
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)
 	disableCurrentDate := profile.CurrentDate != nil && !*profile.CurrentDate
@@ -565,6 +575,13 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if strings.TrimSpace(agentInstructions) != "" {
 		startupResources.Context = append(startupResources.Context, "AGENTS.md")
 	}
+	memoryPrompt, err := loadMemoryPrompt(memoryEnabled, memoryScope.Dir)
+	if err != nil {
+		output.Warnf(stderr, "memory could not be loaded: %v", err)
+	}
+	if memoryPrompt != "" {
+		startupResources.Context = append(startupResources.Context, "memory")
+	}
 	for _, skill := range discoveredSkills {
 		startupResources.Skills = append(startupResources.Skills, skill.Name)
 	}
@@ -591,6 +608,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Skills:            discoveredSkills,
 		CWD:               cwd,
 		AgentInstructions: agentInstructions,
+		Memory:            memoryPrompt,
 		Tools:             registry.ToolDefinitions(),
 	})
 	logger.Info("%s", startupSummary(startupSummaryInput{
@@ -700,6 +718,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		PlanMode:           baseFlags.PlanMode,
 		DisableTasks:       disableTasks,
 		DisableCurrentDate: disableCurrentDate,
+		MemoryEnabled:      memoryEnabled,
 		LoopGuard:          loopGuard,
 		StartupResources:   startupResources,
 		Profile:            profile,
@@ -714,6 +733,24 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		EndpointOverrideSource: endpointSource,
 		ExplicitModelSource:    explicitModelSource,
 	}, 0
+}
+
+// loadMemoryPrompt renders the memory set in dir for the system prompt; ""
+// when memory is off or the set is empty.
+func loadMemoryPrompt(enabled bool, dir string) (string, error) {
+	if !enabled {
+		return "", nil
+	}
+	snapshot, err := memory.Load(dir)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.Prompt(), nil
+}
+
+// memoryScope is where the memory of a session in workspace lives.
+func (rt *Runtime) memoryScope(workspace string) memory.Scope {
+	return memory.Resolve(filepath.Dir(rt.HomeConfigPath), rt.ConfigRoot, rt.ConfigRootSupplied, workspace)
 }
 
 type startupSummaryInput struct {
