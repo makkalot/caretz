@@ -157,7 +157,7 @@ func (f *fakeStore) Apply(_ context.Context, scope libmemory.Scope, ops []libmem
 
 func memoryTool(t *testing.T, store libmemory.Store, scope libmemory.Scope) func(args string) (string, error) {
 	t.Helper()
-	integration, err := NewIntegration(store, scope)(nil)
+	integration, err := NewIntegration(store, scope, IntegrationOptions{})(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

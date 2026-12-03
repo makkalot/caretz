@@ -19,6 +19,9 @@ var memoryFeature = story.NewFeature("Remembering earlier sessions",
 const (
 	projectMemory = "# Project memory\n\n- Run `make test` before saying a change is done. (2026-12-03)\n"
 	userMemory    = "# User\n\n- Prefers short answers. (2026-12-03)\n"
+	// noReview keeps the background review out of scenarios about something
+	// else, since it would ask the model for one more reply.
+	noReview = `{"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}`
 )
 
 func TestMemoryOffByDefault(t *testing.T) {
@@ -37,6 +40,7 @@ func TestMemoryLoadedWithFlag(t *testing.T) {
 	s.Given().
 		File("../config-root/memory/user.md", userMemory).
 		File("../config-root/memory/memory.md", projectMemory).
+		Config(noReview).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug", "--memory")
 	s.Then().
@@ -50,7 +54,7 @@ func TestMemoryEnabledInConfig(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can turn memory on for every session in my config")
 	s.Given().
 		File("../config-root/memory/memory.md", projectMemory).
-		Config(`{"profiles": {"general": {"memory": {"enabled": true}}}}`).
+		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"enabled": false}}}}}`).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug")
 	s.Then().
@@ -75,6 +79,7 @@ func TestMemoryHiddenFromFileTools(t *testing.T) {
 	s.Describe("Memory reaches the assistant only through the prompt, so nothing it runs can rewrite what later sessions believe.")
 	s.Given().
 		File("../config-root/memory/memory.md", projectMemory).
+		Config(noReview).
 		Model(story.Reads(story.ConfigRootPlaceholder + "/memory/memory.md")).
 		Model(story.Replies("I can't read that"))
 	s.When().Ask("show me the memory file", "--memory")
@@ -89,6 +94,7 @@ func TestMemoryPeerBotKeepsItsOwn(t *testing.T) {
 		File(".caretz/agents/reviewer.md", reviewerBot).
 		File("../config-root/memory/memory.md", projectMemory).
 		File("../config-root/memory/peers/reviewer/memory.md", "- Already approved the config loader design. (2026-12-01)\n").
+		Config(noReview).
 		Model(story.Replies("Reviewer here"))
 	s.When().Type("hello", "--main-peer", "reviewer", "--memory")
 	s.Then().
@@ -100,6 +106,7 @@ func TestMemoryPeerBotKeepsItsOwn(t *testing.T) {
 func TestMemoryToolSavesForLaterSessions(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz saves what it learns, and the next session starts with it")
 	s.Given().
+		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Build and test","text":"Sandbox changes need make test-sandbox-linux too."}`)).
 		Model(story.Replies("I'll remember that")).
 		Model(story.Replies("Done"))
@@ -136,6 +143,7 @@ func TestMemoryToolNotInIncognito(t *testing.T) {
 func TestMemoryToolRefusesSecrets(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz refuses to save a secret to memory")
 	s.Given().
+		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Staging api_key=sk-live-abcdefghijklmnopqrstuvwx"}`)).
 		Model(story.Replies("I won't store the key"))
 	s.When().Ask("remember the staging key", "--memory")
@@ -149,6 +157,7 @@ func TestMemoryToolUpdatesAnEntry(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz replaces an outdated entry instead of adding another")
 	s.Given().
 		File("../config-root/memory/memory.md", projectMemory).
+		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"replace","target":"project","match":"make test","text":"Run make verify before saying a change is done."}`)).
 		Model(story.Replies("Updated"))
 	s.When().Ask("we use make verify now", "--memory")
@@ -162,6 +171,7 @@ func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
 	s := memoryFeature.Scenario(t, "a peer bot saves to its own memory")
 	s.Given().
 		File(".caretz/agents/reviewer.md", reviewerBot).
+		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Approved the config loader design."}`)).
 		Model(story.Replies("Noted"))
 	s.When().Type("remember you approved the loader", "--main-peer", "reviewer", "--memory")
@@ -169,6 +179,33 @@ func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
 		Succeeds().
 		File("../config-root/memory/peers/reviewer/memory.md", story.Contains("- Approved the config loader design.")).
 		Missing("../config-root/memory/memory.md")
+}
+
+func TestMemoryReviewSavesWhatTheSessionMissed(t *testing.T) {
+	s := memoryFeature.Scenario(t, "a background review saves what the assistant didn't")
+	s.Describe("The review reads only what I typed and the assistant's answers, never tool output, and runs when a session ends if turns are waiting.")
+	s.Given().
+		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}`).
+		Model(story.Replies("Short answers from now on.")).
+		Model(story.Replies(`{"ops": [{"action": "add", "target": "user", "text": "Prefers short answers."}]}`))
+	s.When().Ask("please keep your answers short")
+	s.Then().
+		Succeeds().
+		RequestCount(2).
+		File("../config-root/memory/user.md", story.Contains("- Prefers short answers. (")).
+		LastRequest().User(story.Contains("User: please keep your answers short"))
+}
+
+func TestMemoryReviewOff(t *testing.T) {
+	s := memoryFeature.Scenario(t, "I can keep the tool but turn the background review off")
+	s.Given().
+		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"enabled": false}}}}}`).
+		Model(story.Replies("Short answers from now on."))
+	s.When().Ask("please keep your answers short")
+	s.Then().
+		Succeeds().
+		RequestCount(1).
+		CanUse("Memory")
 }
 
 func TestMemoryShow(t *testing.T) {

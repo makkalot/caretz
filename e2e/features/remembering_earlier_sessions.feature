@@ -31,6 +31,10 @@ Feature: Remembering earlier sessions
 
       - Run `make test` before saying a change is done. (2026-12-03)
       """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
     And the assistant replies "Done"
     When I ask caretz "fix the bug" with --memory
     Then caretz finishes successfully
@@ -48,7 +52,7 @@ Feature: Remembering earlier sessions
       """
     And my caretz config is:
       """
-      {"profiles": {"general": {"memory": {"enabled": true}}}}
+      {"profiles": {"general": {"memory": {"enabled": true, "review": {"enabled": false}}}}}
       """
     And the assistant replies "Done"
     When I ask caretz "fix the bug"
@@ -81,6 +85,10 @@ Feature: Remembering earlier sessions
 
       - Run `make test` before saying a change is done. (2026-12-03)
       """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
     And the assistant reads "$CONFIG_ROOT/memory/memory.md"
     And the assistant replies "I can't read that"
     When I ask caretz "show me the memory file" with --memory
@@ -108,6 +116,10 @@ Feature: Remembering earlier sessions
       """
       - Already approved the config loader design. (2026-12-01)
       """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
     And the assistant replies "Reviewer here"
     When I start caretz with --main-peer reviewer --memory and type "hello"
     Then caretz finishes successfully
@@ -116,7 +128,11 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryToolSavesForLaterSessions (e2e/memory_test.go)
   Scenario: caretz saves what it learns, and the next session starts with it
-    Given the assistant uses the "Memory" tool with:
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
       """
       {"action":"add","target":"project","section":"Build and test","text":"Sandbox changes need make test-sandbox-linux too."}
       """
@@ -151,7 +167,11 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryToolRefusesSecrets (e2e/memory_test.go)
   Scenario: caretz refuses to save a secret to memory
-    Given the assistant uses the "Memory" tool with:
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
       """
       {"action":"add","target":"project","text":"Staging api_key=sk-live-abcdefghijklmnopqrstuvwx"}
       """
@@ -168,6 +188,10 @@ Feature: Remembering earlier sessions
       # Project memory
 
       - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
       """
     And the assistant uses the "Memory" tool with:
       """
@@ -190,6 +214,10 @@ Feature: Remembering earlier sessions
       ---
       Review changes carefully.
       """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
     And the assistant uses the "Memory" tool with:
       """
       {"action":"add","target":"project","text":"Approved the config loader design."}
@@ -199,6 +227,33 @@ Feature: Remembering earlier sessions
     Then caretz finishes successfully
     And the file "../config-root/memory/peers/reviewer/memory.md" contains "- Approved the config loader design."
     And the file "../config-root/memory/memory.md" does not exist
+
+  # Test: TestMemoryReviewSavesWhatTheSessionMissed (e2e/memory_test.go)
+  Scenario: a background review saves what the assistant didn't
+    The review reads only what I typed and the assistant's answers, never tool output, and runs when a session ends if turns are waiting.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}
+      """
+    And the assistant replies "Short answers from now on."
+    And the assistant replies "{\"ops\": [{\"action\": \"add\", \"target\": \"user\", \"text\": \"Prefers short answers.\"}]}"
+    When I ask caretz "please keep your answers short"
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And the file "../config-root/memory/user.md" contains "- Prefers short answers. ("
+    And the user message in the last request contains "User: please keep your answers short"
+
+  # Test: TestMemoryReviewOff (e2e/memory_test.go)
+  Scenario: I can keep the tool but turn the background review off
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"enabled": true, "review": {"enabled": false}}}}}
+      """
+    And the assistant replies "Short answers from now on."
+    When I ask caretz "please keep your answers short"
+    Then caretz finishes successfully
+    And caretz contacted the assistant once
+    And the assistant can use the "Memory" tool
 
   # Test: TestMemoryShow (e2e/memory_test.go)
   Scenario: I can read what caretz remembers
