@@ -1682,11 +1682,16 @@ func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, reg
 	if err != nil {
 		s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
 	}
+	memoryPrompt, err := loadMemoryPrompt(s.rt.MemoryEnabled, s.rt.memoryScope(cwd).Dir)
+	if err != nil {
+		s.rt.Logger.Warn("memory could not be loaded for ACP workspace %s: %v", cwd, err)
+	}
 	return skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
 		BasePrompt:        s.rt.SystemPromptBase,
 		Skills:            discoveredSkills,
 		CWD:               cwd,
 		AgentInstructions: agentInstructions,
+		Memory:            memoryPrompt,
 		Tools:             registry.ToolDefinitions(),
 	}), nil
 }

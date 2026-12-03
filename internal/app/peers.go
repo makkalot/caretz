@@ -46,6 +46,8 @@ type peerLaunch struct {
 	// explicitModel is set when --model or --reasoning was given, which wins
 	// over the definition's model and reasoning.
 	explicitModel bool
+	// memory is the bot's own memory block, "" when memory is off or empty.
+	memory string
 }
 
 // modelSettings applies the definition's model and reasoning, which win over
@@ -150,6 +152,12 @@ func preparePeerLaunch(rt *Runtime, name string) (*peerLaunch, error) {
 		return nil, err
 	}
 	launch := &peerLaunch{def: *def, runDir: runDir, lock: lock, mainDir: rt.CWD, workDir: rt.CWD}
+	// A bot keeps its own memory, apart from the project's and other bots'.
+	if dir, err := rt.memoryScope(rt.CWD).PeerDir(name); err != nil {
+		rt.Logger.Warn("memory of bot %s could not be loaded: %v", name, err)
+	} else if launch.memory, err = loadMemoryPrompt(rt.MemoryEnabled, dir); err != nil {
+		rt.Logger.Warn("memory of bot %s could not be loaded: %v", name, err)
+	}
 	if spec := strings.TrimSpace(def.Workspace); spec != "" {
 		dir, err := botWorkspaceDir(rt.CWD, spec)
 		if err != nil {
@@ -226,6 +234,10 @@ func (l *peerLaunch) systemPrompt() string {
 	// A bot's turns often run with nobody to approve reading a file outside
 	// its roots, so a file it sends must already be somewhere it can read.
 	fmt.Fprintf(&b, "\n\nWrite files you will send with SendFile, such as reports, inside %s, not in /tmp or another directory outside it: SendFile can't send them from there.", l.workDir)
+	if l.memory != "" {
+		b.WriteString("\n\n")
+		b.WriteString(l.memory)
+	}
 	return b.String()
 }
 

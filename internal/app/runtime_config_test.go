@@ -333,6 +333,37 @@ func TestResolveDisableTasksPrecedence(t *testing.T) {
 	}
 }
 
+func TestResolveMemoryEnabledPrecedence(t *testing.T) {
+	on, off := config.Memory{Enabled: boolPtr(true)}, config.Memory{Enabled: boolPtr(false)}
+	flags := func(changed ...string) baseFlagValues {
+		v := baseFlagValues{Changed: map[string]bool{}, Memory: true, NoMemory: true}
+		for _, name := range changed {
+			v.Changed[name] = true
+		}
+		return v
+	}
+	cases := []struct {
+		name    string
+		profile config.Memory
+		flags   baseFlagValues
+		want    bool
+	}{
+		{"off by default", config.Memory{}, flags(), false},
+		{"config turns it on", on, flags(), true},
+		{"--memory over config", off, flags("memory"), true},
+		{"--no-memory over config", on, flags("no-memory"), false},
+	}
+	for _, tc := range cases {
+		got, err := resolveMemoryEnabled(tc.profile, tc.flags)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s: got %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := resolveMemoryEnabled(on, flags("memory", "no-memory")); err == nil {
+		t.Fatal("--memory with --no-memory should be refused")
+	}
+}
+
 func TestResolveLoopGuardPrecedence(t *testing.T) {
 	threshold := 4
 	profile := config.LoopGuard{Mode: "shadow", RepeatThreshold: &threshold, Judge: &config.LoopGuardJudge{Model: " local/big ", Reasoning: "high", Fallback: &config.GoalRole{Model: " cloud/mini ", Reasoning: "low"}}}

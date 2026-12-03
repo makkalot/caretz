@@ -71,7 +71,10 @@ type SystemPromptOptions struct {
 	Skills            []Skill
 	CWD               string
 	AgentInstructions string
-	Tools             []llm.ToolDefinition
+	// Memory is the rendered memory block, placed after the project's
+	// instructions; empty leaves it out.
+	Memory string
+	Tools  []llm.ToolDefinition
 }
 
 func ParseFrontmatter(content []byte) (SkillFrontmatter, error) {
@@ -213,6 +216,12 @@ func BuildSystemPromptWithOptions(opts SystemPromptOptions) string {
 		b.WriteString("<project_instructions>\n")
 		b.WriteString(agentInstructions)
 		b.WriteString("\n</project_instructions>\n")
+	}
+
+	if memory := strings.TrimSpace(opts.Memory); memory != "" {
+		b.WriteString("\n\n")
+		b.WriteString(memory)
+		b.WriteString("\n")
 	}
 
 	appendToolPromptSections(&b, opts.Tools)

@@ -1219,3 +1219,44 @@ func TestOpsProfileCanBeCustomized(t *testing.T) {
 		t.Fatalf("override did not merge over built-in ops: %+v", sandbox)
 	}
 }
+
+func TestWorkspaceConfigCannotEnableMemory(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{}`)
+	writeFile(t, project, `{"profiles":{"general":{"memory":{"enabled":true}}}}`)
+
+	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled := cfg.Operational().Memory.Enabled; enabled != nil {
+		t.Fatalf("workspace config turned memory on: %v", *enabled)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "memory.enabled in workspace config") {
+		t.Fatalf("warnings = %q", cfg.Warnings)
+	}
+
+	cfg, err = LoadProfileWithTrust(home, project, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled := cfg.Operational().Memory.Enabled; enabled == nil || !*enabled {
+		t.Fatal("a --config-root config may turn memory on")
+	}
+}
+
+func TestWorkspaceConfigCanDisableMemory(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{"profiles":{"general":{"memory":{"enabled":true}}}}`)
+	writeFile(t, project, `{"profiles":{"general":{"memory":{"enabled":false}}}}`)
+
+	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled := cfg.Operational().Memory.Enabled; enabled == nil || *enabled {
+		t.Fatal("workspace config should be able to turn memory off")
+	}
+}

@@ -628,6 +628,15 @@ func (w *When) Run(args ...string) *When {
 	return w
 }
 
+// Subcommand runs a caretz subcommand that takes no model flags, such as
+// `memory show`, with the harness's workspace and config root after args.
+func (w *When) Subcommand(args ...string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, "I run `caretz "+shellJoin(args)+"`", nil)
+	w.s.Res = w.s.Env.RunSubcommand(w.s.expandAll(args)...)
+	return w
+}
+
 // shellJoin renders args as a user would type them.
 func shellJoin(args []string) string {
 	out := make([]string, len(args))
