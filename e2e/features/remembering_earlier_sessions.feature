@@ -114,6 +114,92 @@ Feature: Remembering earlier sessions
     And the instructions the assistant received contains "Already approved the config loader design."
     And the instructions the assistant received does not contain "Run `make test` before saying a change is done."
 
+  # Test: TestMemoryToolSavesForLaterSessions (e2e/memory_test.go)
+  Scenario: caretz saves what it learns, and the next session starts with it
+    Given the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","section":"Build and test","text":"Sandbox changes need make test-sandbox-linux too."}
+      """
+    And the assistant replies "I'll remember that"
+    And the assistant replies "Done"
+    When I ask caretz "remember that sandbox changes need the Linux tests too" with --memory
+    And I ask caretz "fix the sandbox bug" with --memory
+    Then caretz finishes successfully
+    And the file "../config-root/memory/memory.md" contains "## Build and test\n\n- Sandbox changes need make test-sandbox-linux too. ("
+    And the system prompt in the last request contains "Sandbox changes need make test-sandbox-linux too."
+
+  # Test: TestMemoryToolOnlyWhenMemoryIsOn (e2e/memory_test.go)
+  Scenario: caretz can't save memory while memory is off
+    Given the assistant replies "Done"
+    When I ask caretz "fix the bug"
+    Then caretz finishes successfully
+    And the assistant cannot use the "Memory" tool
+
+  # Test: TestMemoryToolNotInIncognito (e2e/memory_test.go)
+  Scenario: an incognito session reads memory but never writes it
+    Given a file "../config-root/memory/memory.md" containing:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And the assistant replies "Done"
+    When I ask caretz "fix the bug" with --memory --incognito
+    Then caretz finishes successfully
+    And the assistant cannot use the "Memory" tool
+    And the instructions the assistant received contains "Run `make test` before saying a change is done."
+
+  # Test: TestMemoryToolRefusesSecrets (e2e/memory_test.go)
+  Scenario: caretz refuses to save a secret to memory
+    Given the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","text":"Staging api_key=sk-live-abcdefghijklmnopqrstuvwx"}
+      """
+    And the assistant replies "I won't store the key"
+    When I ask caretz "remember the staging key" with --memory
+    Then caretz finishes successfully
+    And what the assistant saw from the "Memory" tool contains "never save secrets to memory"
+    And the file "../config-root/memory/memory.md" does not exist
+
+  # Test: TestMemoryToolUpdatesAnEntry (e2e/memory_test.go)
+  Scenario: caretz replaces an outdated entry instead of adding another
+    Given a file "../config-root/memory/memory.md" containing:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"replace","target":"project","match":"make test","text":"Run make verify before saying a change is done."}
+      """
+    And the assistant replies "Updated"
+    When I ask caretz "we use make verify now" with --memory
+    Then caretz finishes successfully
+    And the file "../config-root/memory/memory.md" contains "# Project memory\n\n- Run make verify before saying a change is done. ("
+    And the file "../config-root/memory/memory.md" does not contain "make test"
+
+  # Test: TestMemoryPeerBotSavesItsOwn (e2e/memory_test.go)
+  Scenario: a peer bot saves to its own memory
+    Given a file ".caretz/agents/reviewer.md" containing:
+      """
+      ---
+      description: Reviews changes.
+      mode: peer
+      workspace: out/reviewer
+      ---
+      Review changes carefully.
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","text":"Approved the config loader design."}
+      """
+    And the assistant replies "Noted"
+    When I start caretz with --main-peer reviewer --memory and type "remember you approved the loader"
+    Then caretz finishes successfully
+    And the file "../config-root/memory/peers/reviewer/memory.md" contains "- Approved the config loader design."
+    And the file "../config-root/memory/memory.md" does not exist
+
   # Test: TestMemoryShow (e2e/memory_test.go)
   Scenario: I can read what caretz remembers
     Given a file "../config-root/memory/memory.md" containing:

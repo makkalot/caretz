@@ -1,67 +1,34 @@
-// Package memory locates and loads the notes caretz keeps between sessions.
-//
-// A memory set is a folder with two Markdown files: user.md, how the user
-// likes to work, and memory.md, facts about the project. Normal sessions keep
-// one set per project under ~/.config/caretz/memory/projects/<key>, outside the
-// workspace, so a cloned repository can't plant memory and sandboxed commands
-// can't change it. With an explicit config root, as a bot host uses, the set
-// lives in <config-root>/memory instead. Each peer bot has its own set in a
-// peers/<name> folder below the project's.
+// Package memory is the part of caretz's memory that is the same for every
+// store: the project key that names a scope, how recalled notes go into the
+// system prompt, the check every change passes before it reaches a store, and
+// the Memory tool. Stores implement lib/memory.Store; the default one is
+// lib/memory/files.
 package memory
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	libmemory "github.com/makkalot/caretz/lib/memory"
 )
 
-const (
-	// UserFile holds how the user likes to work.
-	UserFile = "user.md"
-	// ProjectFile holds facts about the project.
-	ProjectFile = "memory.md"
-)
-
-// Scope is where one runtime's memory sets live.
-type Scope struct {
-	// Root holds every memory set the runtime can reach. It is hidden from
-	// the agent's file tools and sandboxed commands.
-	Root string
-	// Dir is the current project's memory set.
-	Dir string
+// Scope returns the memory scope of a session in workspace, for the peer bot
+// called bot or, with bot empty, for the project itself.
+func Scope(workspace, bot string) libmemory.Scope {
+	return libmemory.Scope{Project: ProjectKey(workspace), Bot: bot, Workspace: workspace}
 }
 
-// Resolve returns the memory scope for a workspace. homeConfigDir is
-// ~/.config/caretz; with an explicit config root, memory lives in that root
-// instead and is not keyed by project, since the root already belongs to one
-// deployment.
-func Resolve(homeConfigDir, configRoot string, configRootSupplied bool, workspace string) Scope {
-	if configRootSupplied {
-		root := filepath.Join(configRoot, "memory")
-		return Scope{Root: root, Dir: root}
-	}
-	root := filepath.Join(homeConfigDir, "memory")
-	return Scope{Root: root, Dir: filepath.Join(root, "projects", ProjectKey(workspace))}
-}
-
-// PeerDir is the memory set of the peer bot called name. A name that would
-// leave the peers folder is refused.
-func (s Scope) PeerDir(name string) (string, error) {
-	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return "", fmt.Errorf("invalid bot name %q", name)
-	}
-	return filepath.Join(s.Dir, "peers", name), nil
-}
-
-// ProjectKey names a workspace's project folder. Every worktree of a git
+// ProjectKey names a workspace's project. Every worktree of a git
 // repository, and every folder inside it, shares the key of the repository's
 // main checkout; outside git the key comes from the workspace itself. The key
 // is the readable path plus a short hash, so two paths that read the same
-// once their separators are replaced still get different folders.
+// once their separators are replaced still get different keys.
 func ProjectKey(workspace string) string {
 	root := projectRoot(workspace)
 	sum := sha256.Sum256([]byte(root))
@@ -164,60 +131,72 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
-// Snapshot is a memory set as it was read.
-type Snapshot struct {
-	User    string
-	Project string
-}
-
-// Load reads the memory set in dir. Missing files are empty.
-func Load(dir string) (Snapshot, error) {
-	user, err := readOptional(filepath.Join(dir, UserFile))
+// LoadPrompt recalls scope's memory from store and renders it for the system
+// prompt; "" when there is none.
+func LoadPrompt(ctx context.Context, store libmemory.Store, scope libmemory.Scope) (string, error) {
+	recall, err := store.Recall(ctx, scope)
 	if err != nil {
-		return Snapshot{}, err
+		return "", err
 	}
-	project, err := readOptional(filepath.Join(dir, ProjectFile))
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return Snapshot{User: user, Project: project}, nil
+	return Prompt(recall), nil
 }
-
-func readOptional(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read memory %s: %w", path, err)
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
-// Empty reports whether neither file has content.
-func (s Snapshot) Empty() bool { return s.User == "" && s.Project == "" }
 
 // promptGuidance never changes, so the system prompt stays cacheable.
 const promptGuidance = `Memory from earlier sessions:
 - These notes were kept in earlier sessions. user_memory is how the user likes to work; project_memory is about the project.
 - An entry can be out of date. Check it against the code before relying on it, and when it conflicts with what the user says now, follow the user.`
 
-// Prompt renders the snapshot for the system prompt; "" when it is empty.
-func (s Snapshot) Prompt() string {
-	if s.Empty() {
+// Prompt renders recalled memory for the system prompt; "" when it is empty.
+func Prompt(recall libmemory.Recall) string {
+	user, project := strings.TrimSpace(recall.User), strings.TrimSpace(recall.Project)
+	if user == "" && project == "" {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString(promptGuidance)
-	if s.User != "" {
+	if user != "" {
 		b.WriteString("\n\n<user_memory>\n")
-		b.WriteString(s.User)
+		b.WriteString(user)
 		b.WriteString("\n</user_memory>")
 	}
-	if s.Project != "" {
+	if project != "" {
 		b.WriteString("\n\n<project_memory>\n")
-		b.WriteString(s.Project)
+		b.WriteString(project)
 		b.WriteString("\n</project_memory>")
 	}
 	return b.String()
+}
+
+// secretPatterns match credentials that must never be written to memory,
+// which every later session reads.
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b`),
+	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{30,}\b`),
+	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`),
+	regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}\b`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
+	regexp.MustCompile(`(?i)\b(api[_-]?key|secret|token|passw(or)?d)\s*[:=]\s*\S{8,}`),
+}
+
+// memoryTags are the tags the prompt wraps memory in. An entry may not contain
+// them, or it could close its block and pose as other instructions.
+var memoryTags = regexp.MustCompile(`(?i)</?\s*(user_memory|project_memory)\b`)
+
+// CheckOp refuses a change that must not reach any store: one that holds a
+// credential, or text that would break out of the memory block in the prompt.
+// The error wraps lib/memory.ErrRejected.
+func CheckOp(op libmemory.Op) error {
+	for _, text := range []string{op.Text, op.Section} {
+		for _, pattern := range secretPatterns {
+			if pattern.MatchString(text) {
+				return fmt.Errorf("%w: this looks like a credential; never save secrets to memory", libmemory.ErrRejected)
+			}
+		}
+		if memoryTags.MatchString(text) {
+			return fmt.Errorf("%w: memory entries may not contain user_memory or project_memory tags", libmemory.ErrRejected)
+		}
+	}
+	return nil
 }
