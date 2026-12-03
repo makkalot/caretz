@@ -268,8 +268,8 @@ func withQuestionMeta(params map[string]any, question map[string]any) map[string
 	if question == nil {
 		return params
 	}
-	if update, ok := params["update"].(map[string]any); ok {
-		update["_meta"] = map[string]any{"caretz": map[string]any{"question": question}}
+	if caretz := updateCaretzMeta(params); caretz != nil {
+		caretz["question"] = question
 	}
 	return params
 }

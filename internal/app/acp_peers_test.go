@@ -123,11 +123,19 @@ func serveACPInBackground(t *testing.T, rt *Runtime) (*io.PipeWriter, func() []m
 
 func serveInBackground(t *testing.T, server *acpServer) (*io.PipeWriter, func() []map[string]any) {
 	t.Helper()
+	writer, _, stop := serveRecordedInBackground(t, server)
+	return writer, stop
+}
+
+// serveRecordedInBackground is serveInBackground that also returns the
+// recorder, so a test can wait for a response before sending its next request.
+func serveRecordedInBackground(t *testing.T, server *acpServer) (*io.PipeWriter, *acpLineRecorder, func() []map[string]any) {
+	t.Helper()
 	reader, writer := io.Pipe()
-	var out bytes.Buffer
+	out := &acpLineRecorder{}
 	done := make(chan error, 1)
-	go func() { done <- server.ServeACP(context.Background(), reader, &out) }()
-	return writer, func() []map[string]any {
+	go func() { done <- server.ServeACP(context.Background(), reader, out) }()
+	return writer, out, func() []map[string]any {
 		t.Helper()
 		if err := writer.Close(); err != nil {
 			t.Fatal(err)
@@ -135,7 +143,7 @@ func serveInBackground(t *testing.T, server *acpServer) (*io.PipeWriter, func() 
 		if err := <-done; err != nil {
 			t.Fatalf("ServeACP() error = %v", err)
 		}
-		return decodeJSONLines(t, out.String())
+		return out.all()
 	}
 }
 
@@ -369,7 +377,7 @@ func TestACPPeerServerRunsBotAndAttachesClientOnLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.(*acpServer).peer = launch
-	writer, stop := serveInBackground(t, server.(*acpServer))
+	writer, out, stop := serveRecordedInBackground(t, server.(*acpServer))
 
 	// A root session asks the bot for a review before any client attaches.
 	runDir, err := peers.OpenRunDir(rt.ConfigRoot, workspace)
@@ -396,6 +404,9 @@ func TestACPPeerServerRunsBotAndAttachesClientOnLoad(t *testing.T) {
 	writeRPC(t, writer, `{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"reviewer","cwd":`+quoteJSON(workspace)+`}}`)
 	writeRPC(t, writer, `{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"reviewer","prompt":[{"type":"text","text":"direct question"}]}}`)
 	provider.waitForPrompt(t, "direct question")
+	// The provider has the prompt but the turn may still be running; closing
+	// now would cancel it.
+	out.waitForResponse(t, 4)
 	writeRPC(t, writer, `{"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":"reviewer"}}`)
 	session := server.(*acpServer).getSession("reviewer")
 	lines := stop()

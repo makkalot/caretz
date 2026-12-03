@@ -374,6 +374,121 @@ func TestACPSessionLoadReplaysHistoryBeforeResponse(t *testing.T) {
 	}
 }
 
+// Live updates and session/load replay date each event with its stored time,
+// so a client sees the same time either way, and never the time of the load.
+func TestACPSessionUpdatesCarryEventTimes(t *testing.T) {
+	root := t.TempDir()
+	rt := newTestACPRuntime(t, root, &acpMockProvider{})
+	start := time.Now().UTC().Truncate(time.Second)
+	firstInput := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"sessionId":"times","cwd":` + quoteJSON(root) + `}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"times","prompt":[{"type":"text","text":"remember this"}]}}`,
+		"",
+	}, "\n")
+	var live bytes.Buffer
+	if code := runACPServer(context.Background(), rt, strings.NewReader(firstInput), &live, io.Discard); code != 0 {
+		t.Fatalf("first ACP run code = %d", code)
+	}
+	end := time.Now().UTC()
+
+	// Loading later must not move any time.
+	time.Sleep(1100 * time.Millisecond)
+	var loaded bytes.Buffer
+	loadInput := `{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"times","cwd":` + quoteJSON(root) + `}}` + "\n"
+	if code := runACPServer(context.Background(), rt, strings.NewReader(loadInput), &loaded, io.Discard); code != 0 {
+		t.Fatalf("load ACP run code = %d", code)
+	}
+
+	liveTimes := eventTimesByKey(t, live.String(), start, end)
+	historyTimes := eventTimesByKey(t, loaded.String(), start, end)
+	for _, key := range []string{"user_message_chunk", "agent_message_chunk", "tool_call", "tool_call_update"} {
+		if !hasKeyPrefix(historyTimes, key) {
+			t.Fatalf("history has no dated %s: %v", key, historyTimes)
+		}
+	}
+	for key, historyTime := range historyTimes {
+		liveTime, ok := liveTimes[key]
+		if !ok {
+			t.Fatalf("history update %s was not sent live: live %v", key, liveTimes)
+		}
+		// The committed agent message is stored twice (context and audit log)
+		// within the same moment; every other update replays its own event.
+		allowed := time.Duration(0)
+		if strings.HasPrefix(key, "agent_message_chunk") {
+			allowed = time.Second
+		}
+		if diff := historyTime.Sub(liveTime).Abs(); diff > allowed {
+			t.Fatalf("%s: live time %s, history time %s", key, liveTime, historyTime)
+		}
+	}
+}
+
+// eventTimesByKey returns the _meta.caretz.timestamp of every message, tool
+// call, and tool result in out, keyed by kind, tool call, and status. Each
+// must be UTC RFC 3339 in whole seconds within [start, end].
+func eventTimesByKey(t *testing.T, out string, start, end time.Time) map[string]time.Time {
+	t.Helper()
+	times := map[string]time.Time{}
+	for _, line := range decodeJSONLines(t, out) {
+		update := acpLineUpdate(line)
+		kind, _ := update["sessionUpdate"].(string)
+		switch kind {
+		case "user_message_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
+		default:
+			continue
+		}
+		key := kind
+		if id, ok := update["toolCallId"].(string); ok {
+			key += "/" + id
+		}
+		if status, ok := update["status"].(string); ok && kind == "tool_call_update" {
+			if status == "in_progress" {
+				// Sent live only, with the call's start time.
+				continue
+			}
+			key += "/" + status
+		}
+		meta, _ := update["_meta"].(map[string]any)
+		caretz, _ := meta["caretz"].(map[string]any)
+		stamp, _ := caretz["timestamp"].(string)
+		at, err := time.Parse(time.RFC3339, stamp)
+		if err != nil || !strings.HasSuffix(stamp, "Z") || strings.Contains(stamp, ".") {
+			t.Fatalf("%s timestamp = %q, want UTC RFC 3339 in whole seconds", key, stamp)
+		}
+		if at.Before(start) || at.After(end) {
+			t.Fatalf("%s timestamp %s outside the run [%s, %s]", key, stamp, start, end)
+		}
+		times[key] = at
+	}
+	return times
+}
+
+func hasKeyPrefix(times map[string]time.Time, prefix string) bool {
+	for key := range times {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestWithEventTimeKeepsQuestionMeta(t *testing.T) {
+	at := time.Date(2026, 12, 3, 14, 5, 9, 700_000_000, time.FixedZone("CET", 3600))
+	question := map[string]any{"questions": []any{}}
+	for name, params := range map[string]map[string]any{
+		"time first":     withQuestionMeta(withEventTime(map[string]any{"update": map[string]any{}}, at), question),
+		"question first": withEventTime(withQuestionMeta(map[string]any{"update": map[string]any{}}, question), at),
+	} {
+		got, _ := json.Marshal(params)
+		if string(got) != `{"update":{"_meta":{"caretz":{"question":{"questions":[]},"timestamp":"2026-12-03T13:05:09Z"}}}}` {
+			t.Fatalf("%s: %s", name, got)
+		}
+	}
+	if got, _ := json.Marshal(withEventTime(map[string]any{"update": map[string]any{}}, time.Time{})); string(got) != `{"update":{}}` {
+		t.Fatalf("zero time: %s", got)
+	}
+}
+
 func TestACPVerboseSessionDebugLog(t *testing.T) {
 	tmp := t.TempDir()
 	rt := newTestACPRuntime(t, tmp, &acpMockProvider{})

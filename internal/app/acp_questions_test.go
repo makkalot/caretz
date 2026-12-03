@@ -249,6 +249,14 @@ func TestACPAskUserAnsweredThroughResolvePermission(t *testing.T) {
 	if meta := acpQuestionMeta(replayed); meta["outcome"] != "answered" || meta["answers"] == nil {
 		t.Fatalf("replayed tool result = %#v", replayed)
 	}
+	// The question shares _meta.caretz with the event time, live and replayed.
+	for name, update := range map[string]map[string]any{"live call": call, "live result": result, "replayed result": replayed} {
+		meta, _ := update["_meta"].(map[string]any)
+		caretz, _ := meta["caretz"].(map[string]any)
+		if caretz["timestamp"] == nil || caretz["question"] == nil {
+			t.Fatalf("%s _meta.caretz = %#v", name, caretz)
+		}
+	}
 	h.close(t)
 }
 
