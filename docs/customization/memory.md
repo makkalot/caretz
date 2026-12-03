@@ -45,15 +45,39 @@ Each memory is one bullet, ending with the date it was written:
 # Project memory
 
 ## Build and test
+
 - Sandbox changes need both make test-sandbox-darwin and make test-sandbox-linux. (2026-12-03)
 
 ## Decisions
+
 - Memory lives outside the repository so a clone can't plant it. (2026-12-03)
 ```
 
 The model reads both files at the start of a session. It treats an entry as a
 note that can be out of date, and what you say in the conversation wins over
 it.
+
+## How Memory Gets Written
+
+The assistant saves what will matter later with its `Memory` tool: a
+preference you state, how to build or test, a decision and its reason. You can
+also ask directly:
+
+```text
+Remember that sandbox changes need the Linux tests too.
+```
+
+It replaces an entry that is wrong or out of date instead of adding another.
+A change is saved right away and shows up from the next session on; the
+current session keeps the memory it started with.
+
+- Each file has a limit, 2,000 characters for `user.md` and 6,000 for
+  `memory.md`. A change that goes over it is refused, and the assistant must
+  remove or merge entries first.
+- A change that looks like a credential, such as an API key or a private key,
+  is refused.
+- `--incognito` sessions read memory but never write it. Plan mode keeps the
+  `Memory` tool, since memory isn't part of the workspace.
 
 ## See and Edit It
 
@@ -80,3 +104,5 @@ folders.
   and doesn't see the project's files.
 - With `--config-root` or `CARETZ_CONFIG_ROOT`, as a bot host uses, memory
   lives in `<config-root>/memory/` instead.
+- A program built on caretz can keep memory somewhere else entirely; see
+  [your own memory store](../extending-cli/memory-store.md).

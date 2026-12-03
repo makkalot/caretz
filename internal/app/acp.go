@@ -1459,11 +1459,17 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		_ = session.Close()
 		return nil, fmt.Errorf("loop guard judge: %w", err)
 	}
+	memoryBot := ""
 	if s.peer != nil {
 		if err := s.peer.configureSession(session); err != nil {
 			_ = session.Close()
 			return nil, fmt.Errorf("configure peer bot %s: %w", s.peer.def.Name, err)
 		}
+		memoryBot = s.peer.def.Name
+	}
+	if err := s.rt.installMemory(session, s.resourceRoot(cwd), memoryBot); err != nil {
+		_ = session.Close()
+		return nil, err
 	}
 	acp := &acpSession{
 		id:              id,
@@ -1683,10 +1689,7 @@ func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, reg
 	if err != nil {
 		s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
 	}
-	memoryPrompt, err := loadMemoryPrompt(s.rt.MemoryEnabled, s.rt.memoryScope(cwd).Dir)
-	if err != nil {
-		s.rt.Logger.Warn("memory could not be loaded for ACP workspace %s: %v", cwd, err)
-	}
+	memoryPrompt := s.rt.memoryPrompt(cwd, "")
 	return skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
 		BasePrompt:        s.rt.SystemPromptBase,
 		Skills:            discoveredSkills,

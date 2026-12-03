@@ -97,6 +97,80 @@ func TestMemoryPeerBotKeepsItsOwn(t *testing.T) {
 		Instructions(story.Not(story.Contains("Run `make test` before saying a change is done.")))
 }
 
+func TestMemoryToolSavesForLaterSessions(t *testing.T) {
+	s := memoryFeature.Scenario(t, "caretz saves what it learns, and the next session starts with it")
+	s.Given().
+		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Build and test","text":"Sandbox changes need make test-sandbox-linux too."}`)).
+		Model(story.Replies("I'll remember that")).
+		Model(story.Replies("Done"))
+	s.When().
+		Ask("remember that sandbox changes need the Linux tests too", "--memory").
+		Ask("fix the sandbox bug", "--memory")
+	s.Then().
+		Succeeds().
+		File("../config-root/memory/memory.md", story.Contains("## Build and test\n\n- Sandbox changes need make test-sandbox-linux too. (")).
+		LastRequest().System(story.Contains("Sandbox changes need make test-sandbox-linux too."))
+}
+
+func TestMemoryToolOnlyWhenMemoryIsOn(t *testing.T) {
+	s := memoryFeature.Scenario(t, "caretz can't save memory while memory is off")
+	s.Given().Model(story.Replies("Done"))
+	s.When().Ask("fix the bug")
+	s.Then().
+		Succeeds().
+		CannotUse("Memory")
+}
+
+func TestMemoryToolNotInIncognito(t *testing.T) {
+	s := memoryFeature.Scenario(t, "an incognito session reads memory but never writes it")
+	s.Given().
+		File("../config-root/memory/memory.md", projectMemory).
+		Model(story.Replies("Done"))
+	s.When().Ask("fix the bug", "--memory", "--incognito")
+	s.Then().
+		Succeeds().
+		CannotUse("Memory").
+		Instructions(story.Contains("Run `make test` before saying a change is done."))
+}
+
+func TestMemoryToolRefusesSecrets(t *testing.T) {
+	s := memoryFeature.Scenario(t, "caretz refuses to save a secret to memory")
+	s.Given().
+		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Staging api_key=sk-live-abcdefghijklmnopqrstuvwx"}`)).
+		Model(story.Replies("I won't store the key"))
+	s.When().Ask("remember the staging key", "--memory")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("never save secrets to memory")).
+		Missing("../config-root/memory/memory.md")
+}
+
+func TestMemoryToolUpdatesAnEntry(t *testing.T) {
+	s := memoryFeature.Scenario(t, "caretz replaces an outdated entry instead of adding another")
+	s.Given().
+		File("../config-root/memory/memory.md", projectMemory).
+		Model(story.Calls("Memory", `{"action":"replace","target":"project","match":"make test","text":"Run make verify before saying a change is done."}`)).
+		Model(story.Replies("Updated"))
+	s.When().Ask("we use make verify now", "--memory")
+	s.Then().
+		Succeeds().
+		File("../config-root/memory/memory.md", story.Contains("# Project memory\n\n- Run make verify before saying a change is done. (")).
+		File("../config-root/memory/memory.md", story.Not(story.Contains("make test")))
+}
+
+func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
+	s := memoryFeature.Scenario(t, "a peer bot saves to its own memory")
+	s.Given().
+		File(".caretz/agents/reviewer.md", reviewerBot).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Approved the config loader design."}`)).
+		Model(story.Replies("Noted"))
+	s.When().Type("remember you approved the loader", "--main-peer", "reviewer", "--memory")
+	s.Then().
+		Succeeds().
+		File("../config-root/memory/peers/reviewer/memory.md", story.Contains("- Approved the config loader design.")).
+		Missing("../config-root/memory/memory.md")
+}
+
 func TestMemoryShow(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can read what caretz remembers")
 	s.Given().File("../config-root/memory/memory.md", projectMemory)

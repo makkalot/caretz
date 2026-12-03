@@ -481,6 +481,14 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return 1
 		}
 	}
+	memoryBot := ""
+	if launch != nil {
+		memoryBot = launch.def.Name
+	}
+	if err := rt.installMemory(session, rt.CWD, memoryBot); err != nil {
+		output.Errorf(stderr, "%v", err)
+		return 1
+	}
 	if defs, err := peerDefinitions(agentsDirs, rt.Profile.Agents)(); err == nil && len(defs) > 0 {
 		if err := slashCommandRegistry.Register(peersCommand{configRoot: rt.ConfigRoot, workspace: cwd, self: peerName, list: peerDefinitions(agentsDirs, rt.Profile.Agents)}); err != nil {
 			panic(fmt.Sprintf("failed to register /peers: %v", err))

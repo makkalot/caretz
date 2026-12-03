@@ -13,6 +13,7 @@ import (
 	"time"
 
 	caretz "github.com/makkalot/caretz"
+	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/chatgptauth"
 	"github.com/makkalot/caretz/internal/clicmd"
 	"github.com/makkalot/caretz/internal/config"
@@ -29,6 +30,8 @@ import (
 	"github.com/makkalot/caretz/internal/subagents"
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/llm"
+	libmemory "github.com/makkalot/caretz/lib/memory"
+	"github.com/makkalot/caretz/lib/memory/files"
 	libruntime "github.com/makkalot/caretz/lib/runtime"
 )
 
@@ -57,6 +60,7 @@ type Runtime struct {
 	DisableTasks       bool
 	DisableCurrentDate bool
 	MemoryEnabled      bool
+	MemoryStore        libmemory.Store
 	LoopGuard          loopguard.Config
 	StartupResources   startupResources
 	Profile            config.Profile
@@ -99,7 +103,10 @@ type Options struct {
 	// write. An embedder hosting several workspaces lists the other
 	// workspaces' config roots here.
 	HiddenPaths []string
-	BuildInfo   BuildInfo
+	// Memory replaces the default Markdown memory store. Memory still has to
+	// be turned on in config or with --memory.
+	Memory    libmemory.Store
+	BuildInfo BuildInfo
 }
 
 type BuildInfo struct {
@@ -250,6 +257,10 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 	if err := session.AgentSession().InstallIntegration(schedules.NewIntegrationWithDefaults(scheduleDefaults(rt.FileConfig.Operational().Schedules))); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("failed to restore schedules: %w", err)
+	}
+	if err := rt.installMemory(session.AgentSession(), workspace, ""); err != nil {
+		_ = session.Close()
+		return nil, err
 	}
 	return session, nil
 }
@@ -439,11 +450,17 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		output.Errorf(stderr, "%v", err)
 		return nil, 2
 	}
-	memoryScope := memory.Resolve(filepath.Dir(homeConfigPath), configRoot, configRootSupplied, cwd)
+	memoryStore := opts.Memory
+	if memoryStore == nil {
+		memoryStore = defaultMemoryStore(homeConfigPath, configRoot, configRootSupplied)
+	}
 	// The peer run directory holds the message signing key and spools. Memory
-	// is hidden even when off, so the agent never edits it behind the user's
-	// back.
-	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath), peers.RunRoot(configRoot), memoryScope.Root}
+	// files are hidden even when memory is off, so the agent never edits them
+	// behind the user's back.
+	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath), peers.RunRoot(configRoot)}
+	if files, ok := memoryStore.(libmemory.Files); ok {
+		sandboxSettings.HiddenPaths = append(sandboxSettings.HiddenPaths, files.ProtectedRoots()...)
+	}
 	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, extraHiddenPaths...)
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)
 	disableCurrentDate := profile.CurrentDate != nil && !*profile.CurrentDate
@@ -575,7 +592,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if strings.TrimSpace(agentInstructions) != "" {
 		startupResources.Context = append(startupResources.Context, "AGENTS.md")
 	}
-	memoryPrompt, err := loadMemoryPrompt(memoryEnabled, memoryScope.Dir)
+	memoryPrompt, err := loadMemoryPrompt(ctx, memoryEnabled, memoryStore, memory.Scope(cwd, ""))
 	if err != nil {
 		output.Warnf(stderr, "memory could not be loaded: %v", err)
 	}
@@ -719,6 +736,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		DisableTasks:       disableTasks,
 		DisableCurrentDate: disableCurrentDate,
 		MemoryEnabled:      memoryEnabled,
+		MemoryStore:        memoryStore,
 		LoopGuard:          loopGuard,
 		StartupResources:   startupResources,
 		Profile:            profile,
@@ -735,22 +753,56 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}, 0
 }
 
-// loadMemoryPrompt renders the memory set in dir for the system prompt; ""
-// when memory is off or the set is empty.
-func loadMemoryPrompt(enabled bool, dir string) (string, error) {
+// defaultMemoryStore keeps memory in Markdown files: one set per project
+// under ~/.config/caretz/memory, or a single set in <config-root>/memory when
+// the config root was given explicitly, since such a root already belongs to
+// one deployment.
+func defaultMemoryStore(homeConfigPath, configRoot string, configRootSupplied bool) *files.Store {
+	if configRootSupplied {
+		return files.New(files.Options{Root: filepath.Join(configRoot, "memory")})
+	}
+	return files.New(files.Options{Root: filepath.Join(filepath.Dir(homeConfigPath), "memory"), PerProject: true})
+}
+
+// loadMemoryPrompt renders scope's memory for the system prompt; "" when
+// memory is off or empty.
+func loadMemoryPrompt(ctx context.Context, enabled bool, store libmemory.Store, scope libmemory.Scope) (string, error) {
 	if !enabled {
 		return "", nil
 	}
-	snapshot, err := memory.Load(dir)
-	if err != nil {
-		return "", err
-	}
-	return snapshot.Prompt(), nil
+	return memory.LoadPrompt(ctx, store, scope)
 }
 
-// memoryScope is where the memory of a session in workspace lives.
-func (rt *Runtime) memoryScope(workspace string) memory.Scope {
-	return memory.Resolve(filepath.Dir(rt.HomeConfigPath), rt.ConfigRoot, rt.ConfigRootSupplied, workspace)
+// memoryPrompt renders the memory of a session in workspace, for the peer
+// bot called bot or the project; failures are logged and leave it out.
+func (rt *Runtime) memoryPrompt(workspace, bot string) string {
+	prompt, err := loadMemoryPrompt(rt.Ctx, rt.MemoryEnabled, rt.MemoryStore, memory.Scope(workspace, bot))
+	if err != nil {
+		rt.Logger.Warn("memory could not be loaded: %v", err)
+	}
+	return prompt
+}
+
+// memoryIntegration gives a session in workspace the Memory tool, writing to
+// the peer bot's memory or, with bot empty, the project's. It returns nil
+// when memory is off, and in incognito, which writes nothing to disk.
+func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory {
+	if !rt.MemoryEnabled || rt.Incognito || rt.MemoryStore == nil {
+		return nil
+	}
+	return memory.NewIntegration(rt.MemoryStore, memory.Scope(workspace, bot))
+}
+
+// installMemory installs the Memory tool on session when memory is on.
+func (rt *Runtime) installMemory(session *agent.AgentSession, workspace, bot string) error {
+	factory := rt.memoryIntegration(workspace, bot)
+	if factory == nil {
+		return nil
+	}
+	if err := session.InstallIntegration(factory); err != nil {
+		return fmt.Errorf("install memory tool: %w", err)
+	}
+	return nil
 }
 
 type startupSummaryInput struct {
