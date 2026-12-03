@@ -783,24 +783,61 @@ func (rt *Runtime) memoryPrompt(workspace, bot string) string {
 	return prompt
 }
 
-// memoryIntegration gives a session in workspace the Memory tool, writing to
-// the peer bot's memory or, with bot empty, the project's. It returns nil
-// when memory is off, and in incognito, which writes nothing to disk.
+// memoryReviewConfig resolves the profile's memory.review block; nil turns
+// the background review off.
+func memoryReviewConfig(cfg config.Memory) *memory.ReviewConfig {
+	review := cfg.Review
+	if review != nil && review.Enabled != nil && !*review.Enabled {
+		return nil
+	}
+	out := &memory.ReviewConfig{}
+	if review == nil {
+		return out
+	}
+	if review.Every != nil {
+		out.Every = *review.Every
+	}
+	out.Timeout = review.Timeout.Duration
+	if ref := strings.TrimSpace(review.Model); ref != "" {
+		out.Models = append(out.Models, memory.ReviewModel{Ref: ref, Reasoning: strings.TrimSpace(review.Reasoning)})
+	}
+	if review.Fallback != nil && strings.TrimSpace(review.Fallback.Model) != "" {
+		out.Models = append(out.Models, memory.ReviewModel{Ref: strings.TrimSpace(review.Fallback.Model), Reasoning: strings.TrimSpace(review.Fallback.Reasoning)})
+	}
+	return out
+}
+
+// memoryIntegration gives a session in workspace the Memory tool and the
+// background review, writing to the peer bot's memory or, with bot empty,
+// the project's. It returns nil when memory is off, and in incognito, which
+// writes nothing to disk.
 func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory {
 	if !rt.MemoryEnabled || rt.Incognito || rt.MemoryStore == nil {
 		return nil
 	}
-	return memory.NewIntegration(rt.MemoryStore, memory.Scope(workspace, bot))
+	return memory.NewIntegration(rt.MemoryStore, memory.Scope(workspace, bot), memory.IntegrationOptions{
+		Review: memoryReviewConfig(rt.Profile.Memory),
+		Logf:   rt.Logger.Warn,
+	})
 }
 
-// installMemory installs the Memory tool on session when memory is on.
+// installMemory installs memory on session when it is on. The review's
+// models are checked first, so an unknown or blocked model fails at startup
+// instead of at the first review.
 func (rt *Runtime) installMemory(session *agent.AgentSession, workspace, bot string) error {
 	factory := rt.memoryIntegration(workspace, bot)
 	if factory == nil {
 		return nil
 	}
+	if review := memoryReviewConfig(rt.Profile.Memory); review != nil {
+		for _, m := range review.Models {
+			if err := session.ValidateSubagentModel(rt.Ctx, m.Ref, m.Reasoning); err != nil {
+				return fmt.Errorf("memory review model: %w", err)
+			}
+		}
+	}
 	if err := session.InstallIntegration(factory); err != nil {
-		return fmt.Errorf("install memory tool: %w", err)
+		return fmt.Errorf("install memory: %w", err)
 	}
 	return nil
 }

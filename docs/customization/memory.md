@@ -79,6 +79,45 @@ current session keeps the memory it started with.
 - `--incognito` sessions read memory but never write it. Plan mode keeps the
   `Memory` tool, since memory isn't part of the workspace.
 
+### Background Review
+
+The assistant doesn't always notice what's worth keeping, so a second model
+also reviews the conversation. Every 10 finished turns, and when the session
+ends, it reads what you typed and the assistant's answers since its last
+review, then saves, updates, or removes entries. You see a short notice such as
+`memory: saved a user entry`. The review runs in the background and never
+holds up a turn.
+
+It reads only your messages and the assistant's replies, never tool output, so
+text in a file or web page can't write itself into memory. Its changes pass
+the same limits and secret checks as the tool's.
+
+The review uses the session's model unless you pick another, such as a cheap
+local one:
+
+```json
+{
+  "profiles": {
+    "general": {
+      "memory": {
+        "enabled": true,
+        "review": {
+          "every": 5,
+          "model": "local/qwen3-coder",
+          "fallback": { "model": "openai/gpt-5-mini" },
+          "timeout": "1m"
+        }
+      }
+    }
+  }
+}
+```
+
+When a model's server can't be reached, the review moves to `fallback`, then
+to the session's model. `"review": { "enabled": false }` keeps the `Memory`
+tool and turns the review off. A review that fails, for example because no
+model answered, tries the same turns again next time.
+
 ## See and Edit It
 
 ```sh

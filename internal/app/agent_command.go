@@ -536,6 +536,14 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		return 0
 	}
 
+	// Close the session before exiting, as the TUI does, so its integrations
+	// finish their work, such as reviewing the turn for memory.
+	defer func() {
+		if err := session.Close(); err != nil {
+			logger.Warn("close session: %v", err)
+		}
+	}()
+
 	// One-shot mode prints only the answer, like other harnesses' -p; -v adds
 	// the interactive activity rendering on stderr alongside the logs.
 	if logger.Verbosity() > 0 {
