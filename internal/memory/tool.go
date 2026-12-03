@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/makkalot/caretz/internal/sessiontools"
 	"github.com/makkalot/caretz/internal/tools"
@@ -37,6 +38,9 @@ type IntegrationOptions struct {
 func NewIntegration(store libmemory.Store, scope libmemory.Scope, opts IntegrationOptions) sessiontools.Factory {
 	return func(gateway sessiontools.SessionEventGateway) (sessiontools.Integration, error) {
 		i := &integration{store: store, scope: scope}
+		// The session's prompt was loaded just before; keep the same
+		// memory so Report can tell what changed since.
+		i.loaded, _ = store.Recall(context.Background(), scope)
 		if host, ok := gateway.(reviewHost); ok && opts.Review != nil {
 			logf := opts.Logf
 			if logf == nil {
@@ -52,9 +56,69 @@ type integration struct {
 	store    libmemory.Store
 	scope    libmemory.Scope
 	reviewer *reviewer
+	// loaded is the memory the session started with.
+	loaded libmemory.Recall
 }
 
 func (i *integration) Name() string { return IntegrationName }
+
+// Report describes the session's memory for /memory: each file as it is
+// now, whether it changed since the session started, and the review's
+// backlog.
+func (i *integration) Report(ctx context.Context) (string, error) {
+	live, err := i.store.Recall(ctx, i.scope)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("Memory")
+	if i.scope.Bot != "" {
+		fmt.Fprintf(&b, " of peer bot %s", i.scope.Bot)
+	}
+	if i.reviewer != nil {
+		waiting := 0
+		if events, err := i.reviewer.host.AuditEvents(); err == nil {
+			waiting = pendingMessages(events).turns
+		}
+		fmt.Fprintf(&b, " (background review every %d turns; %d waiting)", i.reviewer.cfg.Every, waiting)
+	} else {
+		b.WriteString(" (background review off)")
+	}
+	b.WriteString("\n")
+	var userPath, projectPath string
+	files, hasFiles := i.store.(libmemory.Files)
+	if hasFiles {
+		userPath, projectPath = files.Paths(i.scope)
+	}
+	for _, file := range []struct {
+		name, path, flag, loaded, live string
+	}{
+		{"user", userPath, "--user", i.loaded.User, live.User},
+		{"project", projectPath, "--project", i.loaded.Project, live.Project},
+	} {
+		fmt.Fprintf(&b, "\n%s memory", file.name)
+		if file.path != "" {
+			fmt.Fprintf(&b, ": %s", file.path)
+		}
+		if strings.TrimSpace(file.loaded) != strings.TrimSpace(file.live) {
+			b.WriteString("\n(changed since this session started; the change applies from the next session)")
+		}
+		b.WriteString("\n")
+		if text := strings.TrimSpace(file.live); text != "" {
+			b.WriteString(text + "\n")
+		} else {
+			b.WriteString("(empty)\n")
+		}
+		if hasFiles {
+			edit := "caretz memory edit " + file.flag
+			if i.scope.Bot != "" {
+				edit += " --peer " + i.scope.Bot
+			}
+			fmt.Fprintf(&b, "Edit: %s\n", edit)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
+}
 
 func (i *integration) Start(ctx context.Context) error {
 	if i.reviewer == nil {
