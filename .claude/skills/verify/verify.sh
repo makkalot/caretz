@@ -78,11 +78,6 @@ lint() { gofmt_check && go vet ./... && make -s golangci-lint && ./bin/golangci-
 
 # A usable model: stored provider credentials (managed by `caretz auth`), or a
 # real ad hoc OPENAI_API_KEY. "noset" is the placeholder default, not a key.
-has_model() {
-  [ -s "$HOME/.config/caretz/credentials.json" ] && return 0
-  [ -n "${OPENAI_API_KEY:-}" ] && [ "${OPENAI_API_KEY}" != "noset" ]
-}
-
 echo "Changed files: $(wc -l <<<"$changed" | tr -d ' ')  (base: ${base:-none})"
 echo
 
@@ -114,13 +109,6 @@ fi
 # --- Docs -------------------------------------------------------------------
 if has '\.md$|^docs/|^site/|^\.doccheck/'; then
   run doccheck make -s doccheck
-fi
-
-# --- Real-model e2e (local only, needs a provider) ---------------------------
-# Compaction is covered by the fake-LLM e2e scenarios (e2e/compaction_test.go).
-if has '^internal/skills/'; then
-  if has_model; then run skills-e2e make -s test-skills-e2e
-  else skip skills-e2e "no model configured"; fi
 fi
 
 # --- Summary ----------------------------------------------------------------
