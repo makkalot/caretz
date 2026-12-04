@@ -485,6 +485,9 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if launch != nil {
 		memoryBot = launch.def.Name
 	}
+	// A one-shot run ends after one turn, so only a review when it closes
+	// ever sees it; an interactive session closes without waiting.
+	rt.MemoryReviewOnClose = prompt != ""
 	if err := rt.installMemory(session, rt.CWD, memoryBot); err != nil {
 		output.Errorf(stderr, "%v", err)
 		return 1

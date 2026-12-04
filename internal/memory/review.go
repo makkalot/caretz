@@ -45,6 +45,12 @@ type ReviewConfig struct {
 	// Models are tried in order while their endpoints can't be reached;
 	// the session's current model always comes last.
 	Models []ReviewModel
+	// ReviewOnClose has closing the session wait for a review in progress
+	// and then review the turns still waiting, for one-shot runs that would
+	// otherwise never be reviewed. Without it, closing cancels a review in
+	// progress and keeps what earlier reviews saved; the waiting turns stay
+	// behind the cursor for when the session is resumed.
+	ReviewOnClose bool
 }
 
 func (c ReviewConfig) withDefaults() ReviewConfig {
@@ -101,9 +107,10 @@ type reviewer struct {
 	logf  func(format string, args ...any)
 
 	// mu serialises reviews: the one after a turn and the one at the end.
-	mu   sync.Mutex
-	sub  eventing.Subscription
-	done chan struct{}
+	mu     sync.Mutex
+	sub    eventing.Subscription
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
 // start reviews in the background whenever Every turns are waiting.
@@ -112,7 +119,8 @@ func (r *reviewer) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.sub, r.done = sub, make(chan struct{})
+	ctx, cancel := context.WithCancel(ctx)
+	r.sub, r.done, r.cancel = sub, make(chan struct{}), cancel
 	go func() {
 		defer close(r.done)
 		for range sub.Events() {
@@ -122,13 +130,21 @@ func (r *reviewer) start(ctx context.Context) error {
 	return nil
 }
 
-// close stops reviewing after turns and reviews whatever is left.
+// close stops reviewing after turns. With ReviewOnClose it lets a review in
+// progress finish and reviews whatever is left; otherwise it cancels a
+// review in progress so the session closes at once.
 func (r *reviewer) close() {
 	if r.sub != nil {
+		if !r.cfg.ReviewOnClose {
+			r.cancel()
+		}
 		r.sub.Close()
 		<-r.done
+		r.cancel()
 	}
-	r.reviewIfDue(context.Background(), 1)
+	if r.cfg.ReviewOnClose {
+		r.reviewIfDue(context.Background(), 1)
+	}
 }
 
 // reviewIfDue reviews when at least due finished turns came after the cursor.
@@ -149,7 +165,10 @@ func (r *reviewer) reviewIfDue(ctx context.Context, due int) {
 	record, err := r.review(ctx, backlog)
 	if err != nil {
 		// The cursor stays, so the next review tries these turns again.
-		r.logf("memory review: %v", err)
+		// A review cancelled by closing the session isn't worth a warning.
+		if !errors.Is(err, context.Canceled) {
+			r.logf("memory review: %v", err)
+		}
 		return
 	}
 	payload, _ := json.Marshal(record)
