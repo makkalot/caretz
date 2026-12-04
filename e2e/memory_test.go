@@ -183,7 +183,7 @@ func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
 
 func TestMemoryReviewSavesWhatTheSessionMissed(t *testing.T) {
 	s := memoryFeature.Scenario(t, "a background review saves what the assistant didn't")
-	s.Describe("The review reads only what I typed and the assistant's answers, never tool output, and runs when a session ends if turns are waiting.")
+	s.Describe("The review reads only what I typed and the assistant's answers, never tool output, and a one-shot run reviews its turn before it exits.")
 	s.Given().
 		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}`).
 		Model(story.Replies("Short answers from now on.")).
@@ -194,6 +194,19 @@ func TestMemoryReviewSavesWhatTheSessionMissed(t *testing.T) {
 		RequestCount(2).
 		File("../config-root/memory/user.md", story.Contains("- Prefers short answers. (")).
 		LastRequest().User(story.Contains("User: please keep your answers short"))
+}
+
+func TestMemoryReviewDoesNotHoldUpQuitting(t *testing.T) {
+	s := memoryFeature.Scenario(t, "quitting an interactive session doesn't wait for the background review")
+	s.Describe("Turns not yet reviewed when I quit stay waiting for when I resume the session; nothing is reviewed on the way out.")
+	s.Given().
+		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}`).
+		Model(story.Replies("Short answers from now on."))
+	s.When().Type("please keep your answers short")
+	s.Then().
+		Succeeds().
+		RequestCount(1).
+		Missing("../config-root/memory/user.md")
 }
 
 func TestMemoryReviewOff(t *testing.T) {

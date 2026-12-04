@@ -61,11 +61,15 @@ type Runtime struct {
 	DisableCurrentDate bool
 	MemoryEnabled      bool
 	MemoryStore        libmemory.Store
-	LoopGuard          loopguard.Config
-	StartupResources   startupResources
-	Profile            config.Profile
-	Client             *caretz.Client
-	PermissionTimeout  time.Duration
+	// MemoryReviewOnClose has closing a session wait for the memory review
+	// and review the turns left. One-shot runs set it; the TUI and ACP close
+	// at once and leave those turns for when the session is resumed.
+	MemoryReviewOnClose bool
+	LoopGuard           loopguard.Config
+	StartupResources    startupResources
+	Profile             config.Profile
+	Client              *caretz.Client
+	PermissionTimeout   time.Duration
 
 	// Model rule enforcement for this workspace.
 	NoticeWriter io.Writer
@@ -815,8 +819,12 @@ func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory
 	if !rt.MemoryEnabled || rt.Incognito || rt.MemoryStore == nil {
 		return nil
 	}
+	review := memoryReviewConfig(rt.Profile.Memory)
+	if review != nil {
+		review.ReviewOnClose = rt.MemoryReviewOnClose
+	}
 	return memory.NewIntegration(rt.MemoryStore, memory.Scope(workspace, bot), memory.IntegrationOptions{
-		Review: memoryReviewConfig(rt.Profile.Memory),
+		Review: review,
 		Logf:   rt.Logger.Warn,
 	})
 }

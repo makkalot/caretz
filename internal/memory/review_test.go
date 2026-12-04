@@ -20,6 +20,7 @@ type fakeModel struct {
 	name, url, reply string
 	err              error
 	requests         []string
+	started          chan struct{}
 }
 
 func (m *fakeModel) Chat(_ string, messages []llm.Message, _ []llm.ToolDefinition, _ func(string)) (llm.Response, error) {
@@ -28,6 +29,17 @@ func (m *fakeModel) Chat(_ string, messages []llm.Message, _ []llm.ToolDefinitio
 		return llm.Response{}, m.err
 	}
 	return llm.Response{Content: m.reply}, nil
+}
+
+// ChatContext answers like Chat, except that with started set it signals the
+// request and then hangs until the review is cancelled.
+func (m *fakeModel) ChatContext(ctx context.Context, system string, messages []llm.Message, tools []llm.ToolDefinition, onDelta func(string)) (llm.Response, error) {
+	if m.started != nil {
+		close(m.started)
+		<-ctx.Done()
+		return llm.Response{}, ctx.Err()
+	}
+	return m.Chat(system, messages, tools, onDelta)
 }
 func (m *fakeModel) GetModel() string   { return m.name }
 func (m *fakeModel) GetBaseURL() string { return m.url }
@@ -38,6 +50,7 @@ type fakeHost struct {
 	events  []*types.Event
 	notices []string
 	models  map[string]*fakeModel
+	sub     eventing.Subscription
 }
 
 func (h *fakeHost) ChannelID() string    { return "s1" }
@@ -60,7 +73,7 @@ func (h *fakeHost) PublishAuditEvent(e *types.Event) error {
 	return nil
 }
 func (h *fakeHost) SubscribeAuditEvents(...string) (eventing.Subscription, error) {
-	return nil, nil
+	return h.sub, nil
 }
 func (h *fakeHost) ModelProvider(_ context.Context, ref, _ string) (llm.Provider, error) {
 	return h.models[ref], nil
@@ -204,6 +217,58 @@ func TestReviewMovesOnFromAReplyThatIsNotJSON(t *testing.T) {
 	reviews := host.reviews()
 	if len(reviews) != 1 || reviews[0].Error == "" || pendingMessages(host.events).turns != 0 {
 		t.Fatalf("reviews = %+v", reviews)
+	}
+}
+
+// fakeSubscription delivers the finished turns a test sends it.
+type fakeSubscription struct{ events chan *types.Event }
+
+func (s *fakeSubscription) Events() <-chan *types.Event { return s.events }
+func (s *fakeSubscription) Close()                      { close(s.events) }
+
+func TestCloseReviewsWhatIsLeftOnlyWithReviewOnClose(t *testing.T) {
+	for _, onClose := range []bool{false, true} {
+		session := &fakeModel{name: "session", reply: `{"ops":[]}`}
+		host := &fakeHost{models: map[string]*fakeModel{"": session}}
+		r := newReviewer(host, &memStore{}, ReviewConfig{Every: 5, ReviewOnClose: onClose})
+		host.turn("hi", "hello")
+		r.close()
+		if reviewed := len(session.requests) == 1; reviewed != onClose {
+			t.Fatalf("ReviewOnClose=%v: reviewed on close = %v", onClose, reviewed)
+		}
+		if waiting := pendingMessages(host.events).turns; onClose == (waiting != 0) {
+			t.Fatalf("ReviewOnClose=%v: %d turns still waiting", onClose, waiting)
+		}
+	}
+}
+
+func TestCloseCancelsAReviewInProgress(t *testing.T) {
+	session := &fakeModel{name: "session", started: make(chan struct{})}
+	host := &fakeHost{models: map[string]*fakeModel{"": session}}
+	var logged []string
+	r := newReviewer(host, &memStore{}, ReviewConfig{Every: 1, Timeout: time.Hour})
+	r.logf = func(format string, args ...any) { logged = append(logged, format) }
+	sub := &fakeSubscription{events: make(chan *types.Event, 1)}
+	host.sub = sub
+	if err := r.start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	host.turn("hi", "hello")
+	sub.events <- nil
+	<-session.started
+	closed := make(chan struct{})
+	go func() { r.close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("close waited for the review instead of cancelling it")
+	}
+	if len(host.reviews()) != 0 || pendingMessages(host.events).turns != 1 {
+		t.Fatal("a cancelled review must leave the turn waiting for the next resume")
+	}
+	if len(logged) != 0 {
+		t.Fatalf("a cancelled review logged %q", logged)
 	}
 }
 

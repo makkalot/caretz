@@ -230,7 +230,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryReviewSavesWhatTheSessionMissed (e2e/memory_test.go)
   Scenario: a background review saves what the assistant didn't
-    The review reads only what I typed and the assistant's answers, never tool output, and runs when a session ends if turns are waiting.
+    The review reads only what I typed and the assistant's answers, never tool output, and a one-shot run reviews its turn before it exits.
     Given my caretz config is:
       """
       {"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}
@@ -242,6 +242,19 @@ Feature: Remembering earlier sessions
     And caretz contacted the assistant 2 times
     And the file "../config-root/memory/user.md" contains "- Prefers short answers. ("
     And the user message in the last request contains "User: please keep your answers short"
+
+  # Test: TestMemoryReviewDoesNotHoldUpQuitting (e2e/memory_test.go)
+  Scenario: quitting an interactive session doesn't wait for the background review
+    Turns not yet reviewed when I quit stay waiting for when I resume the session; nothing is reviewed on the way out.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}
+      """
+    And the assistant replies "Short answers from now on."
+    When I start caretz and type "please keep your answers short"
+    Then caretz finishes successfully
+    And caretz contacted the assistant once
+    And the file "../config-root/memory/user.md" does not exist
 
   # Test: TestMemoryReviewOff (e2e/memory_test.go)
   Scenario: I can keep the tool but turn the background review off

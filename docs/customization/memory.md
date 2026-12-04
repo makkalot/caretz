@@ -82,11 +82,13 @@ current session keeps the memory it started with.
 ### Background Review
 
 The assistant doesn't always notice what's worth keeping, so a second model
-also reviews the conversation. Every 10 finished turns, and when the session
-ends, it reads what you typed and the assistant's answers since its last
-review, then saves, updates, or removes entries. You see a short notice such as
-`memory: saved a user entry`. The review runs in the background and never
-holds up a turn.
+also reviews the conversation. Every 10 finished turns, it reads what you
+typed and the assistant's answers since its last review, then saves, updates,
+or removes entries. You see a short notice such as `memory: saved a user
+entry`. The review runs in the background and never holds up a turn, or your
+exit: quitting an interactive session stops a review in progress, keeps what
+earlier reviews saved, and leaves the remaining turns for when you resume the
+session. A one-shot `caretz -p` run reviews its turn before it exits.
 
 It reads only your messages and the assistant's replies, never tool output, so
 text in a file or web page can't write itself into memory. Its changes pass
