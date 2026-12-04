@@ -56,6 +56,20 @@ func TestCustomizationSkillOffered(t *testing.T) {
 		Instructions(story.Contains("Verify a release candidate before tagging it."))
 }
 
+func TestCustomizationInvalidSkillSkipped(t *testing.T) {
+	s := customization.Scenario(t, "a broken skill is left out without breaking the others")
+	s.Describe("A SKILL.md without a description isn't offered; the valid skill beside it still is.")
+	s.Given().
+		File(".caretz/skills/release-check/SKILL.md", releaseSkill).
+		File(".caretz/skills/half-done/SKILL.md", "---\nname: half-done\n---\nThis skill has no description.\n").
+		Model(story.Replies("I can run a release check"))
+	s.When().Ask("what can you do?")
+	s.Then().
+		Succeeds().
+		Instructions(story.Contains("release-check")).
+		Instructions(story.Not(story.Contains("half-done")))
+}
+
 func TestCustomizationSkillLoaded(t *testing.T) {
 	s := customization.Scenario(t, "caretz follows a skill when the task needs it")
 	s.Given().
