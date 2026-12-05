@@ -35,12 +35,15 @@ for action in ("start", "stop", "restart", "status", "logs", "models"):
     COMMAND_FLAGS[("local", action)] = command_flags("local", action)
 for action in ("set", "rm", "list", "login", "logout"):
     COMMAND_FLAGS[("auth", action)] = command_flags("auth", action)
+for action in ("show", "path", "edit"):
+    COMMAND_FLAGS[("memory", action)] = command_flags("memory", action)
 
 SESSION_ACTIONS = {"list", "explore", "inspect", "repair", "trim"}
 RESOURCE_ACTIONS = {"install", "upgrade"}
 LOCAL_ACTIONS = {"start", "stop", "restart", "status", "logs", "models"}
 AUTH_ACTIONS = {"set", "rm", "list", "login", "logout"}
-SUBCOMMANDS = ("session", "skill", "agent", "acp", "setup", "local", "models", "auth")
+MEMORY_ACTIONS = {"show", "path", "edit"}
+SUBCOMMANDS = ("session", "skill", "agent", "acp", "setup", "local", "models", "auth", "memory")
 
 # ---- known-good vocabularies ------------------------------------------------
 MAKE_TARGETS = set(re.findall(r'^([a-z][a-z0-9-]*):', open("Makefile").read(), re.M))
@@ -117,7 +120,7 @@ for b in INV:
             if toks[i] in SUBCOMMANDS:
                 sub = toks[i]
                 i += 1
-                if sub in ("session", "local", "auth") and i < len(toks) and not toks[i].startswith("-"):
+                if sub in ("session", "local", "auth", "memory") and i < len(toks) and not toks[i].startswith("-"):
                     actions.append(toks[i]); i += 1
                 elif sub in ("skill", "agent") and i < len(toks) and not toks[i].startswith("-"):
                     actions.append(toks[i]); i += 1
@@ -139,6 +142,9 @@ for b in INV:
         if sub == "auth" and actions:
             if actions[0] not in AUTH_ACTIONS:
                 issues.append((b["file"], ln, "unknown auth action: %s" % actions[0]))
+        if sub == "memory" and actions:
+            if actions[0] not in MEMORY_ACTIONS:
+                issues.append((b["file"], ln, "unknown memory action: %s" % actions[0]))
         if sub in ("skill", "agent") and actions:
             if actions[0] not in RESOURCE_ACTIONS:
                 issues.append((b["file"], ln, "unknown %s action: %s" % (sub, actions[0])))
