@@ -131,6 +131,10 @@ type Tool struct {
 	Definition     llm.ToolDefinition
 	Handler        ToolHandler
 	ValidateConfig ToolConfigValidator
+	// Deferred keeps a session tool's definition out of every request: the
+	// model calls it through SessionTool once a <caretz-tools> notice in the
+	// conversation describes it.
+	Deferred bool
 }
 
 func (r *Registry) WithWorkspaceDir(dir string) *Registry {
@@ -309,7 +313,7 @@ func (r *Registry) WithSessionTool(tool Tool) (*Registry, error) {
 	}
 	// Integrations may add their own session tools, but not shadow a built-in
 	// or custom tool, apart from the built-ins each session binds itself.
-	if isBuiltInToolName(name) && !isSessionToolName(name) {
+	if (isBuiltInToolName(name) && !isSessionToolName(name)) || name == SessionToolName {
 		return nil, fmt.Errorf("tool %s is a built-in tool", name)
 	}
 	if _, exists := r.customTools[name]; exists {
@@ -362,6 +366,9 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 		return llm.Message{}, fmt.Errorf("tool %s is disabled", toolCall.Name)
 	}
 	if r != nil {
+		if toolCall.Name == SessionToolName && r.hasDeferredSessionTools() {
+			return r.dispatchSessionTool(ctx, toolCall)
+		}
 		if tool, ok := r.sessionTools[toolCall.Name]; ok {
 			content, err := tool.Handler(ctx, toolCall)
 			if err != nil {
@@ -989,9 +996,12 @@ func (r *Registry) ToolDefinitions() []llm.ToolDefinition {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			if !containsToolDefinition(defs, name) {
+			if !r.sessionTools[name].Deferred && !containsToolDefinition(defs, name) {
 				defs = append(defs, r.sessionTools[name].Definition)
 			}
+		}
+		if r.hasDeferredSessionTools() {
+			defs = append(defs, sessionToolDefinition())
 		}
 	}
 
@@ -1050,6 +1060,9 @@ func (r *Registry) IsToolEnabled(name string) bool {
 		}
 		if _, ok := r.sessionTools[name]; ok {
 			return true
+		}
+		if name == SessionToolName {
+			return r.hasDeferredSessionTools()
 		}
 		_, ok := r.customTools[name]
 		return ok

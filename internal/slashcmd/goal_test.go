@@ -40,6 +40,7 @@ type goalMockProvider struct {
 	calls                                                   []string
 	toolSets                                                map[string][]llm.ToolDefinition
 	followUpMessages                                        []llm.Message
+	followUpTools                                           []string
 }
 
 const (
@@ -62,6 +63,7 @@ func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.Too
 	last := messages[len(messages)-1].Content
 	if strings.Contains(last, "What did /goal finish?") {
 		m.followUpMessages = append([]llm.Message(nil), messages...)
+		m.followUpTools = append(m.followUpTools, toolNames(defs))
 		return goalMockAnswer("The export report goal was verified."), nil
 	}
 	prompt := last
@@ -1163,7 +1165,7 @@ func TestGoalQuestionWithoutPlanAwaitsAnswerNotApproval(t *testing.T) {
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
 	result := runGoalCommand(t, session, GoalCommand{}, "export rows")
-	if result.ExitCode != 4 || strings.Contains(result.Message, "awaiting approval") || !strings.Contains(result.Message, "Next: /goal:answer") {
+	if result.ExitCode != 4 || strings.Contains(result.Message, "awaiting approval") || !strings.Contains(result.Message, "- /goal:answer <your answer> — resume") {
 		t.Fatalf("question without a plan = %+v", result)
 	}
 }

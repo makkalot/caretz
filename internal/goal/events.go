@@ -29,6 +29,9 @@ type PlanData struct {
 	Defaults []string `json:"defaults,omitempty"`
 	// Tokens is what the planner spent.
 	Tokens int64 `json:"tokens,omitempty"`
+	// EvidenceChange is a proposal to change locked evidence; the goal
+	// pauses for the user's decision instead of applying a plan.
+	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
 }
 
 type PlanBody struct {
@@ -88,18 +91,28 @@ type JudgedData struct {
 
 type EscalatedData struct {
 	Failures []Failure `json:"failures"`
+	// Suspect lists passing checks whose output reports a failure, when
+	// verification stopped before the reviewer and judge could weigh them.
+	Suspect []Failure `json:"suspect,omitempty"`
 }
 
 type PausedData struct {
 	Question string    `json:"question"`
 	Tampered []string  `json:"tampered,omitempty"`
 	Failures []Failure `json:"failures,omitempty"`
+	// Blocked holds checks the sandbox refused, with their output, when
+	// that is why the goal paused.
+	Blocked []Failure `json:"blocked,omitempty"`
+	// EvidenceChange is the planner's proposal the user decides on.
+	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
 }
 
 type AnsweredData struct {
 	Answer string `json:"answer"`
 	// Accepted refreezes evidence the user accepted after it changed.
 	Accepted map[string]map[string]string `json:"accepted,omitempty"`
+	// KeptEvidence is the key of an evidence change the user declined.
+	KeptEvidence string `json:"kept_evidence,omitempty"`
 }
 
 type EditData struct {

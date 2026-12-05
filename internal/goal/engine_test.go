@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -476,5 +477,215 @@ func TestWorkTaskBlockedOnEvidenceReplansInsteadOfAskingForAccess(t *testing.T) 
 	recorded, _ := json.Marshal(store.events)
 	if len(roles.requests) < 2 || !strings.Contains(string(recorded), "move that change into a check task") || !strings.Contains(string(recorded), "x_test.go") {
 		t.Fatalf("replan did not name the protected files: %d plans, events %s", len(roles.requests), recorded)
+	}
+}
+
+func TestBlockedVerificationKeepsOutputAndDeferredAnswerWaitsForResume(t *testing.T) {
+	blocked := CheckOutcome{Status: CheckEnvBlocked, Reason: "exit 1: sandbox denied filesystem /etc/hosts", Tail: "line 1\nopen /etc/hosts: Operation not permitted"}
+	evidence := Check{Argv: []string{"verify"}}.Key()
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{evidence: {blocked}}}
+	engine, store, _ := newTestEngine(&fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}}, exec)
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Stage != AwaitingInput || len(state.Blocked) != 1 || state.Blocked[0].Tail != blocked.Tail {
+		t.Fatalf("blocked pause = %s, blocked %+v", state.Stage, state.Blocked)
+	}
+	if !strings.Contains(state.Question, "open /etc/hosts: Operation not permitted") || !strings.Contains(state.Question, "/goal:why") {
+		t.Fatalf("question hides the output:\n%s", state.Question)
+	}
+	if report := FailureReport(state); !strings.Contains(report, "Blocked by the sandbox") || !strings.Contains(report, "line 1\nopen /etc/hosts") {
+		t.Fatalf("report =\n%s", report)
+	}
+
+	ran := len(exec.ran)
+	state, err = engine.Step(context.Background(), Answer{Text: "rerun", Defer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Stage != Verifying || state.Blocked != nil || len(exec.ran) != ran || store.events[len(store.events)-1].Type != EventAnswered {
+		t.Fatalf("deferred answer ran the goal: stage %s, checks %d->%d, last event %s", state.Stage, ran, len(exec.ran), store.events[len(store.events)-1].Type)
+	}
+	state, err = engine.Step(context.Background(), Resume{})
+	if err != nil || state.Stage != Done {
+		t.Fatalf("resume = %s, %v", state.Stage, err)
+	}
+}
+
+func TestDeferredAnswerCannotAcceptEvidenceOrReplan(t *testing.T) {
+	engine, store, _ := newTestEngine(&fakeRoles{plans: []Proposal{onePlan("check-1")}}, &fakeExec{})
+	if _, err := engine.Step(context.Background(), start(false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.emit(EventApproved, "approved", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.pause("changed?", []string{"E1 a_test.go (modified)"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := len(store.events)
+	if _, err := engine.Step(context.Background(), Answer{Text: "accept", Defer: true}); err == nil || len(store.events) != before {
+		t.Fatalf("deferred answer accepted changed evidence: err %v, events %d->%d", err, before, len(store.events))
+	}
+
+	// An answer from chat that needs a new plan is recorded without running
+	// the planner; the user's /goal:resume plans with it.
+	roles := &fakeRoles{plans: []Proposal{{NeedsHuman: true, Questions: []Question{{Question: "which rows?"}}}, onePlan("check-1")}, verdicts: []Verdict{done}}
+	planning, _, _ := newTestEngine(roles, &fakeExec{})
+	state, err := planning.Step(context.Background(), start(true))
+	if err != nil || state.Question == "" {
+		t.Fatalf("planner question = %s %q, %v", state.Stage, state.Question, err)
+	}
+	state, err = planning.Step(context.Background(), Answer{Text: "all", Defer: true})
+	if err != nil || !state.AnswerAwaitsPlan() || len(roles.requests) != 1 {
+		t.Fatalf("deferred answer: stage %s, answer %q, plans %d, %v", state.Stage, state.Answer, len(roles.requests), err)
+	}
+	if state, err = planning.Step(context.Background(), Resume{}); err != nil || state.Stage != Done || len(roles.requests) != 2 {
+		t.Fatalf("resume after a recorded answer: stage %s, plans %d, %v", state.Stage, len(roles.requests), err)
+	}
+}
+
+// A task check that runs the evidence script directly is the same check: it
+// runs once in verification. A passing check whose output reports a failure
+// reaches the planner when a failing check stops verification before the
+// judge could weigh it.
+func TestVerificationRunsAScriptOnceAndTellsThePlannerAboutSuspectPasses(t *testing.T) {
+	plan := Proposal{
+		PlanSummary:  "do it",
+		GoalCriteria: []string{"works"},
+		Evidence: []EvidenceItem{
+			{ID: "E1", Check: Check{Argv: []string{"bash", "tests/v.sh"}}, Status: "valid"},
+			{ID: "E2", Check: Check{Argv: []string{"cli-full"}}, Status: "valid"},
+		},
+		Ops: []PlanOp{{Op: OpAdd, Ref: "a", Title: "task", NextAction: "do", Validation: []string{"ok"}, Check: &Check{Argv: []string{"./tests/v.sh"}}}},
+	}
+	script, direct, suspect := plan.Evidence[0].Check.Key(), plan.Ops[0].Check.Key(), plan.Evidence[1].Check.Key()
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{
+		script:  {{Status: CheckFailed, Reason: "exit 1: FAIL"}},
+		suspect: {{Status: CheckPassed, Reason: "exit 0, but the output reports a failure: FAIL: x", Suspect: true}},
+	}}
+	ask := Proposal{NeedsHuman: true, Questions: []Question{{Question: "which approach?"}}}
+	engine, _, _ := newTestEngine(&fakeRoles{plans: []Proposal{plan, ask}}, exec)
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{direct, script, suspect}; !slices.Equal(exec.ran, want) {
+		t.Fatalf("checks ran %q, want %q (the task's direct run of the script repeated)", exec.ran, want)
+	}
+	if len(state.Failures) != 1 || state.Failures[0].Source != "E1" {
+		t.Fatalf("failures = %+v", state.Failures)
+	}
+	if len(state.Suspect) != 1 || state.Suspect[0].Source != "E2" || !strings.Contains(state.Suspect[0].Reason, "FAIL: x") {
+		t.Fatalf("suspect passes = %+v", state.Suspect)
+	}
+}
+
+// A check whose output names a fresh temp directory each run never fails
+// "the same way". The attempt cap still hands the task to the planner, and
+// the same check failing again after the replan pauses for the user instead
+// of replanning until the budget runs out.
+func TestChecksThatFailDifferentlyEveryRunStillStop(t *testing.T) {
+	check := Check{Shell: "check-1"}.Key()
+	var failures []CheckOutcome
+	for _, dir := range []string{"VqWIcB", "HPxBFk", "abcDEF", "QwErTy", "zzTopX", "mnOPqr"} {
+		failures = append(failures, CheckOutcome{Status: CheckFailed, Reason: "exit 1: FAIL: see /tmp/run." + dir + "/run.log"})
+	}
+	revise := Proposal{PlanSummary: "another way", Ops: []PlanOp{{Op: OpRevise, ID: "T1", NextAction: "try another way"}}}
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), revise}, verdicts: []Verdict{done}}
+	engine, _, _ := newTestEngine(roles, &fakeExec{outcomes: map[string][]CheckOutcome{check: failures}})
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Stage != AwaitingInput || !strings.Contains(state.Question, "failed again after the planner changed course") {
+		t.Fatalf("stage %s, question %q", state.Stage, state.Question)
+	}
+	if roles.workers != 2*MaxTaskAttempts || len(roles.requests) != 2 {
+		t.Fatalf("workers %d, plans %d; want %d workers over one replan", roles.workers, len(roles.requests), 2*MaxTaskAttempts)
+	}
+	if len(state.Failures) != 1 || !strings.Contains(state.Failures[0].Reason, "still failing after 3 attempts") {
+		t.Fatalf("failures = %+v", state.Failures)
+	}
+
+	// The answer goes to the replan; it does not pause on the same repeat.
+	state, err = engine.Step(context.Background(), Answer{Text: "split the task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Stage != Done || len(roles.requests) != 3 {
+		t.Fatalf("after answer: stage %s, plans %d, question %q", state.Stage, len(roles.requests), state.Question)
+	}
+}
+
+// cancelOnPlan cancels the run during the planner call numbered at, as Esc
+// does while a replan runs.
+type cancelOnPlan struct {
+	*fakeRoles
+	at     int
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnPlan) Plan(ctx context.Context, state State, request PlanRequest) (Proposal, error) {
+	if len(r.requests)+1 == r.at {
+		r.requests = append(r.requests, request)
+		r.cancel()
+		return Proposal{}, ctx.Err()
+	}
+	return r.fakeRoles.Plan(ctx, state, request)
+}
+
+// A replan cancelled mid-way, for example with Esc, keeps its place:
+// /goal:resume continues the replan with the budget and approval intact,
+// and /goal:stop still ends the goal.
+func interruptedReplan(t *testing.T) (*Engine, *cancelOnPlan, State) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	roles := &cancelOnPlan{fakeRoles: &fakeRoles{plans: []Proposal{onePlan("check-1"), {PlanSummary: "again", Ops: []PlanOp{addOp("b", "check-2")}}}, verdicts: []Verdict{done}}, at: 2, cancel: cancel}
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{Check{Argv: []string{"verify"}}.Key(): {{Status: CheckFailed, Reason: "exit 1: FAIL"}}}}
+	engine, _, _ := newTestEngine(roles.fakeRoles, exec)
+	engine.Roles = roles
+	state, _ := engine.Step(ctx, start(true))
+	if state.Stage != Interrupted || state.PausedFrom != Replanning {
+		t.Fatalf("cancelled replan left stage %s (from %s)", state.Stage, state.PausedFrom)
+	}
+	return engine, roles, state
+}
+
+func TestInterruptedReplanResumesAsAReplan(t *testing.T) {
+	engine, roles, interrupted := interruptedReplan(t)
+	state, err := engine.Step(context.Background(), Resume{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Stage != Done || len(roles.requests) != 3 || roles.requests[2].Mode != EvidenceLocked || !state.AutoApprove {
+		t.Fatalf("resume: stage %s, plans %d, auto %v", state.Stage, len(roles.requests), state.AutoApprove)
+	}
+	if state.TokensUsed < interrupted.TokensUsed || state.WorkerAttempts < interrupted.WorkerAttempts || state.Replans != 1 {
+		t.Fatalf("resume reset progress: tokens %d, workers %d, replans %d", state.TokensUsed, state.WorkerAttempts, state.Replans)
+	}
+
+	engine, _, _ = interruptedReplan(t)
+	if state, err = engine.Step(context.Background(), Stop{}); err != nil || state.Stage != Stopped {
+		t.Fatalf("stop on an interrupted goal: %s, %v", state.Stage, err)
+	}
+	engine, _, _ = interruptedReplan(t)
+	if state, err = engine.Step(context.Background(), Retry{}); err != nil || state.Stage == Interrupted {
+		t.Fatalf("retry on an interrupted goal: %s, %v", state.Stage, err)
+	}
+}
+
+func TestScriptKeyMatchesOneScriptRunTwoWays(t *testing.T) {
+	same := [][]string{{"bash", "tests/v.sh", "-x"}, {"sh", "./tests/v.sh", "-x"}, {"./tests/v.sh", "-x"}}
+	for _, argv := range same[1:] {
+		if got, want := (Check{Argv: argv}).ScriptKey(), (Check{Argv: same[0]}).ScriptKey(); got != want {
+			t.Errorf("%q key %q, want %q", argv, got, want)
+		}
+	}
+	for _, argv := range [][]string{{"v.sh", "-x"}, {"bash", "-c", "tests/v.sh -x"}, {"./tests/v.sh"}} {
+		if (Check{Argv: argv}).ScriptKey() == (Check{Argv: same[0]}).ScriptKey() {
+			t.Errorf("%q shares a key with %q", argv, same[0])
+		}
 	}
 }

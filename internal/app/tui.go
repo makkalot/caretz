@@ -121,6 +121,9 @@ func startTUI(session *agent.AgentSession, logger *log.Logger, model, modelRef, 
 	if err := session.InstallIntegration(schedules.NewIntegrationWithDefaults(scheduled)); err != nil {
 		return fmt.Errorf("failed to restore schedules: %w", err)
 	}
+	if err := session.InstallIntegration(slashcmd.NewGoalIntegration()); err != nil {
+		return fmt.Errorf("failed to add goal tools: %w", err)
+	}
 	if peerOptions.Integration != nil {
 		if err := session.InstallIntegration(peerOptions.Integration(session.AdapterType())); err != nil {
 			if peerOptions.Required {
@@ -875,10 +878,11 @@ func readPermissionDecision(terminal *ansi.Terminal, request eventing.Permission
 		_, _ = fmt.Fprintln(out, "  "+style.Warning(output.GlyphWarning+" the command already ran and may have produced partial side effects."))
 	}
 	if request.Preview != "" {
-		// The preview is what approval releases, so it is shown in full; it
-		// is stripped so its content cannot redraw the prompt.
-		preview := strings.ReplaceAll(ansi.Strip(request.Preview), "\n", "\n    ")
-		_, _ = fmt.Fprintf(out, "  %s\n    %s\n", style.Muted("content:"), preview)
+		// The preview is what approval releases, so it is shown in full,
+		// wrapped to the terminal; it is stripped so its content cannot
+		// redraw the prompt.
+		preview := output.WrapPreview(ansi.Strip(request.Preview), terminal.Size().Width, "    ")
+		_, _ = fmt.Fprintf(out, "  %s\n%s\n", style.Muted("content:"), preview)
 	}
 	choices := []buttonChoice{{label: "Allow once", key: 'y'}}
 	decisions := []string{eventing.PermissionDecisionAllow}

@@ -26,8 +26,13 @@ After approval, Caretz runs one task at a time and immediately runs that task's
 check:
 
 - A failing check retries the task with the check output, as long as each
-  attempt fails differently. The same failure twice sends the task back to the
-  planner, which sees how many attempts it took.
+  attempt fails differently, for up to three attempts. The same failure twice,
+  or a third failed attempt, sends the task back to the planner, which sees
+  how many attempts it took.
+- If a check fails again after the planner changed course, Caretz pauses and
+  asks you what to do differently. This compares which check failed, not its
+  output, so output that changes from run to run, such as temp file names,
+  cannot hide the repeat.
 - A broken check (missing or non-executable command, or a malformed
   invocation) goes back to the planner at once.
 - A check slower than two minutes needs `timeout_seconds`; a timeout counts as
@@ -58,12 +63,19 @@ then makes them read-only for work tasks, so a worker cannot edit a test to
 make it pass; changes to tests belong in check tasks. If a frozen file changes
 anyway, Caretz pauses and asks you to review the change before verifying.
 
+Replans cannot change the approved evidence either. When failing evidence is
+itself wrong, the planner can only propose a change, and you decide on it; see
+[When the planner wants different evidence](steering.md#when-the-planner-wants-different-evidence).
+
 Some failures cannot be fixed by changing code, for example when the sandbox
 denies a listening socket, network access, or a write outside the workspace.
 The sandbox reports what it refused, so Caretz pauses with the blocked command
-and asks you to grant access or revise the evidence instead of replanning
-around the restriction. After you answer, it reruns the check. A worker that
-needs a decision or a permission pauses the goal in the same way.
+and the end of its output, and asks you to grant access or revise the evidence
+instead of replanning around the restriction. After you answer, it reruns the
+check. Refusals that tools recover from on their own, such as xcrun's cache in
+the system temp directory on macOS, don't count: a check that fails next to
+them is graded as an ordinary failure, so its real error reaches the worker. A
+worker that needs a decision or a permission pauses the goal in the same way.
 
 ## Records
 
@@ -76,6 +88,7 @@ a new goal instead.
 
 `state.md` is a readable view of the same goal, regenerated after every step
 with the plan, evidence, model assignment, short conclusions, failure reasons
-and the tail of each failing check's output. Read it to follow a run; deleting
+and each failing check's output: its failure lines, such as `--- FAIL` with
+the messages before it, and its end. Read it to follow a run; deleting
 it loses nothing. Per-task attempt details live under `tasks/` in the session
 directory.

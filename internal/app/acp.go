@@ -883,7 +883,7 @@ func (s *acpServer) handlePrompt(ctx context.Context, requestID json.RawMessage,
 		}, userEvent.OccurredOn))
 		turnInfo = s.beginTurn(session, acpTurnSourcePrompt, requestID)
 	}
-	if session.slashCommands.HandlesSessionInput(session.session, prompt) {
+	if session.slashCommands.Handles(prompt) {
 		if err := session.session.AppendAuditEvent(userEvent); err != nil {
 			return nil, internalError(err)
 		}
@@ -1490,6 +1490,10 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		return nil, err
 	}
 	acp.slashCommands = slashCommandRegistry
+	if err := session.InstallIntegration(slashcmd.NewGoalIntegration()); err != nil {
+		acp.debugf("openSession goal tools failed: error=%v", err)
+		return nil, err
+	}
 	if err := s.registerSessionEvents(acp); err != nil {
 		acp.debugf("openSession event registration failed: error=%v", err)
 		return nil, err

@@ -48,6 +48,7 @@ func newSlashCommandRegistry(cwd string, agentsDirs, allowedAgents []string, pro
 		slashcmd.GoalRetryCommand{CurrentRef: modelsCommand.CurrentRef, Choices: modelsCommand.ChoiceList},
 		slashcmd.GoalStatusCommand{},
 		slashcmd.GoalStopCommand{},
+		slashcmd.GoalWhyCommand{},
 	} {
 		if err := registry.Register(command); err != nil {
 			return nil, err

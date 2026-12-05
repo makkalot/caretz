@@ -34,9 +34,12 @@ const (
 	Stalled
 	Stopped
 	OverBudget
+	// Interrupted is a run that was cancelled mid-step, for example with
+	// Esc. PausedFrom holds the step; Resume continues it.
+	Interrupted
 )
 
-var stageNames = [...]string{"none", "planning", "awaiting_approval", "awaiting_input", "working", "verifying", "replanning", "done", "stalled", "stopped", "over_budget"}
+var stageNames = [...]string{"none", "planning", "awaiting_approval", "awaiting_input", "working", "verifying", "replanning", "done", "stalled", "stopped", "over_budget", "interrupted"}
 
 func (s Stage) String() string {
 	if int(s) < len(stageNames) {
@@ -108,6 +111,9 @@ type Task struct {
 	LastCheckOutput string       `json:"last_check_output,omitempty"`
 	LastFailureKey  string       `json:"last_failure_key,omitempty"`
 	Stats           *tasks.Stats `json:"stats,omitempty"`
+	// RevisedAt is Attempts when the planner last revised the task; the
+	// attempt cap counts from there.
+	RevisedAt int `json:"revised_at,omitempty"`
 }
 
 type TaskCheck struct {
@@ -371,6 +377,10 @@ type Limits struct {
 	MaxActiveTime time.Duration
 }
 
+// MaxTaskAttempts is how often a worker tries a task, since the planner
+// last revised it, before the task goes back to the planner.
+const MaxTaskAttempts = 3
+
 var DefaultLimits = Limits{MaxTokens: 10_000_000, MaxActiveTime: 120 * time.Minute}
 
 // BillableTokens counts what a model call costs against the budget:
@@ -408,6 +418,12 @@ type State struct {
 	Tasks        []Task            `json:"tasks"`
 	// Failures is the latest failure report.
 	Failures []Failure `json:"failures,omitempty"`
+	// Suspect lists passing checks of the latest failure report whose
+	// output reports a failure.
+	Suspect []Failure `json:"suspect,omitempty"`
+	// Repeated lists failures of the latest report whose check also failed
+	// in the report before: a replan did not fix them.
+	Repeated []Failure `json:"repeated,omitempty"`
 	Review   *Review   `json:"review,omitempty"`
 	Verdict  *Verdict  `json:"verdict,omitempty"`
 	// Question is pending until the user answers it.
@@ -416,13 +432,16 @@ type State struct {
 	Answer           string   `json:"answer,omitempty"`
 	PendingEdit      *Edit    `json:"pending_edit,omitempty"`
 	TamperedEvidence []string `json:"tampered_evidence,omitempty"`
-	ExitReason       string   `json:"exit_reason,omitempty"`
-	Summary          string   `json:"summary,omitempty"`
-	WorkerAttempts   int      `json:"worker_attempts"`
-	Replans          int      `json:"replans"`
-	TokensUsed       int64    `json:"tokens_used"`
-	NoProgressKey    string   `json:"no_progress_key,omitempty"`
-	NoProgressPasses int      `json:"no_progress_passes,omitempty"`
+	// Blocked holds the checks the sandbox refused while the goal is paused
+	// on them; an answer clears it.
+	Blocked          []Failure `json:"blocked,omitempty"`
+	ExitReason       string    `json:"exit_reason,omitempty"`
+	Summary          string    `json:"summary,omitempty"`
+	WorkerAttempts   int       `json:"worker_attempts"`
+	Replans          int       `json:"replans"`
+	TokensUsed       int64     `json:"tokens_used"`
+	NoProgressKey    string    `json:"no_progress_key,omitempty"`
+	NoProgressPasses int       `json:"no_progress_passes,omitempty"`
 	// PrevEvidenceFailures holds the evidence IDs that alone failed the last
 	// verification, to detect evidence that keeps failing across replans.
 	PrevEvidenceFailures []string      `json:"prev_evidence_failures,omitempty"`
@@ -430,6 +449,11 @@ type State struct {
 	ActiveTime           time.Duration `json:"active_time"`
 	RunningSince         *time.Time    `json:"running_since,omitempty"`
 	Journal              []Entry       `json:"journal,omitempty"`
+	// PendingEvidence is the planner's evidence change awaiting the user.
+	PendingEvidence *EvidenceChange `json:"pending_evidence,omitempty"`
+	// RejectedEvidence keys the evidence changes the user declined, so the
+	// planner cannot propose them again.
+	RejectedEvidence []string `json:"rejected_evidence,omitempty"`
 }
 
 // ShortID is the goal ID without its "goal-" prefix.
@@ -613,6 +637,32 @@ func TaskFailure(task Task, status, reason string) Failure {
 		failure.Check, failure.Key = task.Check.Label(), task.Check.Key()
 	}
 	return failure
+}
+
+// AnswerAwaitsPlan reports an answer recorded from chat that needs a new
+// plan; /goal:resume runs the planner with it.
+func (s State) AnswerAwaitsPlan() bool {
+	return s.Stage == Planning && s.Answer != ""
+}
+
+// RepeatedChecks returns the failures in current whose check also failed in
+// previous. It compares which check failed, never the output, so output that
+// varies from run to run cannot hide a repeat. Failures without a check, such
+// as the judge's gaps, never repeat.
+func RepeatedChecks(previous, current []Failure) []Failure {
+	failed := map[string]bool{}
+	for _, failure := range previous {
+		if failure.Key != "" {
+			failed[failure.Key] = true
+		}
+	}
+	var repeated []Failure
+	for _, failure := range current {
+		if failure.Key != "" && failed[failure.Key] {
+			repeated = append(repeated, failure)
+		}
+	}
+	return repeated
 }
 
 var digits = regexp.MustCompile(`[0-9]+`)

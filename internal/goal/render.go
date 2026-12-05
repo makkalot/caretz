@@ -2,6 +2,7 @@ package goal
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -315,4 +316,168 @@ func shortHash(hash string) string {
 		return hash[:12]
 	}
 	return hash
+}
+
+// FailureReport shows every failing check the goal knows of with its full
+// stored output: checks the sandbox blocked, the latest verification
+// failures, and tasks whose own check failed. It backs /goal:why and the
+// GoalStatus tool.
+func FailureReport(state State) string {
+	var b strings.Builder
+	section := func(title string) { fmt.Fprintf(&b, "\n### %s\n", title) }
+	writeFailures := func(failures []Failure) {
+		for _, group := range groupSameScript(failures) {
+			first := group[0]
+			fmt.Fprintf(&b, "\n**%s** %s", shortSource(state, first.Source), first.Status)
+			if first.Check != "" {
+				fmt.Fprintf(&b, " — `%s`", first.Check)
+			}
+			b.WriteString("\n")
+			for _, same := range group[1:] {
+				fmt.Fprintf(&b, "Same check: %s `%s`\n", shortSource(state, same.Source), same.Check)
+			}
+			fmt.Fprintf(&b, "Reason: %s\n", Compact(first.Reason, 240))
+			writeOutput(&b, first.Reason, first.Tail)
+		}
+	}
+	if state.Stage == AwaitingInput && len(state.Blocked) > 0 {
+		section("Blocked by the sandbox")
+		writeFailures(state.Blocked)
+	}
+	if len(state.Failures) > 0 {
+		section("Failing checks from the last verification")
+		writeFailures(state.Failures)
+	}
+	wroteTasks := false
+	for _, task := range state.Tasks {
+		if task.Status.Closed() || task.LastCheck == "" || task.Attempts == 0 || task.Status == TaskRunning {
+			continue
+		}
+		if len(task.CheckHistory) > 0 && task.CheckHistory[len(task.CheckHistory)-1].Passed {
+			continue
+		}
+		if !wroteTasks {
+			section("Tasks whose check did not pass")
+			wroteTasks = true
+		}
+		fmt.Fprintf(&b, "\n**%s** %s, %d attempts — `%s`\n", state.ShortTaskID(task.ID), task.Status, task.Attempts, task.Check.Label())
+		fmt.Fprintf(&b, "Task: %s\nReason: %s\n", task.Title, Compact(task.LastCheck, 240))
+		writeOutput(&b, task.LastCheck, task.LastCheckOutput)
+	}
+	if b.Len() == 0 {
+		return "No failing checks recorded."
+	}
+	return strings.TrimSpace(b.String())
+}
+
+const (
+	reportExcerptLines = 20
+	reportLastLines    = 10
+	reportLineWidth    = 180
+)
+
+// writeOutput shows a check's output in two short blocks: the lines that
+// report a failure, such as a test's "--- FAIL" and its messages, then the
+// last lines. Long lines, such as JSON bodies, are cut.
+func writeOutput(b *strings.Builder, reason, output string) {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return
+	}
+	if excerpt := failureExcerpt(output, reason); len(excerpt) > 0 {
+		fmt.Fprintf(b, "\nFailing lines:\n```text\n%s\n```\n", strings.Join(excerpt, "\n"))
+	}
+	last := strings.Split(LastLines(output, reportLastLines), "\n")
+	for i := range last {
+		last[i] = cutLine(last[i])
+	}
+	fmt.Fprintf(b, "\nLast lines:\n```text\n%s\n```\n", strings.Join(last, "\n"))
+}
+
+// failureSummaryLine matches lines that only repeat that something failed,
+// such as Go's package "FAIL" lines and make's error line.
+var failureSummaryLine = regexp.MustCompile(`^\s*(FAIL\s*$|FAIL\t|ok\s|make(\[\d+\])?: \*\*\*)`)
+
+// testBoundary starts the output of another test; failure context stops there.
+var testBoundary = regexp.MustCompile(`^\s*(=== (RUN|CONT|PAUSE)|--- (PASS|FAIL|SKIP)|PASS\s*$)`)
+
+// failureExcerpt picks the lines that say what failed, with the messages
+// around them, leaving out summary lines and the line the reason already
+// shows.
+func failureExcerpt(output, reason string) []string {
+	lines := strings.Split(output, "\n")
+	keep := make([]bool, len(lines))
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !failureLine.MatchString(line) || failureSummaryLine.MatchString(line) || (trimmed != "" && strings.Contains(reason, trimmed)) {
+			continue
+		}
+		keep[i] = true
+		// Go prints a test's messages before its "--- FAIL" line, most
+		// other runners after it.
+		for j := i - 1; j >= 0 && j >= i-failureContextBefore && !testBoundary.MatchString(lines[j]); j-- {
+			keep[j] = true
+		}
+		for j := i + 1; j < len(lines) && j <= i+failureContextBefore && !testBoundary.MatchString(lines[j]) && strings.HasPrefix(lines[j], " "); j++ {
+			keep[j] = true
+		}
+	}
+	var excerpt []string
+	for i, line := range lines {
+		if !keep[i] || strings.TrimSpace(line) == "" {
+			continue
+		}
+		if len(excerpt) == reportExcerptLines {
+			excerpt = append(excerpt, "...")
+			break
+		}
+		excerpt = append(excerpt, cutLine(line))
+	}
+	return excerpt
+}
+
+func cutLine(line string) string {
+	if runes := []rune(line); len(runes) > reportLineWidth {
+		return string(runes[:reportLineWidth]) + "…"
+	}
+	return line
+}
+
+// groupSameScript groups failures of one script run two ways, such as
+// `bash x.sh` as evidence and `./x.sh` as a task's regression check.
+func groupSameScript(failures []Failure) [][]Failure {
+	var groups [][]Failure
+	index := map[string]int{}
+	for n, failure := range failures {
+		key := failure.Status + "|" + scriptLabel(failure.Check)
+		if failure.Check == "" {
+			key = fmt.Sprintf("#%d", n)
+		}
+		if i, ok := index[key]; ok {
+			groups[i] = append(groups[i], failure)
+			continue
+		}
+		index[key] = len(groups)
+		groups = append(groups, []Failure{failure})
+	}
+	return groups
+}
+
+func scriptLabel(label string) string {
+	fields := strings.Fields(label)
+	if len(fields) > 1 && (fields[0] == "bash" || fields[0] == "sh") {
+		fields = fields[1:]
+	}
+	if len(fields) > 0 {
+		fields[0] = strings.TrimPrefix(fields[0], "./")
+	}
+	return strings.Join(fields, " ")
+}
+
+// shortSource drops the goal prefix from task IDs in a failure source.
+func shortSource(state State, source string) string {
+	if state.ID == "" {
+		return source
+	}
+	return strings.ReplaceAll(source, state.ID+"-", "")
 }
