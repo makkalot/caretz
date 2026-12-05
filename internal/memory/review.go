@@ -105,6 +105,8 @@ type reviewer struct {
 	cfg   ReviewConfig
 	host  reviewHost
 	logf  func(format string, args ...any)
+	// planMode reports whether the session is in plan mode.
+	planMode func() bool
 
 	// mu serialises reviews: the one after a turn and the one at the end.
 	mu     sync.Mutex
@@ -151,6 +153,11 @@ func (r *reviewer) close() {
 func (r *reviewer) reviewIfDue(ctx context.Context, due int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Plan mode is read-only: the turns stay waiting, and the first review
+	// back in build mode covers them.
+	if r.planMode() {
+		return
+	}
 	events, err := r.host.AuditEvents()
 	if err != nil {
 		r.logf("memory review: read session: %v", err)

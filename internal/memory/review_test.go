@@ -115,7 +115,31 @@ func (s *memStore) Apply(_ context.Context, _ libmemory.Scope, ops []libmemory.O
 }
 
 func newReviewer(host *fakeHost, store libmemory.Store, cfg ReviewConfig) *reviewer {
-	return &reviewer{store: store, scope: libmemory.Scope{Project: "p"}, cfg: cfg.withDefaults(), host: host, logf: func(string, ...any) {}}
+	return &reviewer{store: store, scope: libmemory.Scope{Project: "p"}, cfg: cfg.withDefaults(), host: host, logf: func(string, ...any) {}, planMode: func() bool { return false }}
+}
+
+func TestReviewWaitsOutPlanMode(t *testing.T) {
+	session := &fakeModel{name: "session", reply: `{"ops":[{"action":"add","target":"user","text":"Prefers short answers."}]}`}
+	host := &fakeHost{models: map[string]*fakeModel{"": session}}
+	store := &memStore{}
+	r := newReviewer(host, store, ReviewConfig{Every: 1})
+	plan := true
+	r.planMode = func() bool { return plan }
+
+	host.turn("keep it short please", "OK")
+	r.reviewIfDue(context.Background(), 1)
+	if len(session.requests) != 0 || len(store.ops) != 0 {
+		t.Fatal("no review may run in plan mode")
+	}
+	if pendingMessages(host.events).turns != 1 {
+		t.Fatal("the turn should wait for build mode")
+	}
+
+	plan = false
+	r.reviewIfDue(context.Background(), 1)
+	if len(session.requests) != 1 || len(store.ops) != 1 {
+		t.Fatalf("back in build mode: requests = %d, ops = %+v", len(session.requests), store.ops)
+	}
 }
 
 func TestReviewWaitsForEveryTurnsThenSavesAndMovesTheCursor(t *testing.T) {

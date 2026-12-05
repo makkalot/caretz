@@ -37,7 +37,10 @@ type IntegrationOptions struct {
 // passes CheckOp first.
 func NewIntegration(store libmemory.Store, scope libmemory.Scope, opts IntegrationOptions) sessiontools.Factory {
 	return func(gateway sessiontools.SessionEventGateway) (sessiontools.Integration, error) {
-		i := &integration{store: store, scope: scope}
+		i := &integration{store: store, scope: scope, planMode: func() bool { return false }}
+		if session, ok := gateway.(planModeHost); ok {
+			i.planMode = session.PlanMode
+		}
 		// The session's prompt was loaded just before; keep the same
 		// memory so Report can tell what changed since.
 		i.loaded, _ = store.Recall(context.Background(), scope)
@@ -46,15 +49,25 @@ func NewIntegration(store libmemory.Store, scope libmemory.Scope, opts Integrati
 			if logf == nil {
 				logf = func(string, ...any) {}
 			}
-			i.reviewer = &reviewer{store: store, scope: scope, cfg: opts.Review.withDefaults(), host: host, logf: logf}
+			i.reviewer = &reviewer{store: store, scope: scope, cfg: opts.Review.withDefaults(), host: host, logf: logf, planMode: i.planMode}
 		}
 		return i, nil
 	}
 }
 
+// planModeHost is a session that can be in plan mode, where memory, like the
+// workspace, is read-only.
+type planModeHost interface {
+	PlanMode() bool
+}
+
+// errPlanMode is the Memory tool's answer while the session is in plan mode.
+var errPlanMode = errors.New("memory is read-only in plan mode; save it after switching back to build mode")
+
 type integration struct {
 	store    libmemory.Store
 	scope    libmemory.Scope
+	planMode func() bool
 	reviewer *reviewer
 	// loaded is the memory the session started with.
 	loaded libmemory.Recall
@@ -182,6 +195,9 @@ func (i *integration) handle(ctx context.Context, call llm.ToolCall) (string, er
 	}
 	if err := CheckOp(op); err != nil {
 		return "", err
+	}
+	if i.planMode() {
+		return "", errPlanMode
 	}
 	if err := i.store.Apply(ctx, i.scope, []libmemory.Op{op}); err != nil {
 		if errors.Is(err, libmemory.ErrRejected) {

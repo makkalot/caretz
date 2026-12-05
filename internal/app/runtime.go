@@ -462,8 +462,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	// files are hidden even when memory is off, so the agent never edits them
 	// behind the user's back.
 	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath), peers.RunRoot(configRoot)}
-	if files, ok := memoryStore.(libmemory.Files); ok {
-		sandboxSettings.HiddenPaths = append(sandboxSettings.HiddenPaths, files.ProtectedRoots()...)
+	if fileStore, ok := memoryStore.(libmemory.Files); ok {
+		sandboxSettings.HiddenPaths = append(sandboxSettings.HiddenPaths, fileStore.ProtectedRoots()...)
 	}
 	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, extraHiddenPaths...)
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/makkalot/caretz/internal/sessiontools"
 	"github.com/makkalot/caretz/lib/llm"
 	libmemory "github.com/makkalot/caretz/lib/memory"
 )
@@ -218,5 +219,35 @@ func TestToolSendsOpsToTheStore(t *testing.T) {
 	store.reject = true
 	if _, err := call(`{"action":"remove","target":"project","match":"docker"}`); err == nil || !strings.Contains(err.Error(), "no entry matches") {
 		t.Fatalf("rejected err = %v", err)
+	}
+}
+
+// planSession is a session that switches between plan and build mode.
+type planSession struct {
+	sessiontools.SessionEventGateway
+	plan bool
+}
+
+func (s *planSession) PlanMode() bool { return s.plan }
+
+func TestToolIsReadOnlyInPlanMode(t *testing.T) {
+	store := &fakeStore{}
+	session := &planSession{plan: true}
+	integration, err := NewIntegration(store, libmemory.Scope{Project: "p"}, IntegrationOptions{})(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func() (string, error) {
+		return integration.Tools()[0].Handler(context.Background(), llm.ToolCall{Name: ToolName, Arguments: `{"action":"add","target":"project","text":"Use make test."}`})
+	}
+	if _, err := call(); !errors.Is(err, errPlanMode) {
+		t.Fatalf("plan mode err = %v", err)
+	}
+	if len(store.ops) != 0 {
+		t.Fatal("plan mode must not reach the store")
+	}
+	session.plan = false
+	if _, err := call(); err != nil || len(store.ops) != 1 {
+		t.Fatalf("build mode err = %v, ops = %+v", err, store.ops)
 	}
 }

@@ -165,6 +165,29 @@ Feature: Remembering earlier sessions
     And the assistant cannot use the "Memory" tool
     And the instructions the assistant received contains "Run `make test` before saying a change is done."
 
+  # Test: TestMemoryReadOnlyInPlanMode (e2e/memory_test.go)
+  Scenario: plan mode reads memory but never writes it
+    Given a file "../config-root/memory/memory.md" containing:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","text":"Deploys go through make release."}
+      """
+    And the assistant replies "I'll save that once we're out of plan mode"
+    When I ask caretz "plan the release; remember we deploy with make release" with --memory --plan
+    Then caretz finishes successfully
+    And what the assistant saw from the "Memory" tool contains "memory is read-only in plan mode"
+    And the instructions the assistant received contains "Run `make test` before saying a change is done."
+    And the file "../config-root/memory/memory.md" does not contain "make release"
+
   # Test: TestMemoryToolRefusesSecrets (e2e/memory_test.go)
   Scenario: caretz refuses to save a secret to memory
     Given my caretz config is:
@@ -256,6 +279,19 @@ Feature: Remembering earlier sessions
     And caretz contacted the assistant once
     And the file "../config-root/memory/user.md" does not exist
 
+  # Test: TestMemoryReviewWaitsForResume (e2e/memory_test.go)
+  Scenario: turns left unreviewed when I quit still wait for review when I resume
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}
+      """
+    And the assistant replies "Short answers from now on."
+    When I start caretz and type "please keep your answers short"
+    And I resume that session and type "/memory"
+    Then caretz finishes successfully
+    And caretz contacted the assistant once
+    And caretz's error output contains "background review every 5 turns; 1 waiting"
+
   # Test: TestMemoryReviewOff (e2e/memory_test.go)
   Scenario: I can keep the tool but turn the background review off
     Given my caretz config is:
@@ -305,6 +341,46 @@ Feature: Remembering earlier sessions
     Then caretz finishes successfully
     And caretz's answer contains "user.md <==\n(empty)"
     And caretz's answer contains "Run `make test` before saying a change is done."
+
+  # Test: TestMemoryShowOnePeerFile (e2e/memory_test.go)
+  Scenario: I can read one file of a peer bot's memory
+    Given a file "../config-root/memory/memory.md" containing:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And a file "../config-root/memory/peers/reviewer/user.md" containing:
+      """
+      # User
+
+      - Prefers short answers. (2026-12-03)
+      """
+    When I run `caretz memory show --peer reviewer --user`
+    Then caretz finishes successfully
+    And caretz's answer contains "peers/reviewer/user.md <==\n# User\n\n- Prefers short answers."
+    And caretz's answer does not contain "project memory"
+    And caretz's answer does not contain "make test"
+
+  # Test: TestMemoryPath (e2e/memory_test.go)
+  Scenario: I can find where project memory lives
+    When I run `caretz memory path --project`
+    Then caretz finishes successfully
+    And caretz's answer contains "config-root/memory/memory.md\n"
+    And caretz's answer does not contain "user.md"
+
+  # Test: TestMemoryUserAndProjectTogether (e2e/memory_test.go)
+  Scenario: memory commands take one of --user or --project, not both
+    When I run `caretz memory show --user --project`
+    Then caretz exits with code 2
+    And caretz's error output contains "--user and --project cannot be combined"
+
+  # Test: TestMemoryEditOpensTheFile (e2e/memory_test.go)
+  Scenario: memory edit opens the file in my editor, even before it exists
+    Given my shell has EDITOR set to "touch"
+    When I run `caretz memory edit --project --peer reviewer`
+    Then caretz finishes successfully
+    And the file "../config-root/memory/peers/reviewer/memory.md" is ""
 
   # Test: TestMemoryEditNeedsAFile (e2e/memory_test.go)
   Scenario: memory edit asks which file to open

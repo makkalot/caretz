@@ -462,6 +462,15 @@ func (w *When) Type(line string, flags ...string) *When {
 	return w
 }
 
+// ResumeAndType reopens the interactive session the previous Type saved, as
+// `caretz -s <id>` does, and types line.
+func (w *When) ResumeAndType(line string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I resume that session and type %q", line), nil)
+	w.s.Res = w.s.Env.RunWithInput(line+"\n", "-s", w.s.lastSessionOf("tui"))
+	return w
+}
+
 // Messages is the assistant sending content to the peer bot named bot with
 // SendMessage.
 func Messages(bot, content string) Part {

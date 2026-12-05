@@ -140,6 +140,21 @@ func TestMemoryToolNotInIncognito(t *testing.T) {
 		Instructions(story.Contains("Run `make test` before saying a change is done."))
 }
 
+func TestMemoryReadOnlyInPlanMode(t *testing.T) {
+	s := memoryFeature.Scenario(t, "plan mode reads memory but never writes it")
+	s.Given().
+		File("../config-root/memory/memory.md", projectMemory).
+		Config(noReview).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Deploys go through make release."}`)).
+		Model(story.Replies("I'll save that once we're out of plan mode"))
+	s.When().Ask("plan the release; remember we deploy with make release", "--memory", "--plan")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("memory is read-only in plan mode")).
+		Instructions(story.Contains("Run `make test` before saying a change is done.")).
+		File("../config-root/memory/memory.md", story.Not(story.Contains("make release")))
+}
+
 func TestMemoryToolRefusesSecrets(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz refuses to save a secret to memory")
 	s.Given().
@@ -209,6 +224,20 @@ func TestMemoryReviewDoesNotHoldUpQuitting(t *testing.T) {
 		Missing("../config-root/memory/user.md")
 }
 
+func TestMemoryReviewWaitsForResume(t *testing.T) {
+	s := memoryFeature.Scenario(t, "turns left unreviewed when I quit still wait for review when I resume")
+	s.Given().
+		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}`).
+		Model(story.Replies("Short answers from now on."))
+	s.When().
+		Type("please keep your answers short").
+		ResumeAndType("/memory")
+	s.Then().
+		Succeeds().
+		RequestCount(1).
+		Stderr(story.Contains("background review every 5 turns; 1 waiting"))
+}
+
 func TestMemoryReviewOff(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can keep the tool but turn the background review off")
 	s.Given().
@@ -251,6 +280,45 @@ func TestMemoryShow(t *testing.T) {
 		Succeeds().
 		Stdout(story.Contains("user.md <==\n(empty)")).
 		Stdout(story.Contains("Run `make test` before saying a change is done."))
+}
+
+func TestMemoryShowOnePeerFile(t *testing.T) {
+	s := memoryFeature.Scenario(t, "I can read one file of a peer bot's memory")
+	s.Given().
+		File("../config-root/memory/memory.md", projectMemory).
+		File("../config-root/memory/peers/reviewer/user.md", userMemory)
+	s.When().Subcommand("memory", "show", "--peer", "reviewer", "--user")
+	s.Then().
+		Succeeds().
+		Stdout(story.Contains("peers/reviewer/user.md <==\n# User\n\n- Prefers short answers.")).
+		Stdout(story.Not(story.Contains("project memory"))).
+		Stdout(story.Not(story.Contains("make test")))
+}
+
+func TestMemoryPath(t *testing.T) {
+	s := memoryFeature.Scenario(t, "I can find where project memory lives")
+	s.When().Subcommand("memory", "path", "--project")
+	s.Then().
+		Succeeds().
+		Stdout(story.Contains("config-root/memory/memory.md\n")).
+		Stdout(story.Not(story.Contains("user.md")))
+}
+
+func TestMemoryUserAndProjectTogether(t *testing.T) {
+	s := memoryFeature.Scenario(t, "memory commands take one of --user or --project, not both")
+	s.When().Subcommand("memory", "show", "--user", "--project")
+	s.Then().
+		ExitCode(2).
+		Stderr(story.Contains("--user and --project cannot be combined"))
+}
+
+func TestMemoryEditOpensTheFile(t *testing.T) {
+	s := memoryFeature.Scenario(t, "memory edit opens the file in my editor, even before it exists")
+	s.Given().Env("EDITOR", "touch")
+	s.When().Subcommand("memory", "edit", "--project", "--peer", "reviewer")
+	s.Then().
+		Succeeds().
+		File("../config-root/memory/peers/reviewer/memory.md", story.Equals(""))
 }
 
 func TestMemoryEditNeedsAFile(t *testing.T) {
