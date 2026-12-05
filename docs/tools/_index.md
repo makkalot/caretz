@@ -31,7 +31,14 @@ caretz --disable-tool Bash -p "review this diff without running anything"
 | `SendFile` | Send a workspace file to the user | In ACP editors and apps that support it |
 
 Interactive sessions also get `RegisterSchedule`, `UpdateSchedule`,
-`ListSchedules`, and `RemoveSchedule` for [schedules](../schedules/_index.md).
+`ListSchedules`, and `RemoveSchedule` for [schedules](../schedules/_index.md),
+and, once the session has a goal, `GoalStatus`, `GoalRunCheck`, and
+`GoalAmend` to look into a
+[paused goal](../goals/steering.md#ask-the-model-about-a-paused-goal).
+Until then they cost nothing: requests carry only a small, fixed
+`SessionTool`, and a note in the conversation describes the goal tools when
+a goal starts. Adding them never changes the tool list, so the provider's
+prompt cache stays valid.
 
 Tool names are case-insensitive in `--tools` and `--disable-tool`. To keep the
 same set every time, put `tools` or `disabledTools` in a

@@ -52,6 +52,9 @@ func (r *Registry) isKnownToolName(name string) bool {
 	if _, ok := r.sessionTools[name]; ok {
 		return true
 	}
+	if name == SessionToolName && r.hasDeferredSessionTools() {
+		return true
+	}
 	_, ok := r.customTools[name]
 	return ok
 }

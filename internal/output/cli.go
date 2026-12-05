@@ -218,7 +218,7 @@ func (o *CLIOutput) HandleLLMUserMessageCreated(e *types.Event) error {
 		return err
 	}
 
-	payload.Message.Content = agent.StripDateStamp(agent.StripModeNotice(payload.Message.Content))
+	payload.Message.Content = agent.StripDateStamp(agent.StripToolsNotice(agent.StripModeNotice(payload.Message.Content)))
 	o.renderMessage(payload.Message)
 	return nil
 }
@@ -512,7 +512,7 @@ func (o *CLIOutput) ReplayMessages(messages []llm.Message) {
 	messages = append([]llm.Message(nil), messages...)
 	for i := range messages {
 		if messages[i].Role == llm.RoleUser {
-			messages[i].Content = agent.StripModeNotice(messages[i].Content)
+			messages[i].Content = agent.StripToolsNotice(agent.StripModeNotice(messages[i].Content))
 		}
 		messages[i].Content = agent.StripDateStamp(messages[i].Content)
 	}

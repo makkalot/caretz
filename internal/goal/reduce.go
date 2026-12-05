@@ -19,7 +19,7 @@ var transitions = map[string][]Stage{
 	EventCreated:              {StageNone},
 	EventPlanCreated:          {Planning},
 	EventApproved:             {AwaitingApproval},
-	EventRunStarted:           {Working, Verifying, Replanning},
+	EventRunStarted:           {Working, Verifying, Replanning, Interrupted},
 	EventTaskStarted:          {Working},
 	EventTaskWorked:           {Working},
 	EventTaskChecked:          {Working},
@@ -31,12 +31,12 @@ var transitions = map[string][]Stage{
 	EventReplanned:            {Replanning},
 	EventPaused:               {Planning, Working, Verifying, Replanning},
 	EventAnswered:             {AwaitingInput, AwaitingApproval},
-	EventEditRequested:        {AwaitingApproval, AwaitingInput, Done, Stalled, Stopped, OverBudget},
-	EventRetryRequested:       {AwaitingApproval, AwaitingInput, Done, Stalled, Stopped, OverBudget},
+	EventEditRequested:        {AwaitingApproval, AwaitingInput, Done, Stalled, Stopped, OverBudget, Interrupted},
+	EventRetryRequested:       {AwaitingApproval, AwaitingInput, Done, Stalled, Stopped, OverBudget, Interrupted},
 	EventInterrupted:          {Planning, Working, Verifying, Replanning},
 	EventCompleted:            {Verifying},
 	EventStalled:              {Working, Verifying, Replanning},
-	EventStopped:              {Planning, AwaitingApproval, AwaitingInput, Working, Verifying, Replanning},
+	EventStopped:              {Planning, AwaitingApproval, AwaitingInput, Working, Verifying, Replanning, Interrupted},
 	EventBudgetExceeded:       {Working, Replanning},
 }
 
@@ -165,6 +165,9 @@ func (s *State) apply(event eventing.GoalEvent) error {
 			}
 		}
 		s.mergeFrozen(data.Frozen)
+		if s.Stage == Interrupted {
+			s.Stage, s.ExitReason = s.PausedFrom, ""
+		}
 		// A saved start time belongs to an interrupted process; time between
 		// processes is not charged to the active-time budget.
 		s.RunningSince, s.Question = &at, ""
@@ -271,7 +274,8 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if err != nil {
 			return err
 		}
-		s.Failures = data.Failures
+		s.Repeated = RepeatedChecks(s.Failures, data.Failures)
+		s.Failures, s.Suspect = data.Failures, data.Suspect
 		s.note(EntryFeedback, "", Compact(fmt.Sprintf("pass %d: %s", s.Pass, SummarizeFailures(data.Failures)), 500))
 		if key := FailureKey(data.Failures); key == s.NoProgressKey {
 			s.NoProgressPasses++
@@ -300,7 +304,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if err != nil {
 			return err
 		}
-		s.Question, s.TamperedEvidence = data.Question, data.Tampered
+		s.Question, s.TamperedEvidence, s.Blocked, s.PendingEvidence = data.Question, data.Tampered, data.Blocked, data.EvidenceChange
 		if data.Failures != nil {
 			s.Failures = data.Failures
 		}
@@ -320,7 +324,13 @@ func (s *State) apply(event eventing.GoalEvent) error {
 			s.mergeFrozen(data.Accepted)
 			s.logf("", "user accepted evidence change: %s", joinComma(s.TamperedEvidence))
 		}
-		s.Answer, s.Question, s.TamperedEvidence = data.Answer, "", nil
+		if data.KeptEvidence != "" {
+			s.RejectedEvidence = append(s.RejectedEvidence, data.KeptEvidence)
+			if s.PendingEvidence != nil {
+				s.note(EntryFeedback, "", Compact("user kept the approved evidence and declined the change: "+s.PendingEvidence.Why, 500))
+			}
+		}
+		s.Answer, s.Question, s.TamperedEvidence, s.Blocked, s.PendingEvidence = data.Answer, "", nil, nil, nil
 		if s.Stage == AwaitingApproval || len(s.Tasks) == 0 || s.PendingEdit != nil || s.PausedFrom == Planning || !s.PausedFrom.Running() {
 			s.Stage = Planning
 		} else {
@@ -349,7 +359,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		default:
 			return fmt.Errorf("unknown edit target %q", edit.Target)
 		}
-		s.PendingEdit, s.Question, s.Stage = &edit, "", Planning
+		s.PendingEdit, s.Question, s.PendingEvidence, s.Stage = &edit, "", nil, Planning
 	case EventRetryRequested:
 		data, err := decode[RetryData](event)
 		if err != nil {
@@ -358,7 +368,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if data.Models != nil {
 			s.Models = s.Models.Override(*data.Models)
 		}
-		s.ExitReason, s.Question, s.Answer, s.PendingEdit = "", "", "", nil
+		s.ExitReason, s.Question, s.Answer, s.PendingEdit, s.PendingEvidence = "", "", "", nil, nil
 		s.Replans, s.WorkerAttempts, s.TokensUsed, s.ActiveTime, s.RunningSince = 0, 0, 0, 0, nil
 		s.Checks, s.NoProgressKey, s.NoProgressPasses = CheckTally{}, "", 0
 		s.PrevEvidenceFailures, s.TamperedEvidence = nil, nil
@@ -379,11 +389,19 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		s.ExitReason = Compact(data.Reason, 500)
 		switch event.Type {
 		case EventCompleted:
-			s.Stage, s.Failures = Done, nil
+			s.Stage, s.Failures, s.Suspect = Done, nil, nil
 		case EventStalled:
 			s.Stage = Stalled
 		case EventBudgetExceeded:
 			s.Stage = OverBudget
+		case EventInterrupted:
+			// A cancelled run keeps its step so Resume can continue it; an
+			// interrupted first plan has nothing to continue.
+			if s.Stage.Running() {
+				s.PausedFrom, s.Stage = s.Stage, Interrupted
+			} else {
+				s.Stage, s.Question = Stopped, ""
+			}
 		default:
 			s.Stage, s.Question = Stopped, ""
 		}

@@ -44,6 +44,7 @@ type GoalRetryCommand struct {
 }
 type GoalStatusCommand struct{}
 type GoalStopCommand struct{}
+type GoalWhyCommand struct{}
 
 func (GoalCommand) Name() string        { return "goal" }
 func (GoalCommand) Description() string { return "Work toward a goal with independent verification" }
@@ -92,6 +93,13 @@ func (GoalStopCommand) Name() string        { return "goal:stop" }
 func (GoalStopCommand) Description() string { return "Stop a paused goal run" }
 func (GoalStopCommand) Usage() string       { return "/goal:stop" }
 func (GoalStopCommand) Aliases() []string   { return nil }
+
+func (GoalWhyCommand) Name() string { return "goal:why" }
+func (GoalWhyCommand) Description() string {
+	return "Show every failing goal check with its full output"
+}
+func (GoalWhyCommand) Usage() string     { return "/goal:why" }
+func (GoalWhyCommand) Aliases() []string { return nil }
 
 // goalLimits bound every goal run. The app sets them from the profile.
 var goalLimits = goal.DefaultLimits
@@ -151,6 +159,22 @@ func stepGoal(ctx context.Context, session *agent.AgentSession, in goal.Input) (
 	if err != nil {
 		return Result{}, err
 	}
+	// At the terminal, an evidence change the planner proposes is decided in
+	// the question picker; elsewhere the goal stays paused for /goal:answer.
+	for {
+		decision, err := askGoalEvidence(ctx, session, state)
+		if err != nil {
+			return Result{}, err
+		}
+		if decision == nil {
+			break
+		}
+		in = decision
+		if state, err = newGoalEngine(session).Step(ctx, in); err != nil {
+			return Result{}, err
+		}
+	}
+	session.AnnounceSessionTools(goalToolNames...)
 	result := Result{Message: goalStatusMessage(state, goalStateFile(session)), ExitCode: goalExitCode(state.Stage)}
 	if diff := goal.PlanDiff(before, state); diff != "" {
 		result.Message = diff + "\n\n" + result.Message
@@ -300,6 +324,23 @@ func (GoalStatusCommand) Run(_ context.Context, session *agent.AgentSession, arg
 		return Result{Message: "No goal in this session. Next: /goal <condition>"}, nil
 	}
 	return Result{Message: goalStatusMessage(state, goalStateFile(session))}, nil
+}
+
+func (GoalWhyCommand) Run(_ context.Context, session *agent.AgentSession, args string) (Result, error) {
+	if session == nil {
+		return Result{}, fmt.Errorf("agent session is required")
+	}
+	if err := rejectArguments("goal:why", args); err != nil {
+		return Result{}, err
+	}
+	state, found, err := loadGoalState(session)
+	if err != nil {
+		return Result{}, err
+	}
+	if !found {
+		return Result{Message: "No goal in this session. Next: /goal <condition>"}, nil
+	}
+	return Result{Message: fmt.Sprintf("## Goal %s (%s)\n\n%s", state.ShortID(), state.Stage, goal.FailureReport(state))}, nil
 }
 
 func (GoalStopCommand) Run(ctx context.Context, session *agent.AgentSession, args string) (Result, error) {

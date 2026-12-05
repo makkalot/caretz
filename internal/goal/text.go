@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -38,6 +39,93 @@ func OutputTail(output string, limit int) string {
 		return output
 	}
 	return "..." + output[len(output)-limit:]
+}
+
+// failureLine matches lines where test runners and tools report a failure:
+// Go's "--- FAIL", pytest's "E   " and tracebacks, TAP's "not ok", and
+// "SomeError:" lines.
+var failureLine = regexp.MustCompile(`^\s*(--- FAIL|FAIL(:|\s|$)|panic:|Traceback \(most recent call last\)|E {3}|not ok\b|\w*(Error|Exception):)`)
+
+const (
+	// failureContextBefore covers the messages Go prints before its
+	// "--- FAIL" line.
+	failureContextBefore = 8
+	failureContextAfter  = 2
+	failureLineMax       = 300
+)
+
+// FailureTail keeps the end of command output like OutputTail, but first
+// keeps the failure lines, with some context, that the end would cut off.
+// A long run whose summary says only "FAIL" then still shows which test
+// failed and why. At most limit bytes, plus a few for markers.
+func FailureTail(output string, limit int) string {
+	output = strings.TrimSpace(output)
+	if len(output) <= limit {
+		return output
+	}
+	excerptBudget := limit * 3 / 5
+	tailStart := len(output) - (limit - excerptBudget)
+	lines := strings.Split(output, "\n")
+	type window struct{ from, failure, to int }
+	var windows []window
+	offset := 0
+	for i, line := range lines {
+		start := offset
+		offset += len(line) + 1
+		if start >= tailStart {
+			break
+		}
+		if !failureLine.MatchString(line) {
+			continue
+		}
+		w := window{from: max(0, i-failureContextBefore), failure: i, to: min(len(lines)-1, i+failureContextAfter)}
+		if n := len(windows); n > 0 && w.from <= windows[n-1].to+1 {
+			windows[n-1].to = w.to
+			continue
+		}
+		windows = append(windows, w)
+	}
+	if len(windows) == 0 {
+		return OutputTail(output, limit)
+	}
+	render := func(from, to int) string {
+		var b strings.Builder
+		b.WriteString("...\n")
+		for _, line := range lines[from : to+1] {
+			if len(line) > failureLineMax {
+				line = line[:failureLineMax] + "..."
+			}
+			b.WriteString(line + "\n")
+		}
+		return b.String()
+	}
+	var excerpt strings.Builder
+	for _, w := range windows {
+		// Drop context from the top until the window fits; the failure
+		// line itself is what matters.
+		for from := w.from; from <= w.failure; from++ {
+			if piece := render(from, w.to); excerpt.Len()+len(piece) <= excerptBudget {
+				excerpt.WriteString(piece)
+				break
+			}
+		}
+	}
+	if excerpt.Len() == 0 {
+		return OutputTail(output, limit)
+	}
+	rest := limit - excerpt.Len()
+	return excerpt.String() + "..." + output[len(output)-rest:]
+}
+
+// LastLines keeps the last n nonblank lines of output.
+func LastLines(output string, n int) string {
+	var lines []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(Tail(lines, n), "\n")
 }
 
 func Tail(values []string, limit int) []string {

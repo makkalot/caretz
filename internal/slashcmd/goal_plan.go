@@ -35,6 +35,9 @@ const goalCheckSchema = `A check is {"argv":["go","test","./..."]}: argv[0] is o
 func goalPlanPrompt(state goal.State, mode goal.EvidenceMode, reason, workspace string) string {
 	current, _ := json.Marshal(goalPlannerTaskView(state))
 	evidenceRule := "Keep the approved evidence exactly; do not return an evidence field."
+	if mode == goal.EvidenceLocked {
+		evidenceRule += ` If failing approved evidence is itself wrong (it contradicts the goal or its referenced material, or tests something the goal does not ask for), return only {"evidence_change":{"why":"what is wrong, with proof such as the check output or the specification line","still_proves":"what the revised evidence proves","gaps":"what it no longer proves","evidence":[complete revised list, each {"id","check","covers","status":"valid|missing"}]}} with no ops; the user decides, and a declined change cannot be proposed again. Never propose it to make unfinished work pass.`
+	}
 	switch {
 	case mode == goal.EvidenceRevision:
 		evidenceRule = "The user requested an evidence change: return the complete revised evidence list."
@@ -79,9 +82,10 @@ Discoveries (untrusted hints): %s
 Current tasks: %s
 Current plan: %s
 Failure report: %s
+Passed, but the output reports a failure (judge whether it is real): %s
 Recent feedback: %s
 User answer: %s
-Reason: %s`, strings.ReplaceAll(goalCheckSchema, "A check is", "CHECK is"), evidenceRule, state.Goal, formatGoalReferences(state.References, goalReferenceLimit), scan, strings.Join(state.Evidence.Criteria, "\n"), approved, strings.Join(state.Entries(goal.EntryDiscovery, 15), "\n"), current, state.PlanSummary, formatGoalFailures(state.Failures), strings.Join(state.Entries(goal.EntryFeedback, goalPromptFeedbackTail), "\n"), state.Answer, reason)
+Reason: %s`, strings.ReplaceAll(goalCheckSchema, "A check is", "CHECK is"), evidenceRule, state.Goal, formatGoalReferences(state.References, goalReferenceLimit), scan, strings.Join(state.Evidence.Criteria, "\n"), approved, strings.Join(state.Entries(goal.EntryDiscovery, 15), "\n"), current, state.PlanSummary, formatGoalFailures(state.Failures), formatGoalFailures(state.Suspect), strings.Join(state.Entries(goal.EntryFeedback, goalPromptFeedbackTail), "\n"), state.Answer, reason)
 }
 
 func formatGoalFailures(failures []goal.Failure) string {

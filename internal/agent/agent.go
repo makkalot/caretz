@@ -1626,13 +1626,13 @@ func (a *AgentSession) convertToContextEvent(e *types.Event) (*types.Event, bool
 	// notice and date stamp included, so context matching by content still
 	// finds it, even on a later day when a new stamp would read differently.
 	variants := modeNoticeVariants(logMessage.Content)
-	stored, ok, err := a.StoredUserMessage(e.Originator.Version, StripDateStamp, variants...)
+	stored, ok, err := a.StoredUserMessage(e.Originator.Version, func(s string) string { return StripToolsNotice(StripDateStamp(s)) }, variants...)
 	if err != nil {
 		a.logger.Debug("Could not read context events to find the stored copy of a restored message; stamping it with today's date instead: %v", err)
 	}
 	content := stored
 	if !ok {
-		content = a.dates.stamp(a.withModeNotice(logMessage.Content))
+		content = a.dates.stamp(a.withToolsNotice(a.withModeNotice(logMessage.Content)))
 	}
 	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content}), true, nil
 }

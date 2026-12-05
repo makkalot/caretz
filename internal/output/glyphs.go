@@ -59,7 +59,7 @@ func StatusGlyph(status string) string {
 		return GlyphFailure
 	case "awaiting_input", "awaiting_approval":
 		return GlyphQuestion
-	case "stopped", "blocked":
+	case "stopped", "blocked", "interrupted":
 		return GlyphStopped
 	case "running", "started":
 		return GlyphRunning

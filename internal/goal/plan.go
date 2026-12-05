@@ -16,6 +16,9 @@ type Proposal struct {
 	NeedsHuman   bool           `json:"needs_human"`
 	Question     string         `json:"question"`
 	Questions    []Question     `json:"questions,omitempty"`
+	// EvidenceChange asks the user to change evidence the planner may not
+	// change itself; it replaces the plan until the user decides.
+	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
 	// Tokens is what the planner spent; it is charged to the budget.
 	Tokens int64 `json:"-"`
 }
@@ -153,7 +156,7 @@ func ApplyPatch(state State, ops []PlanOp) (PatchResult, error) {
 			if op.Check != nil {
 				task.Check = *op.Check
 			}
-			task.Status, task.WorkerStatus, task.LastFailureKey = TaskPending, "", ""
+			task.Status, task.WorkerStatus, task.LastFailureKey, task.RevisedAt = TaskPending, "", "", task.Attempts
 		default:
 			return result, fmt.Errorf("ops[%d]: op must be add, drop or revise, got %q", i, op.Op)
 		}
@@ -207,6 +210,10 @@ func ApplyPatch(state State, ops []PlanOp) (PatchResult, error) {
 // event: it resolves questions, applies the patch and rewrites evidence.
 func PlanFromProposal(state State, proposal Proposal, mode EvidenceMode) (PlanData, error) {
 	data := PlanData{Tokens: proposal.Tokens}
+	if proposal.EvidenceChange != nil && mode == EvidenceLocked {
+		data.EvidenceChange = proposal.EvidenceChange
+		return data, nil
+	}
 	if proposal.NeedsHuman && len(proposal.Questions) > 0 {
 		var rendered, defaults []string
 		allDefaults := true
@@ -346,6 +353,12 @@ func OnlyEvidenceRevision(state State, mode EvidenceMode) bool {
 // ValidatePlan applies every deterministic plan rule to the patched plan. It
 // runs only cheap probes through validator, never the checks themselves.
 func ValidatePlan(ctx context.Context, validator CheckValidator, state State, plan Proposal, mode EvidenceMode) error {
+	if plan.EvidenceChange != nil {
+		if mode != EvidenceLocked {
+			return fmt.Errorf("evidence_change is only for replans, where evidence is locked; return the evidence field instead")
+		}
+		return ValidateEvidenceChange(ctx, validator, state, *plan.EvidenceChange)
+	}
 	if plan.NeedsHuman {
 		if strings.TrimSpace(plan.Question) == "" && len(plan.Questions) == 0 {
 			return fmt.Errorf("needs_human requires a question")
