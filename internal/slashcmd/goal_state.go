@@ -316,7 +316,7 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 		}
 		message = "Goal setup is in progress. If the previous run ended, stop it with /goal:stop and start the goal again."
 	case goal.AwaitingApproval:
-		message = fmt.Sprintf("## Goal awaiting approval\n\n%d tasks, %d evidence checks, %d goal criteria\n\nModels: %s\n\n%s\n\n### Next\n\n- Approve: `/goal:approve`\n- Revise: `/goal:approve --edit \"describe changes\"`", len(state.ActiveTaskIDs()), len(state.Evidence.Items), len(state.Evidence.Criteria), state.Models.Line(), previewGoalPlan(state))
+		message = fmt.Sprintf("## Goal awaiting approval\n\n%d tasks, %d evidence checks, %d goal criteria\n\nModels: %s\n\n%s\n\n### Next\n\n- Approve: `/goal:approve`\n- Approve and run unattended: `/goal:approve --auto`\n- Revise: `/goal:approve --edit \"describe changes\"`", len(state.ActiveTaskIDs()), len(state.Evidence.Items), len(state.Evidence.Criteria), state.Models.Line(), previewGoalPlan(state))
 		if state.Question != "" {
 			message += "\nQuestion: " + state.Question + "\nAnswer with `/goal:answer <your answer>` to revise the proposal."
 		}
@@ -384,6 +384,9 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 	if state.Stage.Terminal() && strings.TrimSpace(state.Goal) != "" {
 		message += "\nGoal: " + goal.Preview(state.Goal, 220)
 	}
+	if summary := goal.DecisionSummary(state); summary != "" {
+		message += "\n" + summary
+	}
 	if state.SessionID != "" && !state.Stage.Terminal() {
 		message += fmt.Sprintf("\nSession: %s (%s)", state.SessionID, state.Adapter)
 	}
@@ -410,6 +413,12 @@ func previewGoalPlan(state goal.State) string {
 		}
 		if item.Check.WrittenBy != "" {
 			line += " _(written by " + state.ShortTaskID(item.Check.WrittenBy) + ")_"
+		}
+		switch item.Expect {
+		case goal.ExpectFail:
+			line += " _(fails before the work)_"
+		case goal.ExpectPass:
+			line += " _(passes before the work)_"
 		}
 		evidence = append(evidence, line)
 	}

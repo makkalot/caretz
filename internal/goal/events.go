@@ -9,9 +9,12 @@ import (
 // is deterministic and never reads the workspace or calls a model.
 
 type CreatedData struct {
-	SessionID    string            `json:"session_id"`
-	Adapter      string            `json:"adapter"`
-	AutoApprove  bool              `json:"auto_approve,omitempty"`
+	SessionID   string `json:"session_id"`
+	Adapter     string `json:"adapter"`
+	AutoApprove bool   `json:"auto_approve,omitempty"`
+	// Unattended (--auto) also accepts the planner's evidence changes and
+	// does not stop for checks that keep failing; it implies AutoApprove.
+	Unattended   bool              `json:"unattended,omitempty"`
 	Models       Models            `json:"models,omitempty"`
 	BaseRevision string            `json:"base_revision,omitempty"`
 	StartDirty   map[string]string `json:"start_dirty,omitempty"`
@@ -32,6 +35,9 @@ type PlanData struct {
 	// EvidenceChange is a proposal to change locked evidence; the goal
 	// pauses for the user's decision instead of applying a plan.
 	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
+	// Skipped is the question an unattended goal did not stop to ask
+	// before this replan.
+	Skipped string `json:"skipped,omitempty"`
 }
 
 type PlanBody struct {
@@ -45,6 +51,11 @@ type PlanBody struct {
 // RunStartedData freezes evidence files that exist now (see Freeze).
 type RunStartedData struct {
 	Frozen map[string]map[string]string `json:"frozen,omitempty"`
+}
+
+// BaselineData records evidence checks run before the work, by evidence ID.
+type BaselineData struct {
+	Results map[string]Baseline `json:"results"`
 }
 
 type TaskStartedData struct {
@@ -70,6 +81,8 @@ type TaskCheckedData struct {
 	Ran        bool                         `json:"ran,omitempty"`
 	CheckValid bool                         `json:"check_valid,omitempty"`
 	Frozen     map[string]map[string]string `json:"frozen,omitempty"`
+	// Baseline holds the evidence a check task wrote, run before the work.
+	Baseline map[string]Baseline `json:"baseline,omitempty"`
 }
 
 type VerificationData struct {
@@ -94,6 +107,9 @@ type EscalatedData struct {
 	// Suspect lists passing checks whose output reports a failure, when
 	// verification stopped before the reviewer and judge could weigh them.
 	Suspect []Failure `json:"suspect,omitempty"`
+	// Skipped is the question an unattended goal did not stop to ask,
+	// replanning instead.
+	Skipped string `json:"skipped,omitempty"`
 }
 
 type PausedData struct {
@@ -118,10 +134,18 @@ type AnsweredData struct {
 type EditData struct {
 	Edit   Edit    `json:"edit"`
 	Models *Models `json:"models,omitempty"`
+	// AutoAccepted is the planner's evidence change an unattended goal
+	// accepted without the user.
+	AutoAccepted *EvidenceChange `json:"auto_accepted,omitempty"`
 }
 
 type ApprovedData struct {
 	Models *Models `json:"models,omitempty"`
+	// Auto says why the goal approved the plan itself; empty when the user
+	// approved it.
+	Auto string `json:"auto,omitempty"`
+	// Unattended switches the goal to --auto from this approval on.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 type RetryData struct {
@@ -129,6 +153,10 @@ type RetryData struct {
 	// Feedback is what the user asked the retry to do differently.
 	Feedback string  `json:"feedback,omitempty"`
 	Models   *Models `json:"models,omitempty"`
+	// Attended ends an unattended goal: the retried plan waits for approval.
+	Attended bool `json:"attended,omitempty"`
+	// Unattended switches the goal to --auto from this retry on.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 type EndedData struct {
@@ -141,6 +169,7 @@ const (
 	EventPlanCreated          = eventing.GoalPlanCreated
 	EventApproved             = eventing.GoalApproved
 	EventRunStarted           = eventing.GoalRunStarted
+	EventBaselineChecked      = eventing.GoalBaselineChecked
 	EventTaskStarted          = eventing.GoalTaskStarted
 	EventTaskWorked           = eventing.GoalTaskCompleted
 	EventTaskChecked          = eventing.GoalTaskChecked

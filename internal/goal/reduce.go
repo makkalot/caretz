@@ -20,6 +20,7 @@ var transitions = map[string][]Stage{
 	EventPlanCreated:          {Planning},
 	EventApproved:             {AwaitingApproval},
 	EventRunStarted:           {Working, Verifying, Replanning, Interrupted},
+	EventBaselineChecked:      {Working},
 	EventTaskStarted:          {Working},
 	EventTaskWorked:           {Working},
 	EventTaskChecked:          {Working},
@@ -127,7 +128,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		}
 		*s = State{
 			ID: event.GoalID, Goal: event.Goal, SessionID: data.SessionID, Adapter: data.Adapter,
-			Stage: Planning, PlanMode: EvidenceProposal, AutoApprove: data.AutoApprove, Models: data.Models,
+			Stage: Planning, PlanMode: EvidenceProposal, AutoApprove: data.AutoApprove || data.Unattended, Unattended: data.Unattended, Models: data.Models,
 			BaseRevision: data.BaseRevision, StartDirty: data.StartDirty, References: data.References,
 			Pass: 1, Evidence: Evidence{Version: 1},
 		}
@@ -152,6 +153,15 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if data.Models != nil {
 			s.Models = s.Models.Override(*data.Models)
 		}
+		if data.Auto != "" {
+			s.decide(DecisionPlan, fmt.Sprintf("Approved plan v%d: %s", s.PlanVersion, data.Auto))
+		}
+		if data.Unattended {
+			s.goUnattended(fmt.Sprintf("You approved plan v%d and switched the goal to --auto", s.PlanVersion))
+		}
+		if s.StartEvidence == nil {
+			s.StartEvidence = append([]EvidenceItem{}, s.Evidence.Items...)
+		}
 		s.PendingEdit, s.Approved, s.Stage = nil, true, Working
 	case EventRunStarted:
 		data, err := decode[RunStartedData](event)
@@ -171,6 +181,15 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		// A saved start time belongs to an interrupted process; time between
 		// processes is not charged to the active-time budget.
 		s.RunningSince, s.Question = &at, ""
+	case EventBaselineChecked:
+		data, err := decode[BaselineData](event)
+		if err != nil {
+			return err
+		}
+		s.mergeBaseline(data.Results)
+		for _, id := range sortedKeys(data.Results) {
+			s.logf("", "baseline %s: %s before the work", id, data.Results[id].Status)
+		}
 	case EventTaskStarted:
 		data, err := decode[TaskStartedData](event)
 		if err != nil {
@@ -225,6 +244,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		}
 		task.Status = data.Status
 		s.mergeFrozen(data.Frozen)
+		s.mergeBaseline(data.Baseline)
 		switch {
 		case data.Outcome.Status == CheckPassed:
 			s.logf(task.ID, "%s ok (att %d)", task.ID, task.Attempts)
@@ -274,6 +294,9 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if err != nil {
 			return err
 		}
+		if data.Skipped != "" {
+			s.decide(DecisionSkipped, data.Skipped, "replanned instead of asking you")
+		}
 		s.Repeated = RepeatedChecks(s.Failures, data.Failures)
 		s.Failures, s.Suspect = data.Failures, data.Suspect
 		s.note(EntryFeedback, "", Compact(fmt.Sprintf("pass %d: %s", s.Pass, SummarizeFailures(data.Failures)), 500))
@@ -291,8 +314,15 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if data.Plan == nil {
 			return fmt.Errorf("a replan needs a plan")
 		}
+		if data.Skipped != "" {
+			s.decide(DecisionSkipped, data.Skipped, "replanned instead of asking you")
+		}
+		active := s.ActiveTaskIDs()
 		if err := s.applyPlan(data); err != nil {
 			return err
+		}
+		if s.AutoApprove {
+			s.decide(DecisionPlan, fmt.Sprintf("Replanned to v%d: %s", s.PlanVersion, Preview(data.Plan.Summary, 200)), s.droppedTasks(active)...)
 		}
 		s.TokensUsed += data.Tokens
 		s.Replans++
@@ -352,6 +382,9 @@ func (s *State) apply(event eventing.GoalEvent) error {
 			}
 			s.PlanMode = EvidenceProposal
 		case EditEvidence:
+			if data.AutoAccepted != nil {
+				s.decideEvidence(*data.AutoAccepted)
+			}
 			s.note(EntryFeedback, "", Compact("evidence change requested: "+edit.Text, 500))
 			s.ExitReason, s.TamperedEvidence, s.PrevEvidenceFailures = "", nil, nil
 			s.NoProgressKey, s.NoProgressPasses = "", 0
@@ -372,8 +405,14 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		s.Replans, s.WorkerAttempts, s.TokensUsed, s.ActiveTime, s.RunningSince = 0, 0, 0, 0, nil
 		s.Checks, s.NoProgressKey, s.NoProgressPasses = CheckTally{}, "", 0
 		s.PrevEvidenceFailures, s.TamperedEvidence = nil, nil
-		s.AutoApprove = false
 		s.Pass++
+		// A retry waits for approval, unless the goal runs unattended.
+		switch {
+		case data.Unattended:
+			s.goUnattended("You retried the goal and switched it to --auto")
+		case !s.Unattended || data.Attended:
+			s.AutoApprove, s.Unattended = false, false
+		}
 		s.PlanMode = EvidenceLocked
 		if data.Feedback != "" {
 			s.note(EntryFeedback, "", Compact("retry requested: "+data.Feedback, 500))
@@ -414,6 +453,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 func (s *State) applyPlan(data PlanData) error {
 	for _, answer := range data.Defaults {
 		s.note(EntryDiscovery, "", "default answer: "+answer)
+		s.decide(DecisionDefault, "Answered a planner question with its default: "+answer)
 	}
 	s.Question = data.Question
 	if data.Plan == nil {
@@ -466,6 +506,15 @@ func (s *State) mergeFrozen(frozen map[string]map[string]string) {
 				item.Files = map[string]string{}
 			}
 			item.Files[rel] = hash
+		}
+	}
+}
+
+// mergeBaseline records what evidence checks did before the work.
+func (s *State) mergeBaseline(results map[string]Baseline) {
+	for i := range s.Evidence.Items {
+		if result, ok := results[s.Evidence.Items[i].ID]; ok {
+			s.Evidence.Items[i].Baseline = &result
 		}
 	}
 }

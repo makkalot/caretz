@@ -99,7 +99,7 @@ func onePlan(check string) Proposal {
 	return Proposal{
 		PlanSummary:  "do it",
 		GoalCriteria: []string{"works"},
-		Evidence:     []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify"}}, Status: "valid"}},
+		Evidence:     []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify"}}, Status: "valid", Expect: ExpectPass}},
 		Ops:          []PlanOp{addOp("a", check)},
 	}
 }
@@ -136,7 +136,8 @@ func TestEngineRunsGoalToDoneAndReplaysTheSameState(t *testing.T) {
 	if roles.requests[0].Mode != EvidenceProposal || roles.requests[1].Mode != EvidenceLocked {
 		t.Fatalf("plan modes = %+v", roles.requests)
 	}
-	want := []string{EventCreated, EventPlanCreated, EventApproved, EventRunStarted,
+	// Evidence runs once before the work; a replan does not repeat it.
+	want := []string{EventCreated, EventPlanCreated, EventApproved, EventRunStarted, EventBaselineChecked,
 		EventTaskStarted, EventTaskWorked, EventTaskChecked, EventVerificationStarted, EventVerificationFinished, EventReviewed, EventJudged, EventEscalated, EventReplanned,
 		EventTaskStarted, EventTaskWorked, EventTaskChecked, EventVerificationStarted, EventVerificationFinished, EventReviewed, EventJudged, EventCompleted}
 	if got := store.types(); !reflect.DeepEqual(got, want) {
@@ -483,7 +484,8 @@ func TestWorkTaskBlockedOnEvidenceReplansInsteadOfAskingForAccess(t *testing.T) 
 func TestBlockedVerificationKeepsOutputAndDeferredAnswerWaitsForResume(t *testing.T) {
 	blocked := CheckOutcome{Status: CheckEnvBlocked, Reason: "exit 1: sandbox denied filesystem /etc/hosts", Tail: "line 1\nopen /etc/hosts: Operation not permitted"}
 	evidence := Check{Argv: []string{"verify"}}.Key()
-	exec := &fakeExec{outcomes: map[string][]CheckOutcome{evidence: {blocked}}}
+	passed := CheckOutcome{Status: CheckPassed, Reason: "exit 0"}
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{evidence: {passed, blocked}}}
 	engine, store, _ := newTestEngine(&fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}}, exec)
 	state, err := engine.Step(context.Background(), start(true))
 	if err != nil {
@@ -561,9 +563,10 @@ func TestVerificationRunsAScriptOnceAndTellsThePlannerAboutSuspectPasses(t *test
 		Ops: []PlanOp{{Op: OpAdd, Ref: "a", Title: "task", NextAction: "do", Validation: []string{"ok"}, Check: &Check{Argv: []string{"./tests/v.sh"}}}},
 	}
 	script, direct, suspect := plan.Evidence[0].Check.Key(), plan.Ops[0].Check.Key(), plan.Evidence[1].Check.Key()
+	baseline := CheckOutcome{Status: CheckPassed, Reason: "exit 0"}
 	exec := &fakeExec{outcomes: map[string][]CheckOutcome{
-		script:  {{Status: CheckFailed, Reason: "exit 1: FAIL"}},
-		suspect: {{Status: CheckPassed, Reason: "exit 0, but the output reports a failure: FAIL: x", Suspect: true}},
+		script:  {baseline, {Status: CheckFailed, Reason: "exit 1: FAIL"}},
+		suspect: {baseline, {Status: CheckPassed, Reason: "exit 0, but the output reports a failure: FAIL: x", Suspect: true}},
 	}}
 	ask := Proposal{NeedsHuman: true, Questions: []Question{{Question: "which approach?"}}}
 	engine, _, _ := newTestEngine(&fakeRoles{plans: []Proposal{plan, ask}}, exec)
@@ -571,7 +574,7 @@ func TestVerificationRunsAScriptOnceAndTellsThePlannerAboutSuspectPasses(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{direct, script, suspect}; !slices.Equal(exec.ran, want) {
+	if want := []string{script, suspect, direct, script, suspect}; !slices.Equal(exec.ran, want) {
 		t.Fatalf("checks ran %q, want %q (the task's direct run of the script repeated)", exec.ran, want)
 	}
 	if len(state.Failures) != 1 || state.Failures[0].Source != "E1" {
@@ -643,7 +646,7 @@ func interruptedReplan(t *testing.T) (*Engine, *cancelOnPlan, State) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	roles := &cancelOnPlan{fakeRoles: &fakeRoles{plans: []Proposal{onePlan("check-1"), {PlanSummary: "again", Ops: []PlanOp{addOp("b", "check-2")}}}, verdicts: []Verdict{done}}, at: 2, cancel: cancel}
-	exec := &fakeExec{outcomes: map[string][]CheckOutcome{Check{Argv: []string{"verify"}}.Key(): {{Status: CheckFailed, Reason: "exit 1: FAIL"}}}}
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{Check{Argv: []string{"verify"}}.Key(): {{Status: CheckPassed, Reason: "exit 0"}, {Status: CheckFailed, Reason: "exit 1: FAIL"}}}}
 	engine, _, _ := newTestEngine(roles.fakeRoles, exec)
 	engine.Roles = roles
 	state, _ := engine.Step(ctx, start(true))

@@ -42,6 +42,7 @@ type GoalRetryCommand struct {
 	CurrentRef func(*agent.AgentSession) string
 	Choices    func() []config.ModelChoice
 }
+type GoalReportCommand struct{}
 type GoalStatusCommand struct{}
 type GoalStopCommand struct{}
 type GoalWhyCommand struct{}
@@ -49,7 +50,7 @@ type GoalWhyCommand struct{}
 func (GoalCommand) Name() string        { return "goal" }
 func (GoalCommand) Description() string { return "Work toward a goal with independent verification" }
 func (GoalCommand) Usage() string {
-	return "/goal [--yes] " + goalModelUsage + " CONDITION..."
+	return "/goal [--yes | --auto] " + goalModelUsage + " CONDITION..."
 }
 func (GoalCommand) Aliases() []string { return nil }
 
@@ -58,7 +59,7 @@ func (GoalApproveCommand) Description() string {
 	return "Approve or revise the proposed goal plan"
 }
 func (GoalApproveCommand) Usage() string {
-	return "/goal:approve " + goalModelUsage + ` [--edit "CHANGES"]`
+	return "/goal:approve [--auto] " + goalModelUsage + ` [--edit "CHANGES"]`
 }
 func (GoalApproveCommand) Aliases() []string { return nil }
 
@@ -81,8 +82,17 @@ func (GoalRetryCommand) Name() string { return "goal:retry" }
 func (GoalRetryCommand) Description() string {
 	return "Replan the goal, optionally with feedback, and wait for approval"
 }
-func (GoalRetryCommand) Usage() string     { return "/goal:retry " + goalModelUsage + " [REASON...]" }
+func (GoalRetryCommand) Usage() string {
+	return "/goal:retry [--auto | --no-auto] " + goalModelUsage + " [REASON...]"
+}
 func (GoalRetryCommand) Aliases() []string { return nil }
+
+func (GoalReportCommand) Name() string { return "goal:report" }
+func (GoalReportCommand) Description() string {
+	return "Show what the goal decided without you and how its evidence changed"
+}
+func (GoalReportCommand) Usage() string     { return "/goal:report" }
+func (GoalReportCommand) Aliases() []string { return nil }
 
 func (GoalStatusCommand) Name() string        { return "goal:status" }
 func (GoalStatusCommand) Description() string { return "Show goal status and the next command" }
@@ -127,7 +137,7 @@ func (c GoalApproveCommand) Complete(args string, cursor int) (Completion, bool)
 }
 
 func (c GoalRetryCommand) Complete(args string, cursor int) (Completion, bool) {
-	return goalOptionCompletion(args, cursor, goalModelOptionDefs, callChoices(c.Choices))
+	return goalOptionCompletion(args, cursor, goalRetryOptionDefs, callChoices(c.Choices))
 }
 
 func callChoices(choices func() []config.ModelChoice) []config.ModelChoice {
@@ -179,6 +189,10 @@ func stepGoal(ctx context.Context, session *agent.AgentSession, in goal.Input) (
 	if diff := goal.PlanDiff(before, state); diff != "" {
 		result.Message = diff + "\n\n" + result.Message
 	}
+	// A goal that ends shows everything it decided without the user.
+	if report := goal.DecisionReport(state); report != "" && state.Stage.Terminal() {
+		result.Message += "\n\n" + report
+	}
 	if _, stop := in.(goal.Stop); stop {
 		result.ExitCode = 0
 	}
@@ -200,9 +214,12 @@ func (c GoalCommand) Run(ctx context.Context, session *agent.AgentSession, args 
 	if err != nil {
 		return Result{}, err
 	}
-	auto := options["yes"] == "true"
+	auto, unattended := options["yes"] == "true", options["auto"] == "true"
 	if strings.HasSuffix(text, " --yes") {
 		auto, text = true, strings.TrimSpace(strings.TrimSuffix(text, " --yes"))
+	}
+	if strings.HasSuffix(text, " --auto") {
+		unattended, text = true, strings.TrimSpace(strings.TrimSuffix(text, " --auto"))
 	}
 	if text == "" {
 		return Result{}, fmt.Errorf("usage: %s", (GoalCommand{}).Usage())
@@ -227,7 +244,7 @@ func (c GoalCommand) Run(ctx context.Context, session *agent.AgentSession, args 
 		ID:   "goal-" + uuid.NewV4().String()[:8],
 		Goal: text,
 		Created: goal.CreatedData{
-			SessionID: session.ChannelID(), Adapter: session.AdapterType(), AutoApprove: auto, Models: models,
+			SessionID: session.ChannelID(), Adapter: session.AdapterType(), AutoApprove: auto || unattended, Unattended: unattended, Models: models,
 			BaseRevision: goalGitRevision(ctx, session), StartDirty: captureGoalStartDirty(ctx, session),
 			References: fetchGoalReferences(ctx, session, text),
 		},
@@ -264,8 +281,12 @@ func (c GoalApproveCommand) Run(ctx context.Context, session *agent.AgentSession
 		return Result{}, err
 	}
 	edit, editing := options["edit"]
+	auto := options["auto"] == "true"
 	if !editing {
-		return stepGoal(ctx, session, goal.Approve{Models: models})
+		return stepGoal(ctx, session, goal.Approve{Models: models, Auto: auto})
+	}
+	if auto {
+		return Result{}, fmt.Errorf("--auto approves the plan; review the edited plan first, then run /goal:approve --auto")
 	}
 	if edit == "" {
 		return Result{}, fmt.Errorf("plan edit is empty")
@@ -298,7 +319,7 @@ func (GoalResumeCommand) Run(ctx context.Context, session *agent.AgentSession, a
 }
 
 func (c GoalRetryCommand) Run(ctx context.Context, session *agent.AgentSession, args string) (Result, error) {
-	options, rest, err := scanGoalOptions(args, goalModelOptionDefs)
+	options, rest, err := scanGoalOptions(args, goalRetryOptionDefs)
 	if err != nil {
 		return Result{}, err
 	}
@@ -306,7 +327,37 @@ func (c GoalRetryCommand) Run(ctx context.Context, session *agent.AgentSession, 
 	if err != nil {
 		return Result{}, err
 	}
-	return stepGoal(ctx, session, goal.Retry{Models: models, Reason: rest})
+	return stepGoal(ctx, session, goal.Retry{Models: models, Reason: rest, Attended: options["no-auto"] == "true", Auto: options["auto"] == "true"})
+}
+
+func (GoalReportCommand) Run(_ context.Context, session *agent.AgentSession, args string) (Result, error) {
+	if session == nil {
+		return Result{}, fmt.Errorf("agent session is required")
+	}
+	if err := rejectArguments("goal:report", args); err != nil {
+		return Result{}, err
+	}
+	report, err := goalReport(session)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Message: report}, nil
+}
+
+// goalReport is the decision report of the session's goal, for /goal:report
+// and the GoalReport tool.
+func goalReport(session *agent.AgentSession) (string, error) {
+	state, found, err := loadGoalState(session)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", goal.ErrNoGoal
+	}
+	if report := goal.DecisionReport(state); report != "" {
+		return report, nil
+	}
+	return "The goal decided nothing without you: you approved every plan and answered every question.", nil
 }
 
 func (GoalStatusCommand) Run(_ context.Context, session *agent.AgentSession, args string) (Result, error) {
