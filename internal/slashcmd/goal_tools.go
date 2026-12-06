@@ -45,7 +45,7 @@ func goalAmendReadable(text string) error {
 }
 
 // goalToolNames are the goal tools, deferred until the session has a goal.
-var goalToolNames = []string{"GoalStatus", "GoalRunCheck", "GoalAmend"}
+var goalToolNames = []string{"GoalStatus", "GoalReport", "GoalRunCheck", "GoalAmend"}
 
 // NewGoalIntegration gives a top-level session's model tools to inspect a
 // goal and propose changes to it. The tools are deferred: requests carry
@@ -83,6 +83,11 @@ func (g goalIntegration) Tools() []tools.Tool {
 			Parameters:  object(map[string]any{}),
 		}, Handler: g.status, Deferred: true},
 		{Definition: llm.ToolDefinition{
+			Name:        "GoalReport",
+			Description: "List what this session's /goal decided without the user (it ran with --yes or --auto): plans it approved itself and replans with the tasks they dropped, planner questions answered with their defaults, evidence changes it accepted with why, what they no longer prove and WEAKER marks, questions it did not stop to ask, and how the evidence now differs from the first approved plan. Use it when the user asks what changed without them or whether anything suspicious happened.",
+			Parameters:  object(map[string]any{}),
+		}, Handler: g.report, Deferred: true},
+		{Definition: llm.ToolDefinition{
 			Name:        "GoalRunCheck",
 			Description: "Rerun one check of a paused or finished goal and return its graded result and output, to test a theory about why it fails. It does not change the goal. target is a task ID such as T9 or an evidence ID such as E1.",
 			Parameters:  object(map[string]any{"target": map[string]any{"type": "string"}}, "target"),
@@ -111,6 +116,10 @@ func (g goalIntegration) status(context.Context, llm.ToolCall) (string, error) {
 		return "", err
 	}
 	return goalStatusMessage(state, goalStateFile(g.session)) + "\n\nThe user's next command: " + goalNextCommand(state) + "\n\n" + goal.FailureReport(state), nil
+}
+
+func (g goalIntegration) report(context.Context, llm.ToolCall) (string, error) {
+	return goalReport(g.session)
 }
 
 func (g goalIntegration) runCheck(ctx context.Context, call llm.ToolCall) (string, error) {

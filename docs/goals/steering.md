@@ -23,6 +23,7 @@ fail?" first. Other commands:
 ```text
 /goal:why        every failing check with its full output
 /goal:status     what it is doing and what it needs
+/goal:report     what it decided without you (--yes, --auto)
 /goal:resume     continue after an interruption, or after an answer from chat
 /goal:stop       end a paused run
 ```
@@ -70,7 +71,8 @@ picker, or type your own change. Elsewhere, answer with `/goal:answer accept`,
 revises the plan around the new evidence and continues, unless the revised
 plan departs from what you accepted; then it waits for `/goal:approve`. Keep
 makes the planner work within the current evidence and stops it from
-proposing the same change again. `--yes` never accepts an evidence change.
+proposing the same change again. `--yes` never accepts an evidence change;
+`--auto` does and reports it (see [Run unattended](unattended.md)).
 
 ## Change Course
 
@@ -83,7 +85,9 @@ When the plan has gone wrong, tell the planner what to do differently:
 
 Retry works on a finished or stopped goal and on one paused for your answer or
 approval. It revises the remaining work, keeps completed tasks as history, and
-waits for `/goal:approve`. The planner sees your feedback on this retry and on
+waits for `/goal:approve`, unless the goal runs with `--auto`.
+`/goal:retry --auto` switches the goal to [run unattended](unattended.md) from
+then on, and `/goal:retry --no-auto` switches it back. The planner sees your feedback on this retry and on
 every later replan, and may revise the evidence when your feedback is about it.
 Every replan opens with what changed:
 

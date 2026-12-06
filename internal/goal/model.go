@@ -134,10 +134,28 @@ type EvidenceItem struct {
 	Covers string `json:"covers"`
 	Gaps   string `json:"gaps,omitempty"`
 	Status string `json:"status"`
+	// Expect is how the check should end before any work: ExpectFail for
+	// evidence of new behavior, ExpectPass for a guard of what works today.
+	Expect string `json:"expect,omitempty"`
+	// Baseline is what the check did before the work, when it could run then.
+	Baseline *Baseline `json:"baseline,omitempty"`
 	// Files maps each workspace file the check depends on (its script, or
 	// the test files a test runner runs) to its sha256 when the evidence was
 	// frozen. Work tasks cannot write these files; a change is tampering.
 	Files map[string]string `json:"files,omitempty"`
+}
+
+// Expected outcomes of evidence before any work.
+const (
+	ExpectFail = "fail"
+	ExpectPass = "pass"
+)
+
+// Baseline is one evidence check run before the work it grades.
+type Baseline struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	Tail   string `json:"output_tail,omitempty"`
 }
 
 // Failure is one item of the structured report that drives a replan.
@@ -407,15 +425,22 @@ type State struct {
 	PlanMode     EvidenceMode      `json:"plan_mode,omitempty"`
 	Approved     bool              `json:"approved,omitempty"`
 	AutoApprove  bool              `json:"auto_approve,omitempty"`
+	Unattended   bool              `json:"unattended,omitempty"`
 	Models       Models            `json:"models,omitempty"`
 	BaseRevision string            `json:"base_revision,omitempty"`
 	StartDirty   map[string]string `json:"start_dirty,omitempty"`
 	References   []Reference       `json:"references,omitempty"`
-	Pass         int               `json:"pass"`
-	PlanVersion  int               `json:"plan_version"`
-	PlanSummary  string            `json:"plan_summary,omitempty"`
-	Evidence     Evidence          `json:"evidence"`
-	Tasks        []Task            `json:"tasks"`
+	// Decisions are what the goal decided without the user (--yes, --auto),
+	// for the report at the end.
+	Decisions []Decision `json:"decisions,omitempty"`
+	// StartEvidence is the evidence of the first approved plan, so the report
+	// shows how far the evidence moved since.
+	StartEvidence []EvidenceItem `json:"start_evidence,omitempty"`
+	Pass          int            `json:"pass"`
+	PlanVersion   int            `json:"plan_version"`
+	PlanSummary   string         `json:"plan_summary,omitempty"`
+	Evidence      Evidence       `json:"evidence"`
+	Tasks         []Task         `json:"tasks"`
 	// Failures is the latest failure report.
 	Failures []Failure `json:"failures,omitempty"`
 	// Suspect lists passing checks of the latest failure report whose

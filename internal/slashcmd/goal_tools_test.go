@@ -222,7 +222,7 @@ func TestGoalToolsAreAnnouncedInTheConversationOnceAGoalExists(t *testing.T) {
 		t.Fatalf("pause = %+v", result)
 	}
 	announced := chat()
-	for _, want := range []string{`<caretz-tools names="GoalStatus,GoalRunCheck,GoalAmend">`, "SessionTool", `"target"`} {
+	for _, want := range []string{`<caretz-tools names="GoalStatus,GoalReport,GoalRunCheck,GoalAmend">`, "SessionTool", `"target"`} {
 		if !strings.Contains(announced, want) {
 			t.Fatalf("notice lacks %q: %q", want, announced)
 		}

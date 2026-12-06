@@ -72,7 +72,11 @@ type Start struct {
 }
 
 // Approve, Revise and Retry may change role models; nil keeps them.
-type Approve struct{ Models *Models }
+// Approve and Retry with Auto switch the goal to --auto from then on.
+type Approve struct {
+	Models *Models
+	Auto   bool
+}
 type Revise struct {
 	Edit   Edit
 	Models *Models
@@ -89,9 +93,12 @@ type Answer struct {
 type Resume struct{}
 
 // Retry replans a terminal goal; Reason is optional user feedback for it.
+// An unattended goal approves the retried plan itself unless Attended.
 type Retry struct {
-	Models *Models
-	Reason string
+	Models   *Models
+	Reason   string
+	Attended bool
+	Auto     bool
 }
 type Stop struct{}
 
@@ -163,7 +170,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		if state.Question != "" {
 			return state, fmt.Errorf("answer the pending goal question before approval")
 		}
-		if err := e.emit(EventApproved, "Goal plan approved", "", ApprovedData(in)); err != nil {
+		if err := e.emit(EventApproved, "Goal plan approved", "", ApprovedData{Models: in.Models, Unattended: in.Auto}); err != nil {
 			return e.state, err
 		}
 		return e.run(ctx)
@@ -177,13 +184,13 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 				return state, fmt.Errorf("goal is not awaiting_approval; use /goal:status")
 			}
 			e.notify(ctx, "goal plan revision started")
-			return e.planForApproval(ctx, []pending{{EventEditRequested, "Plan edit requested", "", EditData(in)}}, "user requested changes: "+in.Edit.Text)
+			return e.planForApproval(ctx, []pending{{EventEditRequested, "Plan edit requested", "", EditData{Edit: in.Edit, Models: in.Models}}}, "user requested changes: "+in.Edit.Text)
 		case EditEvidence:
 			if !Allowed(EventEditRequested, state.Stage) {
 				return state, fmt.Errorf("cancel the active turn before revising goal evidence")
 			}
 			e.notify(ctx, "goal evidence revision started")
-			return e.planForApproval(ctx, []pending{{EventEditRequested, "Evidence edit requested", "", EditData(in)}}, "evidence change requested: "+in.Edit.Text)
+			return e.planForApproval(ctx, []pending{{EventEditRequested, "Evidence edit requested", "", EditData{Edit: in.Edit, Models: in.Models}}}, "evidence change requested: "+in.Edit.Text)
 		}
 		return state, fmt.Errorf("unknown edit target %q", in.Edit.Target)
 	case Answer:
@@ -207,7 +214,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 			return state, err
 		}
 		if next.Stage == Planning && !in.Defer {
-			return e.planAfterAnswer(ctx, []pending{answered})
+			return e.planThenRun(ctx, []pending{answered}, "plan after user answer")
 		}
 		// A background answer that needs a new plan is only recorded: the
 		// planner runs when the user resumes, not inside the model's turn.
@@ -220,7 +227,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		return e.run(ctx)
 	case Resume:
 		if found && state.AnswerAwaitsPlan() {
-			return e.planAfterAnswer(ctx, nil)
+			return e.planThenRun(ctx, nil, "plan after user answer")
 		}
 		if !found || (!state.Stage.Running() && state.Stage != Interrupted) {
 			return state, resumeError(state, found)
@@ -233,6 +240,9 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		if !Allowed(EventRetryRequested, state.Stage) {
 			return state, fmt.Errorf("cancel the active turn before retrying the goal")
 		}
+		if in.Auto && in.Attended {
+			return state, fmt.Errorf("choose --auto or --no-auto, not both")
+		}
 		reason := "user requested retry"
 		if exit := strings.TrimSpace(state.ExitReason); exit != "" {
 			reason += " after: " + exit
@@ -244,7 +254,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 			reason += "; user feedback: " + feedback
 		}
 		e.notify(ctx, "goal retry planning started")
-		return e.planForApproval(ctx, []pending{{EventRetryRequested, "Retry requested", "", RetryData{Reason: reason, Feedback: feedback, Models: in.Models}}}, reason)
+		return e.planThenRun(ctx, []pending{{EventRetryRequested, "Retry requested", "", RetryData{Reason: reason, Feedback: feedback, Models: in.Models, Attended: in.Attended, Unattended: in.Auto}}}, reason)
 	case Stop:
 		if !found {
 			return state, ErrNoGoal
@@ -288,10 +298,17 @@ func (e *Engine) start(ctx context.Context, in Start) (State, error) {
 		}
 		return e.state, err
 	}
-	if state.Stage != AwaitingApproval || !state.AutoApprove || state.Question != "" {
+	return e.runIfAutoApproved(ctx, state)
+}
+
+// runIfAutoApproved approves a plan awaiting approval and runs it when the
+// goal approves its own plans (--yes, --auto) and nothing waits for the user;
+// otherwise the goal waits.
+func (e *Engine) runIfAutoApproved(ctx context.Context, state State) (State, error) {
+	if state.Stage != AwaitingApproval || !state.AutoApprove || state.Question != "" || state.PendingEdit != nil {
 		return state, nil
 	}
-	if err := e.emit(EventApproved, "Goal plan approved", "", nil); err != nil {
+	if err := e.emit(EventApproved, "Goal plan approved", "", ApprovedData{Auto: "approved by " + state.autoFlag()}); err != nil {
 		return e.state, err
 	}
 	return e.run(ctx)
@@ -323,17 +340,14 @@ func (e *Engine) preview(events ...pending) (State, error) {
 // planForApproval plans after the given request events and records them
 // with the plan only when planning succeeds, so a failed planner leaves the
 // goal as it was.
-// planAfterAnswer plans with the user's answer, then runs straight on when
-// the goal approves its own plans (--yes).
-func (e *Engine) planAfterAnswer(ctx context.Context, requests []pending) (State, error) {
-	state, err := e.planForApproval(ctx, requests, "plan after user answer")
-	if err != nil || state.Stage != AwaitingApproval || !state.AutoApprove || state.Question != "" || state.PendingEdit != nil {
+// planThenRun plans after the given requests, then runs straight on when
+// the goal approves its own plans (--yes, --auto).
+func (e *Engine) planThenRun(ctx context.Context, requests []pending, reason string) (State, error) {
+	state, err := e.planForApproval(ctx, requests, reason)
+	if err != nil {
 		return state, err
 	}
-	if err := e.emit(EventApproved, "Goal plan approved", "", nil); err != nil {
-		return e.state, err
-	}
-	return e.run(ctx)
+	return e.runIfAutoApproved(ctx, state)
 }
 
 func (e *Engine) planForApproval(ctx context.Context, requests []pending, reason string) (State, error) {
@@ -369,7 +383,7 @@ func (e *Engine) planForApproval(ctx context.Context, requests []pending, reason
 // run drives the loop: work (worker, then its deterministic check) ->
 // verify (evidence, regressions, review, judge) -> replan on any gap.
 func (e *Engine) run(ctx context.Context) (State, error) {
-	if err := e.emit(EventRunStarted, "Goal execution started", "", RunStartedData{Frozen: Freeze(e.Exec, e.state, false)}); err != nil {
+	if err := e.startRun(); err != nil {
 		return e.state, err
 	}
 	if len(e.state.Tasks) == 0 {
@@ -387,6 +401,16 @@ func (e *Engine) run(ctx context.Context) (State, error) {
 			err = e.verify(ctx)
 		case Replanning:
 			err = e.replan(ctx)
+		case AwaitingInput:
+			if !e.state.AutoAcceptsEvidence() {
+				return e.state, nil
+			}
+			// A failed revision leaves the goal paused for the user, as
+			// when they accept the change themselves.
+			if ok, err := e.acceptEvidence(ctx, *e.state.PendingEvidence, true); err != nil || !ok {
+				return e.state, err
+			}
+			err = e.startRun()
 		default:
 			return e.state, nil
 		}
@@ -403,6 +427,11 @@ func (e *Engine) run(ctx context.Context) (State, error) {
 	}
 }
 
+// startRun starts the clock and freezes evidence files that exist now.
+func (e *Engine) startRun() error {
+	return e.emit(EventRunStarted, "Goal execution started", "", RunStartedData{Frozen: Freeze(e.Exec, e.state, false)})
+}
+
 // overBudget explains an exhausted budget, or returns "".
 func (e *Engine) overBudget() string {
 	if e.Limits.MaxTokens > 0 && e.state.TokensUsed >= e.Limits.MaxTokens {
@@ -415,6 +444,9 @@ func (e *Engine) overBudget() string {
 }
 
 func (e *Engine) work(ctx context.Context) error {
+	if due := e.state.baselineDue(); len(due) > 0 {
+		return e.baseline(ctx, due)
+	}
 	index := e.state.NextTask()
 	if index < 0 {
 		if e.state.AllTasksDone() {
@@ -512,6 +544,11 @@ func (e *Engine) checkTask(ctx context.Context, index int) error {
 	if err != nil {
 		return err
 	}
+	if outcome.Status == CheckPassed && task.Kind == KindCheck {
+		if outcome, data.Baseline, err = e.checkWrittenEvidence(ctx, task, outcome); err != nil {
+			return err
+		}
+	}
 	data.Outcome, data.Ran = outcome, true
 	switch outcome.Status {
 	case CheckPassed:
@@ -577,11 +614,12 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 	type namedCheck struct {
 		source string
 		check  Check
+		note   string
 	}
 	var checks []namedCheck
 	seen := map[string]bool{}
 	for _, item := range e.state.Evidence.Items {
-		checks = append(checks, namedCheck{item.ID, item.Check})
+		checks = append(checks, namedCheck{item.ID, item.Check, baselineNote(item)})
 		seen[item.Check.ScriptKey()] = true
 	}
 	evidenceTotal := len(checks)
@@ -590,7 +628,7 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 			continue
 		}
 		seen[task.Check.ScriptKey()] = true
-		checks = append(checks, namedCheck{"regression " + task.ID, task.Check})
+		checks = append(checks, namedCheck{"regression " + task.ID, task.Check, ""})
 	}
 	report := evidenceReport{checks: CheckTally{RegressionTotal: len(checks) - evidenceTotal}}
 	var details []string
@@ -602,6 +640,9 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 		status := outcome.Status
 		if outcome.Suspect {
 			status += ", but the output reports a failure: judge whether it is real"
+		}
+		if item.note != "" {
+			status += "; " + item.note
 		}
 		details = append(details, fmt.Sprintf("%s | %s | %s (exit %d)\n%s", item.source, item.check.Label(), status, outcome.ExitCode, Compact(outcome.Tail, 1200)))
 		if outcome.Status == CheckPassed {
@@ -647,13 +688,19 @@ func (e *Engine) verify(ctx context.Context) error {
 		if err := e.emit(EventVerificationFinished, "Verification failed: "+SummarizeFailures(report.failures), "", data); err != nil {
 			return err
 		}
+		escalated := EscalatedData{Failures: report.failures, Suspect: report.suspect}
 		if len(stuck) > 0 {
-			return e.pause(EvidenceQuestion(stuck), nil, report.failures)
+			if !e.state.Unattended {
+				return e.pause(EvidenceQuestion(stuck), nil, report.failures)
+			}
+			// Unattended, the planner may propose an evidence change
+			// instead; the no-progress stall bounds the retries.
+			escalated.Skipped = "approved evidence kept failing in a way the work cannot fix: " + SummarizeFailures(stuck)
 		}
 		e.notify(ctx, "goal overall check found a gap: "+Preview(SummarizeFailures(report.failures), 160))
 		// The reviewer and judge, who weigh suspect passes, do not run
 		// now, so the planner hears about them instead.
-		return e.emit(EventEscalated, SummarizeFailures(report.failures), "", EscalatedData{Failures: report.failures, Suspect: report.suspect})
+		return e.emit(EventEscalated, SummarizeFailures(report.failures), "", escalated)
 	}
 	if err := e.emit(EventVerificationFinished, fmt.Sprintf("Passed %d goal checks and %d/%d regression checks", report.checks.EvidencePassed, report.checks.RegressionPassed, report.checks.RegressionTotal), "", data); err != nil {
 		return err
@@ -716,12 +763,17 @@ func (e *Engine) replan(ctx context.Context) error {
 		return err
 	}
 	// A check that failed again after a replan needs a person; the user's
-	// answer then goes to this replan.
+	// answer then goes to this replan. Unattended, the planner tries again.
+	reason, skipped := fmt.Sprintf("replan after pass %d", e.state.Pass), ""
 	if len(e.state.Repeated) > 0 && e.state.Answer == "" {
-		return e.pause(RepeatedQuestion(e.state.Repeated), nil, nil)
+		if !e.state.Unattended {
+			return e.pause(RepeatedQuestion(e.state.Repeated), nil, nil)
+		}
+		skipped = "checks failed again after the planner changed course: " + SummarizeFailures(e.state.Repeated)
+		reason += "; " + skipped + ". Take a different approach, or propose an evidence_change if the evidence itself is wrong"
 	}
 	e.notify(ctx, "goal revising remaining plan")
-	proposal, err := e.Roles.Plan(ctx, e.state, PlanRequest{Reason: fmt.Sprintf("replan after pass %d", e.state.Pass), Mode: EvidenceLocked})
+	proposal, err := e.Roles.Plan(ctx, e.state, PlanRequest{Reason: reason, Mode: EvidenceLocked})
 	if err != nil {
 		return err
 	}
@@ -731,11 +783,16 @@ func (e *Engine) replan(ctx context.Context) error {
 	}
 	if data.Plan == nil {
 		if change := data.EvidenceChange; change != nil {
+			// The run loop accepts it when the goal runs unattended.
 			question := EvidenceChangeQuestion(e.state, *change)
+			if changes, _ := e.state.AutoEvidenceChanges(); e.state.Unattended && changes >= MaxAutoEvidenceChanges {
+				question += fmt.Sprintf("\nThis goal already accepted %d evidence changes without you, so it asks about this one.", changes)
+			}
 			return e.emit(EventPaused, question, "", PausedData{Question: question, EvidenceChange: change})
 		}
 		return e.pause(data.Question, nil, nil)
 	}
+	data.Skipped = skipped
 	return e.emit(EventReplanned, fmt.Sprintf("Revised plan v%d", e.state.PlanVersion+1), "", data)
 }
 
@@ -756,15 +813,7 @@ func (e *Engine) decideEvidence(ctx context.Context, state State, in Answer) (St
 		}
 		return e.run(ctx)
 	case EvidenceAccept:
-		edit := EditData{Edit: Edit{Target: EditEvidence, Text: AcceptedEvidenceText(change)}}
-		e.notify(ctx, "goal evidence change accepted; revising the plan")
-		state, err := e.planForApproval(ctx, []pending{{EventEditRequested, "Evidence change accepted", "", edit}}, "the user accepted the planner's evidence change")
-		if err != nil || state.Stage != AwaitingApproval || state.Question != "" || !SameEvidenceChecks(state.Evidence.Items, change.Evidence) {
-			// A plan that departs from what the user accepted waits for
-			// their review.
-			return state, err
-		}
-		if err := e.emit(EventApproved, "Accepted evidence change approved", "", nil); err != nil {
+		if ok, err := e.acceptEvidence(ctx, change, false); err != nil || !ok {
 			return e.state, err
 		}
 		return e.run(ctx)
@@ -775,6 +824,38 @@ func (e *Engine) decideEvidence(ctx context.Context, state State, in Answer) (St
 	}
 	e.notify(ctx, "goal evidence revision started")
 	return e.planForApproval(ctx, []pending{{EventEditRequested, "Evidence edit requested", "", EditData{Edit: Edit{Target: EditEvidence, Text: text}}}}, "evidence change requested: "+text)
+}
+
+// acceptEvidence runs an accepted evidence change as an evidence revision
+// and approves the revised plan, reporting whether the goal may run on. The
+// user's own accept approves only a plan with exactly the accepted evidence;
+// a plan that departs from it waits for their review. An unattended goal
+// (auto) approves either and records why.
+func (e *Engine) acceptEvidence(ctx context.Context, change EvidenceChange, auto bool) (bool, error) {
+	edit := EditData{Edit: Edit{Target: EditEvidence, Text: AcceptedEvidenceText(change)}}
+	summary, reason := "Evidence change accepted", "the user accepted the planner's evidence change"
+	if auto {
+		edit.AutoAccepted = &change
+		summary, reason = "Evidence change accepted by --auto", "the unattended goal accepted the planner's evidence change"
+		e.notify(ctx, "goal accepted an evidence change without you (see /goal:report): "+Preview(change.Why, 160))
+	} else {
+		e.notify(ctx, "goal evidence change accepted; revising the plan")
+	}
+	state, err := e.planForApproval(ctx, []pending{{EventEditRequested, summary, "", edit}}, reason)
+	if err != nil || state.Stage != AwaitingApproval || state.Question != "" {
+		return false, err
+	}
+	approval := ApprovedData{}
+	if auto {
+		approval.Auto = "revised around the evidence change --auto accepted"
+	}
+	if !SameEvidenceChecks(state.Evidence.Items, change.Evidence) {
+		if !auto {
+			return false, nil
+		}
+		approval.Auto = "its evidence departs from the change --auto accepted; compare the evidence below"
+	}
+	return true, e.emit(EventApproved, "Accepted evidence change approved", "", approval)
 }
 
 func (e *Engine) escalate(failures []Failure) error {
@@ -867,7 +948,7 @@ func (e *Engine) record(event eventing.GoalEvent) error {
 // eventLabels name each event's step in timelines.
 var eventLabels = map[string]string{
 	EventCreated: "created", EventPlanCreated: "planning",
-	EventApproved: "approval", EventRunStarted: "running", EventTaskStarted: "task", EventTaskWorked: "task",
+	EventApproved: "approval", EventRunStarted: "running", EventBaselineChecked: "baseline", EventTaskStarted: "task", EventTaskWorked: "task",
 	EventTaskChecked: "task-check", EventVerificationStarted: "verify", EventVerificationFinished: "verification",
 	EventReviewed: "review", EventJudged: "judge", EventEscalated: "escalation", EventReplanned: "replanning",
 	EventPaused: "paused", EventAnswered: "answer", EventEditRequested: "edit", EventRetryRequested: "retry",

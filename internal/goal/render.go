@@ -30,6 +30,12 @@ func RenderMarkdown(state State, limits Limits, now time.Time) string {
 		if item.Check.WrittenBy != "" {
 			fmt.Fprintf(&b, "; created by: %s", item.Check.WrittenBy)
 		}
+		if item.Expect != "" {
+			fmt.Fprintf(&b, "; expect before the work: %s", item.Expect)
+		}
+		if item.Baseline != nil {
+			fmt.Fprintf(&b, "; before the work: %s", item.Baseline.Status)
+		}
 		b.WriteByte('\n')
 		for _, rel := range sortedKeys(item.Files) {
 			fmt.Fprintf(&b, "  - frozen: %s %s\n", rel, shortHash(item.Files[rel]))
@@ -97,6 +103,9 @@ func RenderMarkdown(state State, limits Limits, now time.Time) string {
 		for _, line := range state.Entries(section.kind, section.limit) {
 			fmt.Fprintf(&b, "- %s\n", line)
 		}
+	}
+	if report := DecisionReport(state); report != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.Replace(report, "### ", "# ", 1))
 	}
 	if state.Question != "" {
 		fmt.Fprintf(&b, "\n# Pending question\n%s\n", state.Question)
@@ -171,7 +180,11 @@ func TaskLog(task Task) string {
 func FormatEvidence(evidence Evidence) string {
 	var lines []string
 	for _, item := range evidence.Items {
-		lines = append(lines, fmt.Sprintf("%s: %s; covers: %s; gaps: %s", item.ID, item.Check.Label(), item.Covers, item.Gaps))
+		line := fmt.Sprintf("%s: %s; covers: %s; gaps: %s", item.ID, item.Check.Label(), item.Covers, item.Gaps)
+		if note := baselineNote(item); note != "" {
+			line += "; " + note
+		}
+		lines = append(lines, line)
 	}
 	for _, criterion := range evidence.Criteria {
 		lines = append(lines, "Criterion: "+criterion)
@@ -302,7 +315,7 @@ func humanCount(value int64) string {
 	return fmt.Sprintf("%d", value)
 }
 
-func sortedKeys(values map[string]string) []string {
+func sortedKeys[V any](values map[string]V) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)

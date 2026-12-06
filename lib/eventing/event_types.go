@@ -35,6 +35,7 @@ const (
 	GoalPlanCreated           = "Goal.PlanCreated"
 	GoalApproved              = "Goal.Approved"
 	GoalRunStarted            = "Goal.RunStarted"
+	GoalBaselineChecked       = "Goal.BaselineChecked"
 	GoalTaskStarted           = "Goal.TaskStarted"
 	GoalTaskCompleted         = "Goal.TaskCompleted"
 	GoalTaskChecked           = "Goal.TaskChecked"
@@ -73,7 +74,7 @@ const (
 
 var GoalEventTypes = []string{
 	GoalCreated, GoalDiscoveryCompleted, GoalPlanCreated, GoalApproved, GoalRunStarted,
-	GoalTaskStarted, GoalTaskCompleted, GoalTaskChecked, GoalVerificationStarted,
+	GoalBaselineChecked, GoalTaskStarted, GoalTaskCompleted, GoalTaskChecked, GoalVerificationStarted,
 	GoalVerificationCompleted, GoalReviewed, GoalJudged, GoalEscalated, GoalReplanCreated,
 	GoalPaused, GoalAnswered, GoalEditRequested, GoalRetryRequested, GoalInterrupted,
 	GoalCompleted, GoalStopped, GoalStalled, GoalBudgetExceeded,

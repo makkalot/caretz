@@ -17,12 +17,13 @@ func evidenceChangeGoal(t *testing.T, afterDecision ...Proposal) (*Engine, *fake
 	change := EvidenceChange{
 		Why:         "E1 runs the legacy suite, which the issue retires",
 		StillProves: "the new suite covers every criterion",
-		Evidence:    []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify", "--new"}}, Covers: "new suite", Status: "valid"}},
+		Evidence:    []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify", "--new"}}, Covers: "new suite", Status: "valid", Expect: ExpectPass}},
 	}
 	plans := append([]Proposal{onePlan("check-1"), {EvidenceChange: &change}}, afterDecision...)
 	roles := &fakeRoles{plans: plans, verdicts: []Verdict{done}}
+	// E1 passes before the work and fails at verification.
 	exec := &fakeExec{outcomes: map[string][]CheckOutcome{
-		Check{Argv: []string{"verify"}}.Key(): {{Status: CheckFailed, Reason: "exit 1: legacy suite"}},
+		Check{Argv: []string{"verify"}}.Key(): {{Status: CheckPassed, Reason: "exit 0"}, {Status: CheckFailed, Reason: "exit 1: legacy suite"}},
 	}}
 	engine, _, _ := newTestEngine(roles, exec)
 	state, err := engine.Step(context.Background(), start(true))
@@ -129,7 +130,7 @@ func TestEvidenceChangeLinesFlagWeakerEvidence(t *testing.T) {
 }
 
 func TestEvidenceChangeOnlyWhenEvidenceFails(t *testing.T) {
-	change := EvidenceChange{Why: "w", StillProves: "p", Evidence: []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify"}}, Status: "valid"}}}
+	change := EvidenceChange{Why: "w", StillProves: "p", Evidence: []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify"}}, Status: "valid", Expect: ExpectPass}}}
 	state := State{Evidence: Evidence{Items: []EvidenceItem{{ID: "E1", Check: Check{Argv: []string{"verify"}}}}}}
 	if err := ValidateEvidenceChange(context.Background(), acceptAllChecks{}, state, change); err == nil || !strings.Contains(err.Error(), "no evidence check is failing") {
 		t.Fatalf("change without failing evidence: %v", err)

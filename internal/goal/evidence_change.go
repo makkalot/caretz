@@ -80,6 +80,9 @@ func ValidateEvidenceChange(ctx context.Context, validator CheckValidator, state
 		if _, err := item.Check.Command(); err != nil {
 			return fmt.Errorf("evidence_change %s: %w", name, err)
 		}
+		if err := validateExpect("evidence_change "+name, item.Expect); err != nil {
+			return err
+		}
 		// A check task written after the user accepts may create it.
 		if item.Status == "missing" {
 			continue
@@ -129,6 +132,8 @@ func EvidenceChangeLines(current []EvidenceItem, proposed []EvidenceItem) []stri
 				line += " — WEAKER: " + warning
 			}
 			lines = append(lines, line)
+		case before.Expect != item.Expect:
+			lines = append(lines, fmt.Sprintf("~ changes how %s should end before the work: %s → %s", item.ID, DefaultString(before.Expect, "unset"), item.Expect))
 		case before.Covers != item.Covers:
 			lines = append(lines, fmt.Sprintf("~ rewords what %s covers: %s", item.ID, item.Covers))
 		}
@@ -188,12 +193,15 @@ func EvidenceChangeQuestion(state State, change EvidenceChange) string {
 // planner must return exactly the accepted evidence.
 func AcceptedEvidenceText(change EvidenceChange) string {
 	var b strings.Builder
-	b.WriteString("The user accepted the planner's evidence change. Return exactly this evidence, and add the check tasks that write any item with status \"missing\" (set its written_by).\n")
+	b.WriteString("The planner's evidence change was accepted. Return exactly this evidence, and add the check tasks that write any item with status \"missing\" (set its written_by).\n")
 	b.WriteString("Why: " + change.Why + "\n")
 	for _, item := range change.Evidence {
 		fmt.Fprintf(&b, "- %s `%s` covers: %s", item.ID, item.Check.Label(), item.Covers)
 		if item.Status != "" {
 			b.WriteString(" (status " + item.Status + ")")
+		}
+		if item.Expect != "" {
+			b.WriteString(" (expect " + item.Expect + ")")
 		}
 		b.WriteString("\n")
 	}

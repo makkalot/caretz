@@ -261,7 +261,7 @@ func PlanFromProposal(state State, proposal Proposal, mode EvidenceMode) (PlanDa
 						items[i].Check.WrittenBy = id
 					}
 				}
-				items[i].Files = nil
+				items[i].Files, items[i].Baseline = nil, nil
 			}
 			evidence.Items = items
 			if mode == EvidenceRevision || mode == EvidenceRetry {
@@ -458,6 +458,9 @@ func ValidatePlan(ctx context.Context, validator CheckValidator, state State, pl
 		if _, err := item.Check.Command(); err != nil {
 			return fmt.Errorf("evidence %s: %w", name, err)
 		}
+		if err := validateExpect("evidence "+name, item.Expect); err != nil {
+			return err
+		}
 		writer := strings.TrimSpace(item.Check.WrittenBy)
 		if writer == "self" {
 			return fmt.Errorf("evidence %s: written_by must name the check task that writes it", name)
@@ -478,6 +481,15 @@ func ValidatePlan(ctx context.Context, validator CheckValidator, state State, pl
 		if err := validator.Validate(ctx, item.Check); err != nil {
 			return fmt.Errorf("evidence %s `%s` cannot run (%v); if a check task writes it, set written_by", name, item.Check.Label(), err)
 		}
+	}
+	return nil
+}
+
+// validateExpect requires how evidence should end before any work, which the
+// harness checks before the first task.
+func validateExpect(label, expect string) error {
+	if expect != ExpectFail && expect != ExpectPass {
+		return fmt.Errorf("%s: expect must be %q (the check proves new behavior, so it fails before the work) or %q (it guards what already works)", label, ExpectFail, ExpectPass)
 	}
 	return nil
 }

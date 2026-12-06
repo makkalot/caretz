@@ -23,8 +23,14 @@ the exact commands it will use as evidence:
 ```text
 ### Evidence
 
-- **E1** `go test ./...` — export and filtering behave as specified
+- **E1** `go test ./report -run TestCSVExport` — export and filtering behave as specified _(fails before the work)_
+- **E2** `go test ./...` — nothing else breaks _(passes before the work)_
 ```
+
+Before any task runs, Caretz runs the evidence once to confirm it: E1 must fail
+(otherwise it can't show the export was added) and E2 must pass (otherwise the
+project was already broken). See
+[Evidence runs before the work](how-it-works.md#evidence-runs-before-the-work).
 
 Approve it, or ask for a change first:
 
@@ -34,7 +40,10 @@ Approve it, or ask for a change first:
 ```
 
 Use `/goal --yes Add a CSV export for the filtered report` to start without
-asking. Workers can't edit the evidence tests to make them pass.
+asking. Workers can't edit the evidence tests to make them pass. With
+`--auto`, the goal also accepts the planner's evidence changes and reports
+everything it decided without you when it ends; see
+[Run unattended](unattended.md).
 
 For a one-shot CLI run, the approval message includes the session ID. Reopen
 that session with `-s` and run the printed `/goal:approve` command.

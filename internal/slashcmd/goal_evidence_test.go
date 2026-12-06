@@ -19,21 +19,22 @@ func evidenceChangeSession(t *testing.T) *agent.AgentSession {
 	provider := &goalMockProvider{plan: func(call int, prompt string) string {
 		switch {
 		case call == 1:
-			return `{"plan_summary":"Implement it, then verify.","goal_criteria":["Goal works"],"evidence":[{"id":"E1","check":{"argv":["verify"]},"covers":"legacy suite","status":"valid"}],"ops":[{"op":"add","ref":"task","kind":"work","title":"task 1","next_action":"implement","validation":["works"],"check":{"shell":"true # task 1"}}]}`
+			return `{"plan_summary":"Implement it, then verify.","goal_criteria":["Goal works"],"evidence":[{"id":"E1","check":{"argv":["verify"]},"covers":"legacy suite","status":"valid","expect":"fail"}],"ops":[{"op":"add","ref":"task","kind":"work","title":"task 1","next_action":"implement","validation":["works"],"check":{"shell":"true # task 1"}}]}`
 		case strings.Contains(prompt, "accepted the planner's evidence change"):
-			return `{"plan_summary":"Verify with the new suite.","evidence":[{"id":"E1","check":{"argv":["verify","--new"]},"covers":"new suite","status":"valid"}],"ops":[{"op":"add","ref":"next","kind":"work","title":"task 2","next_action":"finish","validation":["works"],"check":{"shell":"true # task 2"}}]}`
+			return `{"plan_summary":"Verify with the new suite.","evidence":[{"id":"E1","check":{"argv":["verify","--new"]},"covers":"new suite","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"next","kind":"work","title":"task 2","next_action":"finish","validation":["works"],"check":{"shell":"true # task 2"}}]}`
 		case strings.Contains(prompt, "User answer: Keep the approved evidence"):
 			return `{"plan_summary":"Fix the legacy path.","ops":[{"op":"add","ref":"next","kind":"work","title":"task 2","next_action":"finish","validation":["works"],"check":{"shell":"true # task 2"}}]}`
 		}
-		return `{"evidence_change":{"why":"E1 runs the legacy suite, which the issue retires","still_proves":"the new suite covers every criterion","evidence":[{"id":"E1","check":{"argv":["verify","--new"]},"covers":"new suite","status":"valid"}]}}`
+		return `{"evidence_change":{"why":"E1 runs the legacy suite, which the issue retires","still_proves":"the new suite covers every criterion","evidence":[{"id":"E1","check":{"argv":["verify","--new"]},"covers":"new suite","status":"valid","expect":"pass"}]}}`
 	}}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	legacyRuns := 0
 	setGoalRunner(session, func(command string) (string, string, error) {
 		switch {
 		case command == "'verify'":
+			// It fails before the work and at the first verification.
 			legacyRuns++
-			if legacyRuns == 1 {
+			if legacyRuns <= 2 {
 				return "", "FAIL: legacy suite", fmt.Errorf("exit status 1")
 			}
 			return "ok", "", nil
@@ -77,6 +78,52 @@ func TestEvidenceChangeIsDecidedInThePicker(t *testing.T) {
 	state := mustLoadGoal(t, session)
 	if state.Stage != goal.Done || state.Evidence.Items[0].Check.Label() != "verify --new" {
 		t.Fatalf("stage %s, evidence %s, result %q", state.Stage, state.Evidence.Items[0].Check.Label(), result.Message)
+	}
+}
+
+func TestAutoGoalAcceptsEvidenceChangeAndReportsItToUserAndModel(t *testing.T) {
+	session := evidenceChangeSession(t)
+	defer closeGoalTestSession(t, session)
+	result := runGoalCommand(t, session, GoalCommand{}, "--auto ship it")
+	state := mustLoadGoal(t, session)
+	if result.ExitCode != 0 || state.Stage != goal.Done || state.Evidence.Items[0].Check.Label() != "verify --new" {
+		t.Fatalf("stage %s, evidence %s: %+v", state.Stage, state.Evidence.Items[0].Check.Label(), result)
+	}
+	for _, want := range []string{"Goal complete", "Decided without you: ", "(1 evidence change) — /goal:report", "### Decided without you (--auto)", "evidence: Accepted the planner's evidence change", "why: E1 runs the legacy suite", "~ changes E1: `verify` → `verify --new`"} {
+		if !strings.Contains(result.Message, want) {
+			t.Errorf("final message lacks %q:\n%s", want, result.Message)
+		}
+	}
+	report := runGoalCommand(t, session, GoalReportCommand{}, "")
+	tool, err := (goalIntegration{session: session}).report(context.Background(), goalToolCall("GoalReport", map[string]string{}))
+	if err != nil || tool != report.Message || !strings.Contains(tool, "**Evidence now vs. the first approved plan**") {
+		t.Fatalf("GoalReport = %q, %v; /goal:report = %q", tool, err, report.Message)
+	}
+	if status := runGoalCommand(t, session, GoalStatusCommand{}, ""); !strings.Contains(status.Message, "Decided without you: ") {
+		t.Fatalf("status lacks the summary: %q", status.Message)
+	}
+	for _, unattended := range []bool{false, true} {
+		prompt := goalPlanPrompt(goal.State{Unattended: unattended}, goal.EvidenceLocked, "replan", t.TempDir())
+		if strings.Contains(prompt, "No one is watching") != unattended {
+			t.Errorf("unattended %v: planner prompt rule wrong:\n%s", unattended, prompt)
+		}
+	}
+}
+
+func TestGoalApproveAutoRunsTheRestUnattended(t *testing.T) {
+	session := evidenceChangeSession(t)
+	defer closeGoalTestSession(t, session)
+	result := runGoalCommand(t, session, GoalCommand{}, "ship it")
+	if result.ExitCode != 3 || !strings.Contains(result.Message, "`/goal:approve --auto`") {
+		t.Fatalf("approval does not offer --auto: %+v", result)
+	}
+	if _, err := (GoalApproveCommand{}).Run(context.Background(), session, `--auto --edit "split it"`); err == nil || !strings.Contains(err.Error(), "review the edited plan first") {
+		t.Fatalf("--auto with --edit: %v", err)
+	}
+	result = runGoalCommand(t, session, GoalApproveCommand{}, "--auto")
+	state := mustLoadGoal(t, session)
+	if result.ExitCode != 0 || !state.Unattended || state.Evidence.Items[0].Check.Label() != "verify --new" || !strings.Contains(result.Message, "switched: You approved plan v1 and switched the goal to --auto") {
+		t.Fatalf("approve --auto: stage %s, unattended %v: %s", state.Stage, state.Unattended, result.Message)
 	}
 }
 
