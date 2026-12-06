@@ -76,8 +76,11 @@ current session keeps the memory it started with.
   remove or merge entries first.
 - A change that looks like a credential, such as an API key or a private key,
   is refused.
-- `--incognito` sessions read memory but never write it. Plan mode keeps the
-  `Memory` tool, since memory isn't part of the workspace.
+- `--incognito` sessions read memory but never write it.
+- In [plan mode](../cli/plan-mode.md) memory is read-only, like the
+  workspace: the `Memory` tool refuses changes, and the background review
+  waits. Switch back to build mode to save; the next review covers the turns
+  you spent planning.
 
 ### Background Review
 
