@@ -137,6 +137,34 @@ func TestCheckOpRefusesSecretsAndTags(t *testing.T) {
 	}
 }
 
+func TestCheckOpLimitsEntriesAndSections(t *testing.T) {
+	project := func(section, text string) libmemory.Op {
+		return libmemory.Op{Action: libmemory.ActionAdd, Target: libmemory.TargetProject, Section: section, Text: text}
+	}
+	refused := map[string]libmemory.Op{
+		"too long":              project("", strings.Repeat("é", MaxEntryChars+1)),
+		"topic heading":         project("aquabase-bg", "Has a 16GB GPU."),
+		"coding-only heading":   project("Build and test", "Use make test."),
+		"near miss":             project("gotchas", "HF pulls need HF_HUB_DISABLE_XET=1."),
+		"user entry in section": {Action: libmemory.ActionAdd, Target: libmemory.TargetUser, Section: "Facts", Text: "Prefers short answers."},
+	}
+	for name, op := range refused {
+		if err := CheckOp(op); !errors.Is(err, libmemory.ErrRejected) {
+			t.Fatalf("%s: CheckOp = %v, want ErrRejected", name, err)
+		}
+	}
+	for _, op := range []libmemory.Op{
+		project("", strings.Repeat("é", MaxEntryChars)),
+		project("In progress", "Switching llmctl to Qwen4."),
+		project(" Gotchas ", "HF pulls need HF_HUB_DISABLE_XET=1."),
+		{Action: libmemory.ActionRemove, Target: libmemory.TargetProject, Match: "Qwen4"},
+	} {
+		if err := CheckOp(op); err != nil {
+			t.Fatalf("CheckOp(%+v) = %v, want allowed", op, err)
+		}
+	}
+}
+
 // fakeStore records the ops it receives, standing in for any backend.
 type fakeStore struct {
 	scope  libmemory.Scope
@@ -200,11 +228,11 @@ func TestToolSendsOpsToTheStore(t *testing.T) {
 	scope := libmemory.Scope{Project: "p-1", Bot: "reviewer"}
 	call := memoryTool(t, store, scope)
 
-	out, err := call(`{"action":"add","target":"project","text":"Use make test.","section":"Build and test"}`)
+	out, err := call(`{"action":"add","target":"project","text":"Use make test.","section":"Facts"}`)
 	if err != nil || !strings.Contains(out, "Saved to project memory") {
 		t.Fatalf("out = %q, err = %v", out, err)
 	}
-	want := libmemory.Op{Action: libmemory.ActionAdd, Target: libmemory.TargetProject, Text: "Use make test.", Section: "Build and test"}
+	want := libmemory.Op{Action: libmemory.ActionAdd, Target: libmemory.TargetProject, Text: "Use make test.", Section: "Facts"}
 	if store.scope != scope || len(store.ops) != 1 || store.ops[0] != want {
 		t.Fatalf("store got scope %+v ops %+v", store.scope, store.ops)
 	}

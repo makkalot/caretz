@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"syscall"
@@ -15,9 +16,11 @@ import (
 	"github.com/makkalot/caretz/lib/types"
 )
 
-// fakeModel answers every review with reply, or fails with err.
+// fakeModel answers with replies in order and then with reply, or fails
+// with err.
 type fakeModel struct {
 	name, url, reply string
+	replies          []string
 	err              error
 	requests         []string
 	started          chan struct{}
@@ -27,6 +30,11 @@ func (m *fakeModel) Chat(_ string, messages []llm.Message, _ []llm.ToolDefinitio
 	m.requests = append(m.requests, messages[len(messages)-1].Content)
 	if m.err != nil {
 		return llm.Response{}, m.err
+	}
+	if len(m.replies) > 0 {
+		reply := m.replies[0]
+		m.replies = m.replies[1:]
+		return llm.Response{Content: reply}, nil
 	}
 	return llm.Response{Content: m.reply}, nil
 }
@@ -188,20 +196,83 @@ func TestReviewSkipsBadOpsAndKeepsGoodOnes(t *testing.T) {
 	reply := "```json\n" + `{"ops":[
 		{"action":"remove","target":"project","match":"missing"},
 		{"action":"add","target":"project","text":"token: ghp_abcdefghijklmnopqrstuvwxyz0123456789"},
-		{"action":"add","target":"project","section":"Build and test","text":"Run make verify."}
+		{"action":"add","target":"project","section":"Facts","text":"Run make verify."}
 	]}` + "\n```"
-	host := &fakeHost{models: map[string]*fakeModel{"": {name: "session", reply: reply}}}
+	session := &fakeModel{name: "session", replies: []string{reply}, reply: `{"ops":[]}`}
+	host := &fakeHost{models: map[string]*fakeModel{"": session}}
 	store := &memStore{}
 	r := newReviewer(host, store, ReviewConfig{})
 	host.turn("we use make verify now", "Noted")
 	r.reviewIfDue(context.Background(), 1)
 
-	if len(store.ops) != 1 || store.ops[0].Text != "Run make verify." || store.ops[0].Section != "Build and test" {
+	if len(store.ops) != 1 || store.ops[0].Text != "Run make verify." || store.ops[0].Section != "Facts" {
 		t.Fatalf("ops = %+v", store.ops)
 	}
 	reviews := host.reviews()
 	if len(reviews) != 1 || len(reviews[0].Rejected) != 2 || len(reviews[0].Applied) != 1 {
 		t.Fatalf("reviews = %+v", reviews)
+	}
+	if len(session.requests) != 2 || !strings.Contains(session.requests[1], `remove project "missing"`) || !strings.Contains(session.requests[1], "never save secrets") {
+		t.Fatalf("the refused ops should be sent back once with their reasons:\n%v", session.requests)
+	}
+}
+
+// limitedStore is a memStore with size limits and a refusal of any add
+// over 20 characters, like a full file.
+type limitedStore struct{ memStore }
+
+func (s *limitedStore) Limits(libmemory.Scope) (int, int) { return 100, 200 }
+func (s *limitedStore) Apply(ctx context.Context, scope libmemory.Scope, ops []libmemory.Op) error {
+	for _, op := range ops {
+		if op.Action == libmemory.ActionAdd && len(op.Text) > 20 {
+			return errors.Join(libmemory.ErrRejected, errors.New("project memory would be over its limit"))
+		}
+	}
+	return s.memStore.Apply(ctx, scope, ops)
+}
+
+func TestReviewRetriesOnceWithTheRefusalAndMemorySize(t *testing.T) {
+	session := &fakeModel{name: "session", replies: []string{
+		`{"ops":[{"action":"add","target":"project","section":"aquabase-bg","text":"GPU is 16GB."},{"action":"add","target":"project","section":"Gotchas","text":"HF pulls hit 429 without a token; set HF_HUB_DISABLE_XET=1."}]}`,
+		`{"ops":[{"action":"add","target":"project","section":"Facts","text":"aquabase-bg: 16GB."},{"action":"add","target":"project","text":"still far too long for this store"}]}`,
+	}, reply: `{"ops":[{"action":"add","target":"project","text":"third try"}]}`}
+	host := &fakeHost{models: map[string]*fakeModel{"": session}}
+	store := &limitedStore{memStore{recall: libmemory.Recall{Project: strings.Repeat("x", 170)}}}
+	r := newReviewer(host, store, ReviewConfig{})
+	host.turn("the box has a 16GB GPU", "Noted")
+	r.reviewIfDue(context.Background(), 1)
+
+	if len(session.requests) != 2 {
+		t.Fatalf("requests = %d, want the review and one retry", len(session.requests))
+	}
+	if !strings.Contains(session.requests[0], "project: 170 of 200 characters (85%)") {
+		t.Fatalf("review request lacks the memory size:\n%s", session.requests[0])
+	}
+	retry := session.requests[1]
+	for _, want := range []string{`section must be one of`, `"aquabase-bg"`, "over its limit", "<memory_size>"} {
+		if !strings.Contains(retry, want) {
+			t.Fatalf("retry request lacks %q:\n%s", want, retry)
+		}
+	}
+	if len(store.ops) != 1 || store.ops[0].Text != "aquabase-bg: 16GB." {
+		t.Fatalf("ops = %+v", store.ops)
+	}
+	if reviews := host.reviews(); len(reviews) != 1 || len(reviews[0].Applied) != 1 || len(reviews[0].Rejected) != 3 {
+		t.Fatalf("reviews = %+v", reviews)
+	}
+}
+
+func TestReviewDoesNotRetryWhenEverythingApplies(t *testing.T) {
+	session := &fakeModel{name: "session", reply: `{"ops":[{"action":"add","target":"user","text":"Prefers short answers."}]}`}
+	host := &fakeHost{models: map[string]*fakeModel{"": session}}
+	r := newReviewer(host, &memStore{}, ReviewConfig{})
+	host.turn("keep it short", "OK")
+	r.reviewIfDue(context.Background(), 1)
+	if len(session.requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(session.requests))
+	}
+	if strings.Contains(session.requests[0], "<memory_size>") {
+		t.Fatal("a store without limits has no memory size to show")
 	}
 }
 

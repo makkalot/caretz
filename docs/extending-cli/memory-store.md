@@ -53,8 +53,10 @@ Memory is still off until config or `--memory` turns it on.
 
 Caretz decides when memory is on, works out each session's `memory.Scope`,
 wraps the recalled text in the prompt, and refuses any change that holds a
-credential before it reaches your store. Your store decides the format, the
-limits, and how concurrent writers stay safe.
+credential, runs over 400 characters, or names a section other than `Facts`,
+`Gotchas`, `Decisions` or `In progress` before it reaches your store. Your
+store decides the format, the size limits, and how concurrent writers stay
+safe.
 
 - `Scope.Project` is the same for every worktree of a repository. `Scope.Bot`
   names a [peer bot](../peers.md), whose memory must stay apart from the
@@ -66,3 +68,6 @@ limits, and how concurrent writers stay safe.
 - Implement `memory.Files` if memory lives in files a person can open. Then
   `caretz memory path` and `edit` work, and the folders `ProtectedRoots`
   returns are hidden from the assistant's file tools and sandboxed commands.
+- Implement `memory.Limits` if your store caps memory size. The background
+  review then sees how full memory is and merges entries before an add is
+  refused.

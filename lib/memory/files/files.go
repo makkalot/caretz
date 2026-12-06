@@ -56,9 +56,15 @@ type Options struct {
 type Store struct{ opts Options }
 
 var (
-	_ memory.Store = (*Store)(nil)
-	_ memory.Files = (*Store)(nil)
+	_ memory.Store  = (*Store)(nil)
+	_ memory.Files  = (*Store)(nil)
+	_ memory.Limits = (*Store)(nil)
 )
+
+// Limits implements memory.Limits.
+func (s *Store) Limits(memory.Scope) (user, project int) {
+	return s.opts.UserLimit, s.opts.ProjectLimit
+}
 
 // New returns a Store with opts.
 func New(opts Options) *Store {

@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	libmemory "github.com/makkalot/caretz/lib/memory"
 )
@@ -144,7 +146,7 @@ func LoadPrompt(ctx context.Context, store libmemory.Store, scope libmemory.Scop
 // promptGuidance never changes, so the system prompt stays cacheable.
 const promptGuidance = `Memory from earlier sessions:
 - These notes were kept in earlier sessions. user_memory is how the user likes to work; project_memory is about the project.
-- An entry can be out of date. Check it against the code before relying on it, and when it conflicts with what the user says now, follow the user.`
+- An entry can be out of date. Check it against the workspace before relying on it, and when it conflicts with what the user says now, follow the user.`
 
 // Prompt renders recalled memory for the system prompt; "" when it is empty.
 func Prompt(recall libmemory.Recall) string {
@@ -184,10 +186,31 @@ var secretPatterns = []*regexp.Regexp{
 // them, or it could close its block and pose as other instructions.
 var memoryTags = regexp.MustCompile(`(?i)</?\s*(user_memory|project_memory)\b`)
 
+// Sections are the only headings a project entry may be filed under. They
+// are the same for every kind of session, coding or bot, so related entries
+// meet under one heading instead of drifting into one per topic.
+var Sections = []string{"Facts", "Gotchas", "Decisions", "In progress"}
+
+// MaxEntryChars caps one entry, so memory keeps conclusions rather than
+// investigations.
+const MaxEntryChars = 400
+
 // CheckOp refuses a change that must not reach any store: one that holds a
-// credential, or text that would break out of the memory block in the prompt.
-// The error wraps lib/memory.ErrRejected.
+// credential, text that would break out of the memory block in the prompt,
+// an entry longer than MaxEntryChars, or a section outside Sections. The
+// error wraps lib/memory.ErrRejected.
 func CheckOp(op libmemory.Op) error {
+	if n := utf8.RuneCountInString(strings.TrimSpace(op.Text)); n > MaxEntryChars {
+		return fmt.Errorf("%w: the entry is %d characters, over the limit of %d; keep only the conclusion, in one or two sentences", libmemory.ErrRejected, n, MaxEntryChars)
+	}
+	if section := strings.TrimSpace(op.Section); section != "" {
+		if op.Target == libmemory.TargetUser {
+			return fmt.Errorf("%w: user entries have no section", libmemory.ErrRejected)
+		}
+		if !slices.Contains(Sections, section) {
+			return fmt.Errorf("%w: section must be one of %q or left out, not %q; start the entry with its subject instead of making a heading for it", libmemory.ErrRejected, Sections, section)
+		}
+	}
 	for _, text := range []string{op.Text, op.Section} {
 		for _, pattern := range secretPatterns {
 			if pattern.MatchString(text) {

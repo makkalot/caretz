@@ -36,17 +36,25 @@ turn memory off but not on, so a repository you clone can't switch it on.
 Each project has two Markdown files:
 
 - `user.md`: how you like to work in this project.
-- `memory.md`: facts about the project, such as how to run tests, decisions,
-  and work in progress.
+- `memory.md`: what a later session needs to know about the work here, under
+  four sections: `Facts` (how things are set up and done), `Gotchas` (what
+  cost time, with the fix), `Decisions` (a choice and its reason), and
+  `In progress` (unfinished work, removed once it's done).
 
-Each memory is one bullet, ending with the date it was written:
+The same sections serve a coding session, a homelab session, and a
+[peer bot](../peers.md). Each memory is one bullet that starts with its
+subject and ends with the date it was written:
 
 ```text
 # Project memory
 
-## Build and test
+## Facts
 
 - Sandbox changes need both make test-sandbox-darwin and make test-sandbox-linux. (2026-12-03)
+
+## Gotchas
+
+- aquabase-bg: anonymous Hugging Face pulls hit 429; set HF_HUB_DISABLE_XET=1. (2026-12-05)
 
 ## Decisions
 
@@ -60,8 +68,9 @@ it.
 ## How Memory Gets Written
 
 The assistant saves what will matter later with its `Memory` tool: a
-preference you state, how to build or test, a decision and its reason. You can
-also ask directly:
+preference you state, how a recurring task is done, a decision and its reason.
+It keeps the conclusion, not the investigation that led to it. You can also
+ask directly:
 
 ```text
 Remember that sandbox changes need the Linux tests too.
@@ -74,6 +83,8 @@ current session keeps the memory it started with.
 - Each file has a limit, 2,000 characters for `user.md` and 6,000 for
   `memory.md`. A change that goes over it is refused, and the assistant must
   remove or merge entries first.
+- An entry over 400 characters, or a section other than the four above, is
+  refused. `user.md` entries have no section.
 - A change that looks like a credential, such as an API key or a private key,
   is refused.
 - `--incognito` sessions read memory but never write it.
@@ -95,7 +106,13 @@ session. A one-shot `caretz -p` run reviews its turn before it exits.
 
 It reads only your messages and the assistant's replies, never tool output, so
 text in a file or web page can't write itself into memory. Its changes pass
-the same limits and secret checks as the tool's.
+the same limits and secret checks as the tool's. It sees how full each file
+is, so it merges entries before memory fills up, and a change that is refused
+goes back to it once with the reason.
+
+The review keeps one entry per subject. When the conversation settles on
+something that contradicts an entry, including something the assistant got
+wrong earlier, it replaces the old entry rather than adding a second one.
 
 The review uses the session's model unless you pick another, such as a cheap
 local one:

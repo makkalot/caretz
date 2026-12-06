@@ -54,7 +54,7 @@ const (
 type Op struct {
 	Action Action
 	Target Target
-	// Section groups entries, such as "Build and test". A store may ignore it.
+	// Section groups entries, such as "Gotchas". A store may ignore it.
 	Section string
 	// Text is the new entry for add and replace.
 	Text string
@@ -94,4 +94,12 @@ type Files interface {
 	// ProtectedRoots are folders the agent's file tools and sandboxed
 	// commands must not reach, so memory changes only through the store.
 	ProtectedRoots() []string
+}
+
+// Limits is implemented by stores that cap the size of memory, so the
+// background review can see how full it is and merge entries before an add
+// is refused.
+type Limits interface {
+	// Limits returns the user and project caps for scope, in characters.
+	Limits(scope Scope) (user, project int)
 }

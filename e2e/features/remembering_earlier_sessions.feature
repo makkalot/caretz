@@ -134,14 +134,14 @@ Feature: Remembering earlier sessions
       """
     And the assistant uses the "Memory" tool with:
       """
-      {"action":"add","target":"project","section":"Build and test","text":"Sandbox changes need make test-sandbox-linux too."}
+      {"action":"add","target":"project","section":"Facts","text":"Sandbox changes need make test-sandbox-linux too."}
       """
     And the assistant replies "I'll remember that"
     And the assistant replies "Done"
     When I ask caretz "remember that sandbox changes need the Linux tests too" with --memory
     And I ask caretz "fix the sandbox bug" with --memory
     Then caretz finishes successfully
-    And the file "../config-root/memory/memory.md" contains "## Build and test\n\n- Sandbox changes need make test-sandbox-linux too. ("
+    And the file "../config-root/memory/memory.md" contains "## Facts\n\n- Sandbox changes need make test-sandbox-linux too. ("
     And the system prompt in the last request contains "Sandbox changes need make test-sandbox-linux too."
 
   # Test: TestMemoryToolOnlyWhenMemoryIsOn (e2e/memory_test.go)
@@ -202,6 +202,44 @@ Feature: Remembering earlier sessions
     When I ask caretz "remember the staging key" with --memory
     Then caretz finishes successfully
     And what the assistant saw from the "Memory" tool contains "never save secrets to memory"
+    And the file "../config-root/memory/memory.md" does not exist
+
+  # Test: TestMemoryToolKeepsToFixedSections (e2e/memory_test.go)
+  Scenario: caretz files project notes under a few fixed sections, not a heading per topic
+    Facts, Gotchas, Decisions and In progress suit a coding session and a bot alike, and keep notes on one subject together where a duplicate is easy to spot.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","section":"aquabase-bg","text":"aquabase-bg has a 16GB GPU."}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","section":"Facts","text":"aquabase-bg has a 16GB GPU."}
+      """
+    And the assistant replies "Noted"
+    When I ask caretz "remember the box has a 16GB GPU" with --memory
+    Then caretz finishes successfully
+    And the tool result for "topic" in request 2 contains "section must be one of"
+    And the file "../config-root/memory/memory.md" contains "## Facts\n\n- aquabase-bg has a 16GB GPU. ("
+    And the file "../config-root/memory/memory.md" does not contain "## aquabase-bg"
+
+  # Test: TestMemoryToolRefusesLongEntries (e2e/memory_test.go)
+  Scenario: caretz keeps the conclusion, not the whole investigation
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","section":"Gotchas","text":"Measured again with another flag and it still ran out of memory. Measured again with another flag and it still ran out of memory. Measured again with another flag and it still ran out of memory. Measured again with another flag and it still ran out of memory. Measured again with another flag and it still ran out of memory. Measured again with another flag and it still ran out of memory. Measured again with another flag and it still ran out of memory. "}
+      """
+    And the assistant replies "I'll keep it shorter"
+    When I ask caretz "remember what we found about the out-of-memory errors" with --memory
+    Then caretz finishes successfully
+    And what the assistant saw from the "Memory" tool contains "keep only the conclusion"
     And the file "../config-root/memory/memory.md" does not exist
 
   # Test: TestMemoryToolUpdatesAnEntry (e2e/memory_test.go)
@@ -265,6 +303,29 @@ Feature: Remembering earlier sessions
     And caretz contacted the assistant 2 times
     And the file "../config-root/memory/user.md" contains "- Prefers short answers. ("
     And the user message in the last request contains "User: please keep your answers short"
+
+  # Test: TestMemoryReviewGetsOneRetry (e2e/memory_test.go)
+  Scenario: a review whose change is refused gets one chance to fix it
+    The review sees how full memory is, and a refused change goes back to it with the reason, so a fact isn't lost to a wrong heading or a full file.
+    Given a file "../config-root/memory/memory.md" containing:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}
+      """
+    And the assistant replies "The GPU is 16GB."
+    And the assistant replies "{\"ops\": [{\"action\": \"add\", \"target\": \"project\", \"section\": \"aquabase-bg\", \"text\": \"aquabase-bg has a 16GB GPU.\"}]}"
+    And the assistant replies "{\"ops\": [{\"action\": \"add\", \"target\": \"project\", \"section\": \"Facts\", \"text\": \"aquabase-bg has a 16GB GPU.\"}]}"
+    When I ask caretz "how much VRAM does aquabase-bg have?"
+    Then caretz finishes successfully
+    And caretz contacted the assistant 3 times
+    And the user message in request 2 contains "project: 80 of 6000 characters"
+    And the user message in the last request contains "section must be one of"
+    And the file "../config-root/memory/memory.md" contains "## Facts\n\n- aquabase-bg has a 16GB GPU. ("
 
   # Test: TestMemoryReviewDoesNotHoldUpQuitting (e2e/memory_test.go)
   Scenario: quitting an interactive session doesn't wait for the background review

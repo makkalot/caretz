@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/makkalot/caretz/e2e/story"
@@ -107,7 +108,7 @@ func TestMemoryToolSavesForLaterSessions(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz saves what it learns, and the next session starts with it")
 	s.Given().
 		Config(noReview).
-		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Build and test","text":"Sandbox changes need make test-sandbox-linux too."}`)).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Facts","text":"Sandbox changes need make test-sandbox-linux too."}`)).
 		Model(story.Replies("I'll remember that")).
 		Model(story.Replies("Done"))
 	s.When().
@@ -115,7 +116,7 @@ func TestMemoryToolSavesForLaterSessions(t *testing.T) {
 		Ask("fix the sandbox bug", "--memory")
 	s.Then().
 		Succeeds().
-		File("../config-root/memory/memory.md", story.Contains("## Build and test\n\n- Sandbox changes need make test-sandbox-linux too. (")).
+		File("../config-root/memory/memory.md", story.Contains("## Facts\n\n- Sandbox changes need make test-sandbox-linux too. (")).
 		LastRequest().System(story.Contains("Sandbox changes need make test-sandbox-linux too."))
 }
 
@@ -168,6 +169,35 @@ func TestMemoryToolRefusesSecrets(t *testing.T) {
 		Missing("../config-root/memory/memory.md")
 }
 
+func TestMemoryToolKeepsToFixedSections(t *testing.T) {
+	s := memoryFeature.Scenario(t, "caretz files project notes under a few fixed sections, not a heading per topic")
+	s.Describe("Facts, Gotchas, Decisions and In progress suit a coding session and a bot alike, and keep notes on one subject together where a duplicate is easy to spot.")
+	s.Given().
+		Config(noReview).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"aquabase-bg","text":"aquabase-bg has a 16GB GPU."}`).ID("topic")).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Facts","text":"aquabase-bg has a 16GB GPU."}`)).
+		Model(story.Replies("Noted"))
+	s.When().Ask("remember the box has a 16GB GPU", "--memory")
+	s.Then().
+		Succeeds().
+		Request(2).ToolResult("topic", story.Contains("section must be one of")).
+		File("../config-root/memory/memory.md", story.Contains("## Facts\n\n- aquabase-bg has a 16GB GPU. (")).
+		File("../config-root/memory/memory.md", story.Not(story.Contains("## aquabase-bg")))
+}
+
+func TestMemoryToolRefusesLongEntries(t *testing.T) {
+	s := memoryFeature.Scenario(t, "caretz keeps the conclusion, not the whole investigation")
+	s.Given().
+		Config(noReview).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Gotchas","text":"`+strings.Repeat("Measured again with another flag and it still ran out of memory. ", 7)+`"}`)).
+		Model(story.Replies("I'll keep it shorter"))
+	s.When().Ask("remember what we found about the out-of-memory errors", "--memory")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("keep only the conclusion")).
+		Missing("../config-root/memory/memory.md")
+}
+
 func TestMemoryToolUpdatesAnEntry(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz replaces an outdated entry instead of adding another")
 	s.Given().
@@ -209,6 +239,24 @@ func TestMemoryReviewSavesWhatTheSessionMissed(t *testing.T) {
 		RequestCount(2).
 		File("../config-root/memory/user.md", story.Contains("- Prefers short answers. (")).
 		LastRequest().User(story.Contains("User: please keep your answers short"))
+}
+
+func TestMemoryReviewGetsOneRetry(t *testing.T) {
+	s := memoryFeature.Scenario(t, "a review whose change is refused gets one chance to fix it")
+	s.Describe("The review sees how full memory is, and a refused change goes back to it with the reason, so a fact isn't lost to a wrong heading or a full file.")
+	s.Given().
+		File("../config-root/memory/memory.md", projectMemory).
+		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}`).
+		Model(story.Replies("The GPU is 16GB.")).
+		Model(story.Replies(`{"ops": [{"action": "add", "target": "project", "section": "aquabase-bg", "text": "aquabase-bg has a 16GB GPU."}]}`)).
+		Model(story.Replies(`{"ops": [{"action": "add", "target": "project", "section": "Facts", "text": "aquabase-bg has a 16GB GPU."}]}`))
+	s.When().Ask("how much VRAM does aquabase-bg have?")
+	s.Then().
+		Succeeds().
+		RequestCount(3).
+		Request(2).User(story.Contains("project: 80 of 6000 characters")).
+		LastRequest().User(story.Contains("section must be one of")).
+		File("../config-root/memory/memory.md", story.Contains("## Facts\n\n- aquabase-bg has a 16GB GPU. ("))
 }
 
 func TestMemoryReviewDoesNotHoldUpQuitting(t *testing.T) {
