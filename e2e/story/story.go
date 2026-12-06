@@ -462,6 +462,15 @@ func (w *When) Type(line string, flags ...string) *When {
 	return w
 }
 
+// ResumeAndType reopens the interactive session the previous Type saved, as
+// `caretz -s <id>` does, and types line.
+func (w *When) ResumeAndType(line string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I resume that session and type %q", line), nil)
+	w.s.Res = w.s.Env.RunWithInput(line+"\n", "-s", w.s.lastSessionOf("tui"))
+	return w
+}
+
 // Messages is the assistant sending content to the peer bot named bot with
 // SendMessage.
 func Messages(bot, content string) Part {
@@ -625,6 +634,15 @@ func (w *When) Run(args ...string) *When {
 	w.s.t.Helper()
 	w.s.record(phaseWhen, "I run `caretz "+shellJoin(args)+"`", nil)
 	w.s.Res = w.s.Env.Run(w.s.expandAll(args)...)
+	return w
+}
+
+// Subcommand runs a caretz subcommand that takes no model flags, such as
+// `memory show`, with the harness's workspace and config root after args.
+func (w *When) Subcommand(args ...string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, "I run `caretz "+shellJoin(args)+"`", nil)
+	w.s.Res = w.s.Env.RunSubcommand(w.s.expandAll(args)...)
 	return w
 }
 

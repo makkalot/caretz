@@ -13,11 +13,13 @@ import (
 	"time"
 
 	caretz "github.com/makkalot/caretz"
+	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/chatgptauth"
 	"github.com/makkalot/caretz/internal/clicmd"
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/loopguard"
+	"github.com/makkalot/caretz/internal/memory"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/peers"
 	"github.com/makkalot/caretz/internal/sandbox"
@@ -28,6 +30,8 @@ import (
 	"github.com/makkalot/caretz/internal/subagents"
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/llm"
+	libmemory "github.com/makkalot/caretz/lib/memory"
+	"github.com/makkalot/caretz/lib/memory/files"
 	libruntime "github.com/makkalot/caretz/lib/runtime"
 )
 
@@ -55,11 +59,17 @@ type Runtime struct {
 	PlanMode           bool
 	DisableTasks       bool
 	DisableCurrentDate bool
-	LoopGuard          loopguard.Config
-	StartupResources   startupResources
-	Profile            config.Profile
-	Client             *caretz.Client
-	PermissionTimeout  time.Duration
+	MemoryEnabled      bool
+	MemoryStore        libmemory.Store
+	// MemoryReviewOnClose has closing a session wait for the memory review
+	// and review the turns left. One-shot runs set it; the TUI and ACP close
+	// at once and leave those turns for when the session is resumed.
+	MemoryReviewOnClose bool
+	LoopGuard           loopguard.Config
+	StartupResources    startupResources
+	Profile             config.Profile
+	Client              *caretz.Client
+	PermissionTimeout   time.Duration
 
 	// Model rule enforcement for this workspace.
 	NoticeWriter io.Writer
@@ -97,7 +107,10 @@ type Options struct {
 	// write. An embedder hosting several workspaces lists the other
 	// workspaces' config roots here.
 	HiddenPaths []string
-	BuildInfo   BuildInfo
+	// Memory replaces the default Markdown memory store. Memory still has to
+	// be turned on in config or with --memory.
+	Memory    libmemory.Store
+	BuildInfo BuildInfo
 }
 
 type BuildInfo struct {
@@ -248,6 +261,10 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 	if err := session.AgentSession().InstallIntegration(schedules.NewIntegrationWithDefaults(scheduleDefaults(rt.FileConfig.Operational().Schedules))); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("failed to restore schedules: %w", err)
+	}
+	if err := rt.installMemory(session.AgentSession(), workspace, ""); err != nil {
+		_ = session.Close()
+		return nil, err
 	}
 	return session, nil
 }
@@ -432,8 +449,22 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(skillDirs, agentsDirs)...)
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, agentsDirs...)
-	// The peer run directory holds the message signing key and spools.
+	memoryEnabled, err := resolveMemoryEnabled(profile.Memory, baseFlags)
+	if err != nil {
+		output.Errorf(stderr, "%v", err)
+		return nil, 2
+	}
+	memoryStore := opts.Memory
+	if memoryStore == nil {
+		memoryStore = defaultMemoryStore(homeConfigPath, configRoot, configRootSupplied)
+	}
+	// The peer run directory holds the message signing key and spools. Memory
+	// files are hidden even when memory is off, so the agent never edits them
+	// behind the user's back.
 	sandboxSettings.HiddenPaths = []string{homeConfigPath, projectConfigPath, config.CredentialsPath(homeConfigPath), peers.RunRoot(configRoot)}
+	if fileStore, ok := memoryStore.(libmemory.Files); ok {
+		sandboxSettings.HiddenPaths = append(sandboxSettings.HiddenPaths, fileStore.ProtectedRoots()...)
+	}
 	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, extraHiddenPaths...)
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)
 	disableCurrentDate := profile.CurrentDate != nil && !*profile.CurrentDate
@@ -565,6 +596,13 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if strings.TrimSpace(agentInstructions) != "" {
 		startupResources.Context = append(startupResources.Context, "AGENTS.md")
 	}
+	memoryPrompt, err := loadMemoryPrompt(ctx, memoryEnabled, memoryStore, memory.Scope(cwd, ""))
+	if err != nil {
+		output.Warnf(stderr, "memory could not be loaded: %v", err)
+	}
+	if memoryPrompt != "" {
+		startupResources.Context = append(startupResources.Context, "memory")
+	}
 	for _, skill := range discoveredSkills {
 		startupResources.Skills = append(startupResources.Skills, skill.Name)
 	}
@@ -591,6 +629,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Skills:            discoveredSkills,
 		CWD:               cwd,
 		AgentInstructions: agentInstructions,
+		Memory:            memoryPrompt,
 		Tools:             registry.ToolDefinitions(),
 	})
 	logger.Info("%s", startupSummary(startupSummaryInput{
@@ -700,6 +739,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		PlanMode:           baseFlags.PlanMode,
 		DisableTasks:       disableTasks,
 		DisableCurrentDate: disableCurrentDate,
+		MemoryEnabled:      memoryEnabled,
+		MemoryStore:        memoryStore,
 		LoopGuard:          loopGuard,
 		StartupResources:   startupResources,
 		Profile:            profile,
@@ -714,6 +755,99 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		EndpointOverrideSource: endpointSource,
 		ExplicitModelSource:    explicitModelSource,
 	}, 0
+}
+
+// defaultMemoryStore keeps memory in Markdown files: one set per project
+// under ~/.config/caretz/memory, or a single set in <config-root>/memory when
+// the config root was given explicitly, since such a root already belongs to
+// one deployment.
+func defaultMemoryStore(homeConfigPath, configRoot string, configRootSupplied bool) *files.Store {
+	if configRootSupplied {
+		return files.New(files.Options{Root: filepath.Join(configRoot, "memory")})
+	}
+	return files.New(files.Options{Root: filepath.Join(filepath.Dir(homeConfigPath), "memory"), PerProject: true})
+}
+
+// loadMemoryPrompt renders scope's memory for the system prompt; "" when
+// memory is off or empty.
+func loadMemoryPrompt(ctx context.Context, enabled bool, store libmemory.Store, scope libmemory.Scope) (string, error) {
+	if !enabled {
+		return "", nil
+	}
+	return memory.LoadPrompt(ctx, store, scope)
+}
+
+// memoryPrompt renders the memory of a session in workspace, for the peer
+// bot called bot or the project; failures are logged and leave it out.
+func (rt *Runtime) memoryPrompt(workspace, bot string) string {
+	prompt, err := loadMemoryPrompt(rt.Ctx, rt.MemoryEnabled, rt.MemoryStore, memory.Scope(workspace, bot))
+	if err != nil {
+		rt.Logger.Warn("memory could not be loaded: %v", err)
+	}
+	return prompt
+}
+
+// memoryReviewConfig resolves the profile's memory.review block; nil turns
+// the background review off.
+func memoryReviewConfig(cfg config.Memory) *memory.ReviewConfig {
+	review := cfg.Review
+	if review != nil && review.Enabled != nil && !*review.Enabled {
+		return nil
+	}
+	out := &memory.ReviewConfig{}
+	if review == nil {
+		return out
+	}
+	if review.Every != nil {
+		out.Every = *review.Every
+	}
+	out.Timeout = review.Timeout.Duration
+	if ref := strings.TrimSpace(review.Model); ref != "" {
+		out.Models = append(out.Models, memory.ReviewModel{Ref: ref, Reasoning: strings.TrimSpace(review.Reasoning)})
+	}
+	if review.Fallback != nil && strings.TrimSpace(review.Fallback.Model) != "" {
+		out.Models = append(out.Models, memory.ReviewModel{Ref: strings.TrimSpace(review.Fallback.Model), Reasoning: strings.TrimSpace(review.Fallback.Reasoning)})
+	}
+	return out
+}
+
+// memoryIntegration gives a session in workspace the Memory tool and the
+// background review, writing to the peer bot's memory or, with bot empty,
+// the project's. It returns nil when memory is off, and in incognito, which
+// writes nothing to disk.
+func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory {
+	if !rt.MemoryEnabled || rt.Incognito || rt.MemoryStore == nil {
+		return nil
+	}
+	review := memoryReviewConfig(rt.Profile.Memory)
+	if review != nil {
+		review.ReviewOnClose = rt.MemoryReviewOnClose
+	}
+	return memory.NewIntegration(rt.MemoryStore, memory.Scope(workspace, bot), memory.IntegrationOptions{
+		Review: review,
+		Logf:   rt.Logger.Warn,
+	})
+}
+
+// installMemory installs memory on session when it is on. The review's
+// models are checked first, so an unknown or blocked model fails at startup
+// instead of at the first review.
+func (rt *Runtime) installMemory(session *agent.AgentSession, workspace, bot string) error {
+	factory := rt.memoryIntegration(workspace, bot)
+	if factory == nil {
+		return nil
+	}
+	if review := memoryReviewConfig(rt.Profile.Memory); review != nil {
+		for _, m := range review.Models {
+			if err := session.ValidateSubagentModel(rt.Ctx, m.Ref, m.Reasoning); err != nil {
+				return fmt.Errorf("memory review model: %w", err)
+			}
+		}
+	}
+	if err := session.InstallIntegration(factory); err != nil {
+		return fmt.Errorf("install memory: %w", err)
+	}
+	return nil
 }
 
 type startupSummaryInput struct {

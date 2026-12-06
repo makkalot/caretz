@@ -481,6 +481,17 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return 1
 		}
 	}
+	memoryBot := ""
+	if launch != nil {
+		memoryBot = launch.def.Name
+	}
+	// A one-shot run ends after one turn, so only a review when it closes
+	// ever sees it; an interactive session closes without waiting.
+	rt.MemoryReviewOnClose = prompt != ""
+	if err := rt.installMemory(session, rt.CWD, memoryBot); err != nil {
+		output.Errorf(stderr, "%v", err)
+		return 1
+	}
 	if defs, err := peerDefinitions(agentsDirs, rt.Profile.Agents)(); err == nil && len(defs) > 0 {
 		if err := slashCommandRegistry.Register(peersCommand{configRoot: rt.ConfigRoot, workspace: cwd, self: peerName, list: peerDefinitions(agentsDirs, rt.Profile.Agents)}); err != nil {
 			panic(fmt.Sprintf("failed to register /peers: %v", err))
@@ -527,6 +538,14 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 		return 0
 	}
+
+	// Close the session before exiting, as the TUI does, so its integrations
+	// finish their work, such as reviewing the turn for memory.
+	defer func() {
+		if err := session.Close(); err != nil {
+			logger.Warn("close session: %v", err)
+		}
+	}()
 
 	// One-shot mode prints only the answer, like other harnesses' -p; -v adds
 	// the interactive activity rendering on stderr alongside the logs.

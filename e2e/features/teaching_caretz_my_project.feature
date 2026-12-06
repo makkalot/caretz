@@ -45,6 +45,32 @@ Feature: Teaching caretz my project
     And the instructions the assistant received contains "release-check"
     And the instructions the assistant received contains "Verify a release candidate before tagging it."
 
+  # Test: TestCustomizationInvalidSkillSkipped (e2e/customization_test.go)
+  Scenario: a broken skill is left out without breaking the others
+    A SKILL.md without a description isn't offered; the valid skill beside it still is.
+    Given a file ".caretz/skills/release-check/SKILL.md" containing:
+      """
+      ---
+      name: release-check
+      description: Verify a release candidate before tagging it.
+      ---
+      # Release check
+      1. Run the tests.
+      2. Report failures with the command and output.
+      """
+    And a file ".caretz/skills/half-done/SKILL.md" containing:
+      """
+      ---
+      name: half-done
+      ---
+      This skill has no description.
+      """
+    And the assistant replies "I can run a release check"
+    When I ask caretz "what can you do?"
+    Then caretz finishes successfully
+    And the instructions the assistant received contains "release-check"
+    And the instructions the assistant received does not contain "half-done"
+
   # Test: TestCustomizationSkillLoaded (e2e/customization_test.go)
   Scenario: caretz follows a skill when the task needs it
     Given a file ".caretz/skills/release-check/SKILL.md" containing:

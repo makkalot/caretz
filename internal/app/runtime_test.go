@@ -13,10 +13,12 @@ import (
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/config"
+	"github.com/makkalot/caretz/internal/memory"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/skills"
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/llm"
+	libmemory "github.com/makkalot/caretz/lib/memory"
 )
 
 func TestRuntimeSessionStorageAccess(t *testing.T) {
@@ -216,6 +218,79 @@ func TestBuildRuntimePromptExplainsSOCKSTCPAndSSH(t *testing.T) {
 		if !strings.Contains(rt.SystemPrompt, want) {
 			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt)
 		}
+	}
+}
+
+// recordingStore is a memory backend an embedder might pass in Options.
+type recordingStore struct {
+	recall libmemory.Recall
+	scopes []libmemory.Scope
+	ops    []libmemory.Op
+}
+
+func (s *recordingStore) Recall(_ context.Context, scope libmemory.Scope) (libmemory.Recall, error) {
+	s.scopes = append(s.scopes, scope)
+	return s.recall, nil
+}
+
+func (s *recordingStore) Apply(_ context.Context, scope libmemory.Scope, ops []libmemory.Op) error {
+	s.scopes = append(s.scopes, scope)
+	s.ops = append(s.ops, ops...)
+	return nil
+}
+
+func TestBuildRuntimeWithCustomMemoryStore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configRoot := t.TempDir()
+	store := &recordingStore{recall: libmemory.Recall{Project: "- Deploys go through the release bot. (2026-12-03)"}}
+	var stderr strings.Builder
+	rt, code := BuildRuntimeWithOptions(context.Background(), []string{
+		"--config-root", configRoot, "--base-url", "http://localhost:8000/v1", "--model", "test-model", "--memory",
+	}, &stderr, Options{Memory: store})
+	if code != 0 {
+		t.Fatalf("exit code = %d; stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(rt.SystemPrompt, "<project_memory>\n- Deploys go through the release bot. (2026-12-03)\n</project_memory>") {
+		t.Fatalf("system prompt lacks the store's memory:\n%s", rt.SystemPrompt)
+	}
+	if slices.Contains(rt.SandboxSettings.HiddenPaths, filepath.Join(rt.ConfigRoot, "memory")) {
+		t.Fatal("a store without files must not hide the default memory folder")
+	}
+
+	integration, err := rt.memoryIntegration(rt.CWD, "reviewer")(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := integration.Tools()[0]
+	if _, err := tool.Handler(context.Background(), llm.ToolCall{Name: tool.Definition.Name, Arguments: `{"action":"add","target":"user","text":"Prefers short answers."}`}); err != nil {
+		t.Fatal(err)
+	}
+	want := libmemory.Scope{Project: memory.ProjectKey(rt.CWD), Bot: "reviewer", Workspace: rt.CWD}
+	if len(store.ops) != 1 || store.ops[0].Text != "Prefers short answers." || store.scopes[len(store.scopes)-1] != want {
+		t.Fatalf("store got ops %+v scopes %+v, want scope %+v", store.ops, store.scopes, want)
+	}
+
+	rt.Incognito = true
+	if rt.memoryIntegration(rt.CWD, "") != nil {
+		t.Fatal("incognito sessions must not get the Memory tool")
+	}
+}
+
+func TestBuildRuntimeHidesDefaultMemoryFolder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configRoot := t.TempDir()
+	var stderr strings.Builder
+	rt, code := BuildRuntimeWithOptions(context.Background(), []string{
+		"--config-root", configRoot, "--base-url", "http://localhost:8000/v1", "--model", "test-model",
+	}, &stderr, Options{})
+	if code != 0 {
+		t.Fatalf("exit code = %d; stderr = %q", code, stderr.String())
+	}
+	if !slices.Contains(rt.SandboxSettings.HiddenPaths, filepath.Join(rt.ConfigRoot, "memory")) {
+		t.Fatalf("memory folder not hidden: %v", rt.SandboxSettings.HiddenPaths)
+	}
+	if rt.memoryIntegration(rt.CWD, "") != nil {
+		t.Fatal("memory is off by default, so there must be no Memory tool")
 	}
 }
 

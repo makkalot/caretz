@@ -9,6 +9,7 @@ import (
 	"github.com/makkalot/caretz/acp"
 	caretzapp "github.com/makkalot/caretz/internal/app"
 	"github.com/makkalot/caretz/lib/conversation"
+	"github.com/makkalot/caretz/lib/memory"
 	libruntime "github.com/makkalot/caretz/lib/runtime"
 	"github.com/makkalot/caretz/lib/sessiontools"
 	"github.com/makkalot/caretz/lib/tools"
@@ -47,6 +48,13 @@ type Options struct {
 	// other workspaces' config roots here so one workspace cannot read
 	// another's sessions, config, or peer messages.
 	HiddenPaths []string
+	// Memory replaces the default store behind the notes every session starts
+	// with (Markdown files, from package lib/memory/files). The prompt, the
+	// Memory tool, and caretz memory show then read and write through it.
+	// Memory is still off until config or --memory turns it on. A store that
+	// implements memory.Files also gets its ProtectedRoots hidden from the
+	// agent's file tools and sandboxed commands.
+	Memory memory.Store
 }
 
 type Runtime struct {
@@ -95,6 +103,7 @@ func (opts Options) app() caretzapp.Options {
 		PermissionPrompts:   opts.PermissionPrompts,
 		MessageRenderers:    opts.MessageRenderers,
 		HiddenPaths:         opts.HiddenPaths,
+		Memory:              opts.Memory,
 		BuildInfo: caretzapp.BuildInfo{
 			Version:   Version,
 			Commit:    Commit,

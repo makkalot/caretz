@@ -1219,3 +1219,69 @@ func TestOpsProfileCanBeCustomized(t *testing.T) {
 		t.Fatalf("override did not merge over built-in ops: %+v", sandbox)
 	}
 }
+
+func TestWorkspaceConfigCannotEnableMemory(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{}`)
+	writeFile(t, project, `{"profiles":{"general":{"memory":{"enabled":true}}}}`)
+
+	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled := cfg.Operational().Memory.Enabled; enabled != nil {
+		t.Fatalf("workspace config turned memory on: %v", *enabled)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "memory.enabled in workspace config") {
+		t.Fatalf("warnings = %q", cfg.Warnings)
+	}
+
+	cfg, err = LoadProfileWithTrust(home, project, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled := cfg.Operational().Memory.Enabled; enabled == nil || !*enabled {
+		t.Fatal("a --config-root config may turn memory on")
+	}
+}
+
+func TestMemoryReviewValidation(t *testing.T) {
+	bad := map[string]string{
+		`{"reasoning":"low"}`:              "reasoning requires memory.review.model",
+		`{"fallback":{"reasoning":"low"}}`: "fallback.reasoning requires",
+		`{"every":0}`:                      "every must be >= 1",
+		`{"timeout":"0s"}`:                 "timeout must be > 0",
+	}
+	for review, want := range bad {
+		path := filepath.Join(t.TempDir(), "config.json")
+		writeFile(t, path, `{"profiles":{"general":{"memory":{"review":`+review+`}}}}`)
+		if _, err := Load(path, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("review %s: err = %v, want %q", review, err, want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeFile(t, path, `{"profiles":{"general":{"memory":{"enabled":true,"review":{"every":3,"timeout":"45s"}}}}}`)
+	cfg, err := Load(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review := cfg.Operational().Memory.Review; review == nil || *review.Every != 3 || review.Timeout.Duration != 45*time.Second {
+		t.Fatalf("review = %+v", review)
+	}
+}
+
+func TestWorkspaceConfigCanDisableMemory(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{"profiles":{"general":{"memory":{"enabled":true}}}}`)
+	writeFile(t, project, `{"profiles":{"general":{"memory":{"enabled":false}}}}`)
+
+	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled := cfg.Operational().Memory.Enabled; enabled == nil || *enabled {
+		t.Fatal("workspace config should be able to turn memory off")
+	}
+}

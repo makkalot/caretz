@@ -183,6 +183,7 @@ The docs are split into small pages; browse them at
   [Use your ChatGPT plan](docs/config/chatgpt.md) ·
   [Profiles](docs/profiles/_index.md) ·
   [Instructions, skills, subagents](docs/customization/_index.md) ·
+  [Memory](docs/customization/memory.md) ·
   [Tools and web search](docs/tools/_index.md) ·
   [Add your own tools](docs/tools/custom-cli.md) ·
   [Loop guard](docs/loop-guard.md)

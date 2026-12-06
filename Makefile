@@ -27,7 +27,7 @@ VFLAG := $(if $(V),-$(V),)
 .PHONY: help setup tidy ci doccheck build build-bench run test test-bench test-bench-daily perf perf-compare fmt vet golangci-lint lint site-build site-serve clean install install-durable submit \
 	worktree worktree-from-branch worktree-from-remote \
 	build-linux-amd64 build-linux-arm64 build-jetson build-all run-linux test-linux test-docker \
-	test-sandbox-linux test-sandbox-darwin test-e2e test-e2e-linux e2e-features test-skills-e2e
+	test-sandbox-linux test-sandbox-darwin test-e2e test-e2e-linux e2e-features
 
 ## help: Show this help message (default)
 help:
@@ -241,7 +241,3 @@ test-e2e-linux:
 			(getent passwd 1000 >/dev/null || useradd -M -u 1000 -s /bin/sh caretz-test) && \
 			setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/tmp GOCACHE=/tmp/gocache GOFLAGS=-buildvcs=false \
 			go test -tags e2e ./e2e/... -count=1 -v'
-
-## test-skills-e2e: Run end-to-end skills validation
-test-skills-e2e: build
-	bash scripts/test-skills-e2e.sh
