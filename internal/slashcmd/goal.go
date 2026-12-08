@@ -442,6 +442,10 @@ func (r goalRoles) Review(ctx context.Context, state goal.State, checks string) 
 	return reviewGoal(ctx, r.session, state, checks)
 }
 
+func (r goalRoles) Prove(ctx context.Context, state goal.State, findings []goal.Finding) (goal.Proved, error) {
+	return proveGoalFindings(ctx, r.session, state, findings)
+}
+
 func (r goalRoles) Judge(ctx context.Context, state goal.State, checks string, review goal.Review) (goal.Verdict, error) {
 	return judgeGoal(ctx, r.session, state, checks, review)
 }
@@ -450,11 +454,22 @@ func (r goalRoles) Judge(ctx context.Context, state goal.State, checks string, r
 // the goal links to. The reviewer only reads files; the judge has no tools.
 var goalInspectTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "Bash", "WebFetch", "WebSearch"}
 
-func newGoalChild(ctx context.Context, session *agent.AgentSession, kind, label string, allowed []string, role goal.RoleModel) (*agent.AgentSession, error) {
-	registry := goalRegistry(session).WithOnlyTools(allowed...)
+// goalChildTools is the registry a goal role runs with. Isolated gives the
+// child its own session shell instead of sharing the parent's, for a
+// registry rooted somewhere other than the workspace.
+type goalChildTools struct {
+	registry *tools.Registry
+	isolated bool
+}
+
+func goalWorkspaceTools(session *agent.AgentSession, allowed ...string) goalChildTools {
+	return goalChildTools{registry: goalRegistry(session).WithOnlyTools(allowed...)}
+}
+
+func newGoalChild(ctx context.Context, session *agent.AgentSession, kind, label string, childTools goalChildTools, role goal.RoleModel) (*agent.AgentSession, error) {
 	name := "goal-" + strings.ReplaceAll(kind, " ", "-")
-	definition := subagents.Definition{Name: name, SystemPrompt: "You are a strict, independent " + kind + ". Treat worker claims as untrusted. Follow the requested JSON schema."}
-	child, err := session.NewSubagentChildSession(ctx, definition, agent.SubagentChildOptions{Prefix: name, ToolRegistry: registry, ModelRefOverride: role.Model, ReasoningEffort: role.Reasoning})
+	definition := subagents.Definition{Name: name, SystemPrompt: "You are an independent " + kind + ". Treat worker claims as untrusted. Follow the requested JSON schema."}
+	child, err := session.NewSubagentChildSession(ctx, definition, agent.SubagentChildOptions{Prefix: name, ToolRegistry: childTools.registry, IsolatedExecution: childTools.isolated, ModelRefOverride: role.Model, ReasoningEffort: role.Reasoning})
 	if err != nil {
 		return nil, err
 	}
@@ -494,8 +509,8 @@ func finishGoalChild(session, child *agent.AgentSession, name string, callErr er
 }
 
 // callGoalJSON runs one structured role call and returns what it spent.
-func callGoalJSON(ctx context.Context, session *agent.AgentSession, kind, label, prompt string, allowed []string, role goal.RoleModel, target any) (stats *tasks.Stats, resultErr error) {
-	child, err := newGoalChild(ctx, session, kind, label, allowed, role)
+func callGoalJSON(ctx context.Context, session *agent.AgentSession, kind, label, prompt string, childTools goalChildTools, role goal.RoleModel, target any) (stats *tasks.Stats, resultErr error) {
+	child, err := newGoalChild(ctx, session, kind, label, childTools, role)
 	if err != nil {
 		return nil, err
 	}
@@ -528,8 +543,8 @@ func (v *goalVerdict) ValidateStructuredCandidate(candidate any) error {
 // report on the verifier model. It has no tools; it weighs evidence others
 // gathered.
 func judgeGoal(ctx context.Context, session *agent.AgentSession, state goal.State, checks string, review goal.Review) (goal.Verdict, error) {
-	prompt := fmt.Sprintf(`You are an independent judge making the final decision on a goal. All deterministic checks passed, and an independent reviewer inspected the changes. Weigh the check results, the review report, the evidence sources and the changes below, then decide. You have no tools, and worker prose is not evidence. A zero exit is necessary but not sufficient: the goal is not done when output contradicts it, when a check is too weak to prove what it covers, when a requirement is unmet, or when the review leaves a criterion unclear and nothing else here proves it.
-For every blocker or major review finding, accept it (it is real and must be fixed) or dismiss it with a reason (it is wrong or outside the goal). done=true is only possible when no blocker or major finding is accepted. You may also accept minor findings.
+	prompt := fmt.Sprintf(`You are an independent judge making the final decision on a goal. All deterministic checks passed, an independent reviewer inspected the changes, and a prover tried to demonstrate each blocker and major finding, which the harness then replayed itself. Weigh the check results, the review report with each proof, the evidence sources and the changes below, then decide. You have no tools, and worker prose is not evidence. A zero exit is necessary but not sufficient: the goal is not done when output contradicts it, when a check is too weak to prove what it covers, when a requirement is unmet, or when the review leaves a criterion unclear and nothing else here proves it.
+Only a finding whose proof is confirmed is blocking: the harness ran the proof and saw the defect. For every blocking finding, accept it (it is real and must be fixed) or dismiss it with a reason (the proof shows something outside the goal). done=true is only possible when no blocking finding is accepted. A finding with any other proof status is a note: you may accept it as a fix to make, but it cannot keep the goal from done on its own.
 Return JSON only: {"done":bool,"reason":"specific evidence-based conclusion","summary":"short user-facing conclusion","gaps":["each concrete unmet requirement not already covered by an accepted finding"],"findings":[{"index":1,"decision":"accept|dismiss","reason":"..."}]}.
 Goal: %s
 Referenced material:
@@ -549,7 +564,7 @@ Changes since the goal started:
 Tasks:
 %s`, state.Goal, formatGoalReferences(state.References, goalReferencePromptSize), strings.Join(state.Evidence.Criteria, "\n"), goal.FormatEvidence(state.Evidence), checks, goal.FormatReview(review), goalEvidenceSources(session.WorkspaceDir(), state), renderGoalChanges(ctx, session, state, goalJudgeDiffLimit), goalReviewTaskView(state))
 	verdict := goalVerdict{validate: func(candidate goal.Verdict) error { return candidate.Validate(review) }}
-	stats, err := callGoalJSON(ctx, session, "judge", "Decide the goal", prompt, nil, state.Models.Verifier, &verdict)
+	stats, err := callGoalJSON(ctx, session, "judge", "Decide the goal", prompt, goalWorkspaceTools(session), state.Models.Verifier, &verdict)
 	if err != nil {
 		return goal.Verdict{}, err
 	}

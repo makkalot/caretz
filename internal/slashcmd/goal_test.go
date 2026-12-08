@@ -33,14 +33,15 @@ type goalMockProvider struct {
 	worker func(call int, prompt string) string
 	review func(call int, prompt string) string
 	judge  func(call int, prompt string) string
+	prove  func(call int, prompt string) string
 
-	planCalls, workerCalls, reviewCalls, judgeCalls         int
-	planPrompts, workerPrompts, reviewPrompts, judgePrompts []string
-	corrections                                             []string
-	calls                                                   []string
-	toolSets                                                map[string][]llm.ToolDefinition
-	followUpMessages                                        []llm.Message
-	followUpTools                                           []string
+	planCalls, workerCalls, reviewCalls, judgeCalls, proveCalls           int
+	planPrompts, workerPrompts, reviewPrompts, judgePrompts, provePrompts []string
+	corrections                                                           []string
+	calls                                                                 []string
+	toolSets                                                              map[string][]llm.ToolDefinition
+	followUpMessages                                                      []llm.Message
+	followUpTools                                                         []string
 }
 
 const (
@@ -48,10 +49,11 @@ const (
 	goalMarkerWorker   = "Work on this bounded task"
 	goalMarkerReviewer = "You are an independent code reviewer"
 	goalMarkerJudge    = "You are an independent judge"
+	goalMarkerProver   = "You are the prover of a goal harness"
 )
 
 func goalPromptKind(prompt string) string {
-	for marker, kind := range map[string]string{goalMarkerPlanner: "planner", goalMarkerWorker: "worker", goalMarkerReviewer: "reviewer", goalMarkerJudge: "judge"} {
+	for marker, kind := range map[string]string{goalMarkerPlanner: "planner", goalMarkerWorker: "worker", goalMarkerReviewer: "reviewer", goalMarkerJudge: "judge", goalMarkerProver: "prover"} {
 		if strings.Contains(prompt, marker) {
 			return kind
 		}
@@ -116,6 +118,14 @@ func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.Too
 			return goalMockAnswer(m.judge(m.judgeCalls, prompt)), nil
 		}
 		return goalMockAnswer(`{"done":true,"reason":"goal verified","summary":"Report verified."}`), nil
+	case "prover":
+		m.proveCalls++
+		m.calls = append(m.calls, "prover")
+		m.provePrompts = append(m.provePrompts, prompt)
+		if m.prove != nil {
+			return goalMockAnswer(m.prove(m.proveCalls, prompt)), nil
+		}
+		return goalMockAnswer(`{"proved":false,"explanation":"no proof found"}`), nil
 	}
 	return llm.Response{}, fmt.Errorf("unexpected goal prompt: %s", last)
 }
@@ -1323,7 +1333,7 @@ func TestGoalAcceptedReviewBlockerReplans(t *testing.T) {
 	if result.ExitCode != 0 || provider.reviewCalls != 2 || provider.judgeCalls != 2 {
 		t.Fatalf("result = %+v, calls %v", result, provider.calls)
 	}
-	if !strings.Contains(provider.reviewPrompts[0], "whether the logic is right") || !strings.Contains(provider.reviewPrompts[0], "E1 | shell: true | passed") {
+	if !strings.Contains(provider.reviewPrompts[0], "Does the evidence test the right thing?") || !strings.Contains(provider.reviewPrompts[0], "Review only this goal's changes") || !strings.Contains(provider.reviewPrompts[0], "E1 | shell: true | passed") {
 		t.Fatalf("reviewer prompt lacks its focus or the check results:\n%s", provider.reviewPrompts[0])
 	}
 	if !strings.Contains(provider.judgePrompts[0], "F1 [blocker] main.go:2: the command is never registered") || !strings.Contains(provider.judgePrompts[0], "Check results:") {
@@ -1335,28 +1345,24 @@ func TestGoalAcceptedReviewBlockerReplans(t *testing.T) {
 	}
 }
 
-func TestGoalJudgeMustAddressBlockingFindings(t *testing.T) {
+// Outside a git repository there is no copy to prove findings in, so a
+// blocker is skipped: it cannot block, and the judge need not address it.
+func TestGoalUnprovenBlockerDoesNotBlock(t *testing.T) {
 	provider := &goalMockProvider{
 		review: func(_ int, prompt string) string { return goalBlockerReview(prompt) },
-		judge: func(call int, _ string) string {
-			if call == 1 {
-				return `{"done":true,"reason":"checks pass"}`
-			}
-			return `{"done":true,"reason":"registration happens in the app registry","summary":"Done.","findings":[{"index":1,"decision":"dismiss","reason":"registered in internal/app instead"}]}`
-		},
+		judge:  func(int, string) string { return `{"done":true,"reason":"checks pass","summary":"Done."}` },
 	}
 	session := newGoalTestSession(t, t.TempDir(), writeGoalMain(t), provider)
 	defer closeGoalTestSession(t, session)
 	result := runGoalCommand(t, session, GoalCommand{}, "--yes register the command")
-	if result.ExitCode != 0 || provider.judgeCalls != 2 || len(provider.corrections) != 1 || !strings.Contains(provider.corrections[0], "address blocker finding F1") {
-		t.Fatalf("result = %+v, corrections %q", result, provider.corrections)
+	if result.ExitCode != 0 || provider.judgeCalls != 1 || provider.proveCalls != 0 || len(provider.corrections) != 0 {
+		t.Fatalf("result = %+v, prover calls %d, corrections %q", result, provider.proveCalls, provider.corrections)
 	}
-	if !strings.Contains(result.Message, "Review findings: 1") || !strings.Contains(result.Message, "dismissed: registered in internal/app instead") {
-		t.Fatalf("final message lacks the dismissed finding: %q", result.Message)
+	if !strings.Contains(provider.judgePrompts[0], "proof: skipped (not blocking: only a confirmed proof blocks); the workspace is not a git repository") {
+		t.Fatalf("judge prompt lacks the skipped proof:\n%s", provider.judgePrompts[0])
 	}
-	markdown, err := os.ReadFile(goalStateFile(session))
-	if err != nil || !strings.Contains(string(markdown), "# Review") || !strings.Contains(string(markdown), "judge on F1: dismiss") {
-		t.Fatalf("state.md review = %q, %v", markdown, err)
+	if !strings.Contains(result.Message, "F1 [blocker, skipped] main.go:2: the command is never registered") {
+		t.Fatalf("final message lacks the unproven finding: %q", result.Message)
 	}
 }
 

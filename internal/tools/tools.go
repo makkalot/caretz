@@ -203,6 +203,17 @@ func (r *Registry) WithReadableRoots(roots ...string) *Registry {
 	return clone
 }
 
+// WithWritableRoots lets the returned registry's tools write under roots as
+// well as the workspace. It is for harness commands, such as preparing a
+// scratch git worktree, never something a model can ask for.
+func (r *Registry) WithWritableRoots(roots ...string) *Registry {
+	clone := r.clone()
+	clone.WritableRoots = append(clone.WritableRoots, roots...)
+	clone.applyWorkspaceSandbox()
+	clone.executionState = nil
+	return clone
+}
+
 func (r *Registry) WithFileSender(sender FileSender) *Registry {
 	clone := r.clone()
 	clone.FileSender = sender

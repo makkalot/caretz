@@ -1,7 +1,7 @@
 ---
 title: "How goals work"
 weight: 30
-description: "Checks, the reviewer and judge, frozen evidence, and records."
+description: "Checks, the reviewer, prover and judge, frozen evidence, and records."
 ---
 
 # How Goals Work
@@ -65,21 +65,39 @@ gets no before-the-work run.
 The reviewer and judge see each check's result before the work next to its
 final result, so "failed before, passes now" counts as proof.
 
-## Review and Judge
+## Review, Proof and Judge
 
 Once the tasks pass, Caretz reruns the approved goal evidence and each distinct
 task check to catch regressions. Only when every check passes, an independent
-reviewer reads the files the goal changed (with read-only tools) and checks the
-logic: whether each criterion is really implemented, with the code it cites,
-whether the new tests exercise it, and any defects rated blocker, major or
-minor. Files that were already modified before the goal started are kept out
-of the review's diff.
+reviewer reads the files the goal changed (with read-only tools) and answers
+two questions: was the plan implemented, citing the code for each criterion,
+and does the evidence test the right thing, so that a check would fail if its
+feature broke. It rates findings blocker, major or minor. Only this goal's
+changes are in scope; files that were already modified before the goal
+started are kept out of the review's diff.
 
-A judge then makes the final decision from the check results and the review.
-It must accept or dismiss, with a reason, every blocker and major finding, and
-cannot finish the goal while accepting one. Any gap or accepted finding returns
-to the planner with a structured failure report. If the same failures repeat
-across two passes, the goal stops as stalled instead of looping.
+A finding blocks the goal only when it is proved. A prover takes each blocker
+and major finding, at most five per pass, and tries to demonstrate it in a
+throwaway git worktree outside your workspace, which holds the goal's changes:
+
+- a **test** that fails because of the defect, or
+- a **mutation** that breaks the feature while a goal check still passes.
+
+Caretz then replays the proof on a clean copy and runs the command itself; the
+prover's own runs don't count. A mutation also needs a control run that passes
+on the unchanged copy. The proof is *confirmed* when the harness sees the
+defect, and otherwise *rejected*, *inconclusive* or *unproven*. A blocker or
+major finding in a file the goal didn't change is *out of scope* and isn't
+tried. Outside a git repository nothing can be proved, so no finding blocks.
+
+A judge then makes the final decision from the check results and the review
+with its proofs. It must accept or dismiss, with a reason, every confirmed
+finding, and cannot finish the goal while accepting one. Any gap or accepted
+finding returns to the planner with a structured failure report. The fix of a
+confirmed test proof must adopt that test and use its command as the task's
+check, so the fix is graded by the test that showed the defect. If the same
+failures repeat across two passes, the goal stops as stalled instead of
+looping.
 
 ## Evidence the Worker Cannot Weaken
 

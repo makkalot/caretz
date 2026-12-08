@@ -3,6 +3,7 @@ package goal
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -333,6 +334,27 @@ func ValidateDependencies(proposed []Task, old map[string]Task) error {
 	return nil
 }
 
+// requireProofChecks makes the plan grade each fix of a confirmed test proof
+// with the proof's own command, so the fix is checked by the test that
+// showed the defect.
+func requireProofChecks(state State, tasks []Task) error {
+	for _, failure := range state.Failures {
+		proof := failure.Proof
+		if proof == nil || proof.Status != ProofConfirmed || proof.Kind != ProofTest {
+			continue
+		}
+		if !slices.ContainsFunc(tasks, func(task Task) bool { return proofCheck(task.Check, proof.Command) }) {
+			return fmt.Errorf("the confirmed finding at %s has a proof test; adopt its patch (%s) in a task and give a task the check {\"shell\":%q}, so the fix is graded by the test that showed the defect", failure.Check, strings.Join(proof.Files, ", "), proof.Command)
+		}
+	}
+	return nil
+}
+
+func proofCheck(check Check, command string) bool {
+	command = strings.TrimSpace(command)
+	return strings.TrimSpace(check.Shell) == command || (len(check.Argv) > 0 && strings.Join(check.Argv, " ") == command)
+}
+
 // reviewGap reports a failure report raised by the reviewer or judge
 // rather than by a failing check.
 func reviewGap(failures []Failure) bool {
@@ -393,6 +415,9 @@ func ValidatePlan(ctx context.Context, validator CheckValidator, state State, pl
 	}
 	for _, task := range patch.Tasks {
 		kinds[task.ID] = DefaultString(task.Kind, KindWork)
+	}
+	if err := requireProofChecks(state, patch.Tasks); err != nil {
+		return err
 	}
 	failing := map[string]bool{}
 	for _, key := range state.FailingChecks() {
