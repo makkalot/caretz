@@ -428,6 +428,9 @@ type baseFlagValues struct {
 	SandboxFlags           sandboxFlagState
 	ConfigRootFlags        configRootFlagState
 	Changed                map[string]bool
+	// PeerBot is set when this process runs a peer bot, which ignores a
+	// profile's main block.
+	PeerBot bool
 }
 
 func prepareBaseFlags(values *baseFlagValues) {

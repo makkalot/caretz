@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/makkalot/caretz/e2e/story"
@@ -207,4 +209,81 @@ func TestCustomizationBackgroundSubagentCanChangeFiles(t *testing.T) {
 		File("fixed.txt", story.Contains("fixed")).
 		Stdout(story.Contains("The fixer fixed it"))
 	s.Then().LastRequest().User(story.Contains(`Background subagent "fixer" completed.`))
+}
+
+// coordinatorConfig keeps the top-level session read-only, without the file
+// tools, while its subagents keep the whole profile.
+const coordinatorConfig = `{
+  "profile": "coordinator",
+  "profiles": {
+    "coordinator": {
+      "main": {
+        "plan": true,
+        "disabledTools": ["Edit", "Write", "SendFile"],
+        "systemPrompt": "You coordinate the team and delegate every change."
+      }
+    }
+  }
+}`
+
+const changeMaker = "---\ndescription: Makes the requested change.\nmode: subagent\n---\nMake the requested change.\n"
+
+func TestCustomizationCoordinatorDelegatesChanges(t *testing.T) {
+	s := customization.Scenario(t, "a coordinating session can't change files, so it delegates the change to an agent that can")
+	s.Given().
+		Config(coordinatorConfig).
+		File("notes.txt", "draft").
+		File(".caretz/agents/fixer.md", changeMaker).
+		Model(story.Delegates("fixer", "rewrite notes.txt")).
+		Model(story.RunsCommand("echo rewritten > notes.txt").As("fixer")).
+		Model(story.Replies("Rewrote notes.txt").As("fixer")).
+		Model(story.Replies("The fixer rewrote your notes"))
+	s.When().Ask("rewrite my notes")
+	s.Then().
+		Succeeds().
+		CannotUse("Write").
+		CannotUse("Edit").
+		Instructions(story.Contains("You coordinate the team")).
+		Prompt(story.Contains("You coordinate: this session can't change the workspace")).
+		File("notes.txt", story.Contains("rewritten")).
+		Stdout(story.Contains("The fixer rewrote your notes"))
+	s.Then().That("the fixer can use the Write tool and doesn't get the coordinator's prompt", func(st *story.Story) error {
+		child := st.LLM.Request(1)
+		if !child.HasTool("Write") {
+			return fmt.Errorf("the fixer was not offered Write")
+		}
+		if strings.Contains(child.SystemPrompt(), "You coordinate the team") {
+			return fmt.Errorf("the fixer got the coordinator's prompt")
+		}
+		return nil
+	})
+}
+
+func TestCustomizationCoordinatorDirectChangeFails(t *testing.T) {
+	s := customization.Scenario(t, "a coordinating session's own commands can't change files")
+	s.Given().
+		Config(coordinatorConfig).
+		File("notes.txt", "draft").
+		Model(story.RunsCommand("echo rewritten > notes.txt")).
+		Model(story.Replies("I can't change files myself"))
+	s.When().Ask("rewrite my notes")
+	s.Then().
+		Succeeds().
+		File("notes.txt", story.Equals("draft"))
+}
+
+func TestCustomizationPlanFlagKeepsCoordinatorSubagentsReadOnly(t *testing.T) {
+	s := customization.Scenario(t, "with --plan, the subagents of a coordinating session can't change files either")
+	s.Given().
+		Config(coordinatorConfig).
+		File("notes.txt", "draft").
+		File(".caretz/agents/fixer.md", changeMaker).
+		Model(story.Delegates("fixer", "rewrite notes.txt")).
+		Model(story.RunsCommand("echo rewritten > notes.txt").As("fixer")).
+		Model(story.Replies("I could not write notes.txt").As("fixer")).
+		Model(story.Replies("Nothing changed"))
+	s.When().Ask("rewrite my notes", "--plan")
+	s.Then().
+		Succeeds().
+		File("notes.txt", story.Equals("draft"))
 }

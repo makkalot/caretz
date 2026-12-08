@@ -432,7 +432,10 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 	editor := newInputEditor(stdin, stderr, style.Prompt("> "), style, root, agentsDirs, state.registry)
 	editor.completion.filterAgents(state.session.AllowedAgents())
 	editor.planMode = func() bool { return state.session.PlanMode() }
-	editor.togglePlanMode = func() { state.session.SetPlanMode(!state.session.PlanMode()) }
+	// A profile whose main block fixes the mode offers no toggle.
+	if !state.session.PlanModeLocked() {
+		editor.togglePlanMode = func() { state.session.SetPlanMode(!state.session.PlanMode()) }
+	}
 	// Read through state so the footer follows /model, /clear and session switches.
 	editor.status = func() editorStatus {
 		return editorStatus{

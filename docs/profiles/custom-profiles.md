@@ -59,8 +59,9 @@ Operational settings belong under a profile: `systemPrompt`, `tools`,
 `disabledTools`, `toolConfig`, `skills`, `agents`, `sandbox`,
 `execution.docker`, `tasks`, `goal`, [`schedules`](../schedules/models.md),
 [`peers`](../peers.md#run-it), `output`, `plan`, `incognito`,
-[`currentDate`](../customization/current-date.md), `request`, and
-`modelDiscovery`. Legacy root-level `sandbox`, `execution`, `tools`, `tasks`,
+[`currentDate`](../customization/current-date.md), `request`,
+`modelDiscovery`, and [`main`](coordinator.md), which overrides settings for
+the top-level session only. Legacy root-level `sandbox`, `execution`, `tools`, `tasks`,
 and `output` are rejected with a migration message.
 
 Profile resolution is deliberately interleaved:

@@ -451,6 +451,7 @@ func runPeerACP(ctx context.Context, name string, baseFlags baseFlagValues, logg
 		output.Errorf(stderr, "%v", err)
 		return 1
 	}
+	baseFlags.PeerBot = true
 	rt, code := buildRuntimeFromFlags(ctx, baseFlags, logger, stderr, opts)
 	if code != 0 || rt == nil {
 		return code
