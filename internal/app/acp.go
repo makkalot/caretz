@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1152,17 +1153,24 @@ func (s *acpServer) configOptionsForSession(session *acpSession) []map[string]an
 			"options":      acpReasoningOptions(reasoningValues),
 		})
 	}
+	modes := []map[string]any{
+		{"value": acpModeBuild, "name": "Build", "description": "Write and modify code with normal tool access"},
+		{"value": acpModePlan, "name": "Plan", "description": "Inspect and propose changes without persistent workspace edits"},
+	}
+	description := "Controls whether the session can modify files"
+	if s.rt.ToolRegistry.PlanModeLocked() {
+		// The profile's main block fixes the mode, so offer only that one.
+		modes = slices.DeleteFunc(modes, func(m map[string]any) bool { return m["value"] != currentMode })
+		description = "Set by the profile's main block; subagents run in the other mode"
+	}
 	configOptions = append(configOptions, map[string]any{
 		"id":           "mode",
 		"name":         "Profile",
-		"description":  "Controls whether the session can modify files",
+		"description":  description,
 		"category":     "mode",
 		"type":         "select",
 		"currentValue": currentMode,
-		"options": []map[string]any{
-			{"value": acpModeBuild, "name": "Build", "description": "Write and modify code with normal tool access"},
-			{"value": acpModePlan, "name": "Plan", "description": "Inspect and propose changes without persistent workspace edits"},
-		},
+		"options":      modes,
 	})
 	return configOptions
 }
@@ -1333,6 +1341,11 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		s.writeACPDebugLog(id, "openSession system prompt failed: error=%v", err)
 		return nil, err
 	}
+	subagentPrompt, err := s.subagentSystemPromptForWorkspace(cwd, skillDirs, registry)
+	if err != nil {
+		s.writeACPDebugLog(id, "openSession subagent prompt failed: error=%v", err)
+		return nil, err
+	}
 	fileConfig := s.fileConfig()
 	policy, err := fileConfig.PolicyForWorkspace(s.resourceRoot(cwd))
 	if err != nil {
@@ -1427,6 +1440,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		s.writeACPDebugLog(id, "openSession agent session failed: error=%v", err)
 		return nil, err
 	}
+	session.SetSubagentSystemPrompt(subagentPrompt)
 	fileSender.session = session
 	if !s.rt.Incognito {
 		state := sessionRuntimeStateFromSettings(runtimeSettings, s.fileConfig().Profile)
@@ -1678,6 +1692,20 @@ func (s *acpServer) resourceDirsForWorkspace(cwd string) ([]string, []string) {
 }
 
 func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, registry *tools.Registry) (string, error) {
+	return s.promptForWorkspace(s.rt.SystemPromptBase, cwd, skillDirs, registry)
+}
+
+// subagentSystemPromptForWorkspace builds the prompt of subagents without
+// one of their own when a profile's main block gives the session its own
+// prompt, and returns "" otherwise.
+func (s *acpServer) subagentSystemPromptForWorkspace(cwd string, skillDirs []string, registry *tools.Registry) (string, error) {
+	if s.rt.SubagentSystemPromptBase == "" {
+		return "", nil
+	}
+	return s.promptForWorkspace(s.rt.SubagentSystemPromptBase, cwd, skillDirs, registry.ForSubagent())
+}
+
+func (s *acpServer) promptForWorkspace(base, cwd string, skillDirs []string, registry *tools.Registry) (string, error) {
 	discoveredSkills, err := skills.DiscoverSkills(skillDirs, s.rt.Logger)
 	if err != nil {
 		return "", fmt.Errorf("skill discovery failed: %w", err)
@@ -1695,7 +1723,7 @@ func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, reg
 	}
 	memoryPrompt := s.rt.memoryPrompt(cwd, "")
 	return skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
-		BasePrompt:        s.rt.SystemPromptBase,
+		BasePrompt:        base,
 		Skills:            discoveredSkills,
 		CWD:               cwd,
 		AgentInstructions: agentInstructions,
@@ -1714,11 +1742,14 @@ func (s *acpServer) currentACPMode() string {
 func (s *acpServer) acpToolRegistryForMode(cwd, mode string, readableRoots ...string) *tools.Registry {
 	registry := s.rt.ToolRegistry.WithWorkspaceDir(cwd).WithReadableRoots(readableRoots...).WithPlanMode(mode == acpModePlan)
 	settings := s.rt.SandboxSettings
+	// Subagents share this sandbox, so it stays writable when only the
+	// session is read-only; the registry makes each of its commands so.
+	readOnly := mode == acpModePlan && !registry.PlanModeLocked()
 	sandboxConfig := sandbox.Config{
 		UnrestrictedNetwork: settings.UnrestrictedNetwork,
 		AllowLoopback:       settings.AllowLoopback,
 		NetworkAllowlist:    settings.NetworkAllowlist,
-		ReadOnly:            mode == acpModePlan,
+		ReadOnly:            readOnly,
 		ReadableRoots:       settings.ReadableRoots,
 		WritableRoots:       settings.WritableRoots,
 		AllowDocker:         settings.AllowDocker,
@@ -1742,6 +1773,9 @@ func (s *acpServer) switchACPMode(session *acpSession, mode string) error {
 	default:
 		return fmt.Errorf("invalid mode %q", mode)
 	}
+	if s.rt.ToolRegistry.PlanModeLocked() && mode != s.currentACPMode() {
+		return fmt.Errorf("the profile's main block sets this session's mode; it can't be switched to %s", mode)
+	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(session.cwd)
 	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
 	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, s.sessionAdapter(), session.id))
@@ -1753,9 +1787,14 @@ func (s *acpServer) switchACPMode(session *acpSession, mode string) error {
 	if err != nil {
 		return err
 	}
+	subagentPrompt, err := s.subagentSystemPromptForWorkspace(session.cwd, skillDirs, registry)
+	if err != nil {
+		return err
+	}
 	if err := session.session.SwitchSessionRuntime(registry, systemPrompt); err != nil {
 		return err
 	}
+	session.session.SetSubagentSystemPrompt(subagentPrompt)
 	if s.peer != nil {
 		// Keep the bot's prompt, disabled tools, and confinement.
 		if err := s.peer.configureSession(session.session); err != nil {

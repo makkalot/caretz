@@ -401,11 +401,12 @@ func (GoalStopCommand) Run(ctx context.Context, session *agent.AgentSession, arg
 	return stepGoal(ctx, session, goal.Stop{})
 }
 
-// goalRegistry returns the session's tools in build mode. Starting a goal
+// goalRegistry returns the subagents' tools in build mode. Starting a goal
 // asks for changes, so plan mode, which only limits the session's own model,
-// does not apply to the goal's roles or checks.
+// does not apply to the goal's roles or checks, and neither does a profile's
+// main block.
 func goalRegistry(session *agent.AgentSession) *tools.Registry {
-	return session.ToolRegistry().WithPlanMode(false)
+	return session.ToolRegistry().ForSubagent().WithPlanMode(false)
 }
 
 // goalExec runs deterministic checks in the session sandbox.

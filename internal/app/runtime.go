@@ -84,6 +84,11 @@ type Runtime struct {
 	// ExplicitModelSource is "--model" or "OPENAI_API_MODEL" when the user
 	// named the model; new sessions then refuse it rather than fall back.
 	ExplicitModelSource string
+
+	// SubagentSystemPromptBase is the base prompt of subagents without one
+	// of their own, when a profile's main block replaces SystemPromptBase
+	// for the session; empty otherwise.
+	SubagentSystemPromptBase string
 }
 
 type Options struct {
@@ -364,6 +369,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if profile.Plan != nil && !baseFlags.Changed["plan"] {
 		baseFlags.PlanMode = *profile.Plan
 	}
+	layers := resolveSessionLayers(profile, baseFlags)
+	baseFlags.PlanMode = layers.plan
 	if profile.Incognito != nil && !baseFlags.Changed["incognito"] {
 		baseFlags.Incognito = *profile.Incognito
 	}
@@ -537,12 +544,14 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		}
 		customSystemPrompt = string(data)
 	}
-	if suffix := strings.TrimSpace(opts.SystemPromptSuffix); suffix != "" {
-		if strings.TrimSpace(customSystemPrompt) == "" {
-			customSystemPrompt = skills.BaseSystemPrompt
-		}
-		customSystemPrompt = strings.TrimSpace(customSystemPrompt) + "\n\n" + suffix
+	// subagentSystemPrompt is the profile's prompt when a main block gives
+	// the top-level session its own; empty otherwise.
+	subagentSystemPrompt := ""
+	if layers.mainPrompt != nil {
+		subagentSystemPrompt = withPromptSuffix(customSystemPrompt, opts.SystemPromptSuffix)
+		customSystemPrompt = *layers.mainPrompt
 	}
+	customSystemPrompt = withPromptSuffix(customSystemPrompt, opts.SystemPromptSuffix)
 
 	sandboxRunner := sandbox.NewRunner(sandboxConfig)
 	runSandboxedOptions := sandboxRunner.RunContextOptions
@@ -569,12 +578,15 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		ReadableRoots:       sandboxSettings.ReadableRoots,
 		WritableRoots:       sandboxSettings.WritableRoots,
 		HiddenPaths:         sandboxSettings.HiddenPaths,
-		EnabledTools:        profileToolMap(profile.Tools, baseFlags.EnabledTools, baseFlags.Changed["tools"]),
-		DisabledTools:       toolNameMap(resolvedList(profile.DisabledTools, baseFlags.DisabledTools, baseFlags.Changed["disable-tool"])),
+		EnabledTools:        layers.enabledTools,
+		DisabledTools:       layers.disabledTools,
 	}
 	registry.WorkspaceDir = cwd
 	registry.SetPlanMode(baseFlags.PlanMode)
 	registry = registry.WithSandboxConfig(sandboxConfig)
+	if sub := layers.subagents; sub != nil {
+		registry = registry.WithSubagentTools(tools.SubagentTools{EnabledTools: sub.EnabledTools, DisabledTools: sub.DisabledTools, PlanMode: sub.ReadOnly})
+	}
 	if err := registerCustomTools(registry, opts.Tools); err != nil {
 		output.Errorf(stderr, "%v", err)
 		return nil, 2
@@ -632,6 +644,16 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Memory:            memoryPrompt,
 		Tools:             registry.ToolDefinitions(),
 	})
+	if layers.subagents != nil && subagentSystemPrompt != "" {
+		layers.subagents.PreparedSystemPrompt = skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
+			BasePrompt:        subagentSystemPrompt,
+			Skills:            discoveredSkills,
+			CWD:               cwd,
+			AgentInstructions: agentInstructions,
+			Memory:            memoryPrompt,
+			Tools:             registry.ForSubagent().ToolDefinitions(),
+		})
+	}
 	logger.Info("%s", startupSummary(startupSummaryInput{
 		Profile:            fileConfig.Profile,
 		SandboxDisabled:    sandboxSettings.Disabled,
@@ -696,8 +718,9 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		TavilyAPIKey:       tavilyAPIKey,
 		BraveSearchAPIKey:  braveSearchAPIKey,
 		ToolsConfig:        caretz.ToolOptions(profile.ToolConfig),
-		EnabledTools:       profileToolMap(profile.Tools, baseFlags.EnabledTools, baseFlags.Changed["tools"]),
-		DisabledTools:      toolNameMap(resolvedList(profile.DisabledTools, baseFlags.DisabledTools, baseFlags.Changed["disable-tool"])),
+		EnabledTools:       layers.enabledTools,
+		DisabledTools:      layers.disabledTools,
+		Subagents:          layers.subagents,
 		AgentsDirs:         agentsDirs,
 		AllowedAgents:      resourceNameMap(profile.Agents),
 		DisableTasks:       disableTasks,
@@ -754,6 +777,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		EndpointOverride:       endpointOverride,
 		EndpointOverrideSource: endpointSource,
 		ExplicitModelSource:    explicitModelSource,
+
+		SubagentSystemPromptBase: subagentSystemPrompt,
 	}, 0
 }
 

@@ -20,6 +20,9 @@ caretz --profile coding
 | [`ops`](ops.md) | Maintaining the machine itself: packages, services, disk cleanup. |
 | `compact` | Bash only, no skills, agents, or tasks. Good for tiny models. |
 
+To have a strong model coordinate while subagents make the changes, give a
+profile a `main` block; see [Coordinator](coordinator.md).
+
 `CARETZ_PROFILE` selects a profile too, and `"profile"` in config sets the
 default. The interactive startup banner shows the resolved choice as
 `profile=coding`. Profiles cannot select models or reasoning: the root

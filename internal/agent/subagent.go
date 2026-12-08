@@ -426,15 +426,18 @@ func SubagentToolRegistry(session *AgentSession, def subagents.Definition) *tool
 	disabled[callSubagentToolName] = true
 	// Subagents report back to the parent model, which asks the user.
 	disabled[tools.AskUserToolName] = true
+	// A profile's main block may give the session other tools than its
+	// subagents; ForSubagent returns the subagents' own.
+	base := session.ToolRegistry().ForSubagent()
 	if !def.Plan {
-		return session.ToolRegistry().WithDisabledTools(disabled)
+		return base.WithDisabledTools(disabled)
 	}
 	// A plan agent never sees the mutating tools, and its Bash runs in a
 	// read-only sandbox, whether it runs in the foreground or background.
 	disabled["Edit"] = true
 	disabled["Write"] = true
 	disabled["SendFile"] = true
-	return session.ToolRegistry().WithDisabledTools(disabled).WithReadOnlyWorkspace()
+	return base.WithDisabledTools(disabled).WithReadOnlyWorkspace()
 }
 
 // subagentActivity is one line of a subagent's progress, as shown live for a

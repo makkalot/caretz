@@ -133,6 +133,24 @@ type ClientOptions struct {
 	DisableTasks          bool
 	DisableCurrentDate    bool
 	SubagentModelResolver SubagentModelResolver
+	// Subagents, when set, gives subagents other tools and another prompt
+	// than the sessions themselves, for example a read-only session that
+	// delegates edits to subagents. Nil gives them the session's.
+	Subagents *SubagentOptions
+}
+
+// SubagentOptions describes what subagents get when it differs from their
+// session's tools and prompt.
+type SubagentOptions struct {
+	EnabledTools  map[string]bool
+	DisabledTools map[string]bool
+	// ReadOnly fixes subagents in plan mode (true) or build mode (false).
+	// It must differ from Sandbox.ReadOnly, and the sessions' mode can then
+	// not be switched. Nil lets subagents follow the session's mode.
+	ReadOnly *bool
+	// PreparedSystemPrompt is the prompt of subagents whose agent file has
+	// none. Empty uses the session's prompt.
+	PreparedSystemPrompt string
 }
 
 type SessionOptions struct {
@@ -160,6 +178,10 @@ type Client struct {
 	disableTasks  bool
 	disableDate   bool
 	resolver      SubagentModelResolver
+
+	// subagentPrompt is the prompt of subagents without one of their own;
+	// empty means systemPrompt.
+	subagentPrompt string
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -300,6 +322,22 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 	if err := registry.ValidateConfig(); err != nil {
 		return nil, err
 	}
+	subagentPrompt := ""
+	if sub := opts.Subagents; sub != nil {
+		if sub.ReadOnly != nil && *sub.ReadOnly == opts.Sandbox.ReadOnly {
+			return nil, fmt.Errorf("subagents ReadOnly must differ from Sandbox.ReadOnly; leave it nil to follow the session")
+		}
+		disabled := cloneBoolMap(sub.DisabledTools)
+		if opts.ToolMode == ToolModeNone {
+			disabled = cloneBoolMap(registry.DisabledTools)
+		}
+		registry = registry.WithSubagentTools(internaltools.SubagentTools{
+			EnabledTools:  sub.EnabledTools,
+			DisabledTools: disabled,
+			PlanMode:      sub.ReadOnly,
+		})
+		subagentPrompt = strings.TrimSpace(sub.PreparedSystemPrompt)
+	}
 
 	systemPrompt := strings.TrimSpace(opts.PreparedSystemPrompt)
 	if systemPrompt == "" {
@@ -309,7 +347,7 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 			Tools:      registry.ToolDefinitions(),
 		})
 	}
-	return &Client{
+	client := &Client{
 		ctx:           ctx,
 		logger:        logger,
 		provider:      provider,
@@ -325,7 +363,16 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 		disableDate:   opts.DisableCurrentDate,
 		resolver:      opts.SubagentModelResolver,
 		sessions:      map[string]*Session{},
-	}, nil
+	}
+	client.subagentPrompt = subagentPrompt
+	return client, nil
+}
+
+func (c *Client) sessionSubagentPrompt(workspaceDir string) string {
+	if c.subagentPrompt == "" {
+		return ""
+	}
+	return systemPromptWithWorkspace(c.subagentPrompt, workspaceDir)
 }
 
 func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
@@ -393,6 +440,7 @@ func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
 		DisableTasks:         c.disableTasks,
 		DisableCurrentDate:   c.disableDate,
 		PermissionTimeout:    opts.PermissionTimeout,
+		SubagentSystemPrompt: c.sessionSubagentPrompt(absWorkspace),
 	})
 	if err != nil {
 		return nil, err

@@ -252,3 +252,119 @@ Feature: Teaching caretz my project
     And the file "fixed.txt" contains "fixed"
     And caretz's answer contains "The fixer fixed it"
     And the user message in the last request contains "Background subagent \"fixer\" completed."
+
+  # Test: TestCustomizationCoordinatorDelegatesChanges (e2e/customization_test.go)
+  Scenario: a coordinating session can't change files, so it delegates the change to an agent that can
+    Given my caretz config is:
+      """
+      {
+        "profile": "coordinator",
+        "profiles": {
+          "coordinator": {
+            "main": {
+              "plan": true,
+              "disabledTools": ["Edit", "Write", "SendFile"],
+              "systemPrompt": "You coordinate the team and delegate every change."
+            }
+          }
+        }
+      }
+      """
+    And a file "notes.txt" containing:
+      """
+      draft
+      """
+    And a file ".caretz/agents/fixer.md" containing:
+      """
+      ---
+      description: Makes the requested change.
+      mode: subagent
+      ---
+      Make the requested change.
+      """
+    And the assistant hands "rewrite notes.txt" to the "fixer" agent
+    And the "fixer" agent runs:
+      """
+      echo rewritten > notes.txt
+      """
+    And the "fixer" agent replies "Rewrote notes.txt"
+    And the assistant replies "The fixer rewrote your notes"
+    When I ask caretz "rewrite my notes"
+    Then caretz finishes successfully
+    And the assistant cannot use the "Write" tool
+    And the assistant cannot use the "Edit" tool
+    And the instructions the assistant received contains "You coordinate the team"
+    And the prompt the assistant received contains "You coordinate: this session can't change the workspace"
+    And the file "notes.txt" contains "rewritten"
+    And caretz's answer contains "The fixer rewrote your notes"
+    And the fixer can use the Write tool and doesn't get the coordinator's prompt
+
+  # Test: TestCustomizationCoordinatorDirectChangeFails (e2e/customization_test.go)
+  Scenario: a coordinating session's own commands can't change files
+    Given my caretz config is:
+      """
+      {
+        "profile": "coordinator",
+        "profiles": {
+          "coordinator": {
+            "main": {
+              "plan": true,
+              "disabledTools": ["Edit", "Write", "SendFile"],
+              "systemPrompt": "You coordinate the team and delegate every change."
+            }
+          }
+        }
+      }
+      """
+    And a file "notes.txt" containing:
+      """
+      draft
+      """
+    And the assistant runs:
+      """
+      echo rewritten > notes.txt
+      """
+    And the assistant replies "I can't change files myself"
+    When I ask caretz "rewrite my notes"
+    Then caretz finishes successfully
+    And the file "notes.txt" is "draft"
+
+  # Test: TestCustomizationPlanFlagKeepsCoordinatorSubagentsReadOnly (e2e/customization_test.go)
+  Scenario: with --plan, the subagents of a coordinating session can't change files either
+    Given my caretz config is:
+      """
+      {
+        "profile": "coordinator",
+        "profiles": {
+          "coordinator": {
+            "main": {
+              "plan": true,
+              "disabledTools": ["Edit", "Write", "SendFile"],
+              "systemPrompt": "You coordinate the team and delegate every change."
+            }
+          }
+        }
+      }
+      """
+    And a file "notes.txt" containing:
+      """
+      draft
+      """
+    And a file ".caretz/agents/fixer.md" containing:
+      """
+      ---
+      description: Makes the requested change.
+      mode: subagent
+      ---
+      Make the requested change.
+      """
+    And the assistant hands "rewrite notes.txt" to the "fixer" agent
+    And the "fixer" agent runs:
+      """
+      echo rewritten > notes.txt
+      """
+    And the "fixer" agent replies "I could not write notes.txt"
+    And the assistant replies "Nothing changed"
+    When I ask caretz "rewrite my notes" with --plan
+    Then caretz finishes successfully
+    And the file "notes.txt" is "draft"
