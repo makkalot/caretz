@@ -37,13 +37,16 @@ type PlanRequest struct {
 }
 
 // Roles are the model calls of a goal. Each gets the state it may read. The
-// planner explores the workspace itself. Verification is two calls on the
-// verifier model: the reviewer reads the change with read-only tools, then
-// the judge decides from the checks and the review.
+// planner explores the workspace itself. Verification runs on the verifier
+// model: the reviewer reads the change with read-only tools, the prover tries
+// to demonstrate each blocker or major finding, which the harness replays,
+// then the judge decides from the checks and the proven review.
 type Roles interface {
 	Plan(ctx context.Context, state State, request PlanRequest) (Proposal, error)
 	Work(ctx context.Context, state State, task Task) (Handoff, error)
 	Review(ctx context.Context, state State, checks string) (Review, error)
+	// Prove returns one proof per finding, in order.
+	Prove(ctx context.Context, state State, findings []Finding) (Proved, error)
 	Judge(ctx context.Context, state State, checks string, review Review) (Verdict, error)
 }
 
@@ -710,6 +713,9 @@ func (e *Engine) verify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if review, err = e.prove(ctx, review); err != nil {
+		return err
+	}
 	if err := e.emit(EventReviewed, fmt.Sprintf("Review: %d findings (%d blocking)", len(review.Findings), review.BlockingFindings()), "", ReviewedData{Review: review, Tokens: review.Tokens}); err != nil {
 		return err
 	}
@@ -727,6 +733,52 @@ func (e *Engine) verify(ctx context.Context) error {
 		return err
 	}
 	return e.escalate(verdict.Failures(review))
+}
+
+// prove sends the claimed findings without a proof to the prover, blockers
+// first, at most MaxProvedFindings of them. The rest are skipped and cannot
+// block. Prover tokens are added to the review's.
+func (e *Engine) prove(ctx context.Context, review Review) (Review, error) {
+	var candidates []int
+	for i, finding := range review.Findings {
+		if finding.Claimed() && finding.Proof == nil {
+			candidates = append(candidates, i)
+		}
+	}
+	if len(candidates) == 0 {
+		return review, nil
+	}
+	blockersFirst := func(i int) int {
+		if review.Findings[i].Severity == "blocker" {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(candidates, func(a, b int) int { return blockersFirst(a) - blockersFirst(b) })
+	if len(candidates) > MaxProvedFindings {
+		for _, i := range candidates[MaxProvedFindings:] {
+			review.Findings[i].Proof = &Proof{Status: ProofSkipped, Reason: fmt.Sprintf("over the limit of %d proved findings per round", MaxProvedFindings)}
+		}
+		candidates = candidates[:MaxProvedFindings]
+	}
+	findings := make([]Finding, len(candidates))
+	for n, i := range candidates {
+		findings[n] = review.Findings[i]
+	}
+	e.notify(ctx, fmt.Sprintf("goal prover started: %d findings", len(findings)))
+	proved, err := e.Roles.Prove(ctx, e.state, findings)
+	if err != nil {
+		return review, err
+	}
+	if len(proved.Proofs) != len(findings) {
+		return review, fmt.Errorf("prover returned %d proofs for %d findings", len(proved.Proofs), len(findings))
+	}
+	for n, i := range candidates {
+		proof := proved.Proofs[n]
+		review.Findings[i].Proof = &proof
+	}
+	review.Tokens += proved.Tokens
+	return review, nil
 }
 
 // stuckEvidence returns the evidence failures that work cannot fix: checks

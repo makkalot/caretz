@@ -72,6 +72,7 @@ Rules:
 - Every evidence item sets expect: "fail" when it proves new behavior, so it must fail before any work; "pass" when it guards what already works, such as the build or the existing tests. The harness runs evidence before the first task (and evidence a check task writes when that task finishes) and stops on any that ends otherwise: a check of new behavior that already passes cannot show the goal was done. The approved evidence shows each baseline result.
 - The plan is a patch. Tasks you do not name stay as they are. Add a task with a ref other ops may use; revise or drop an unfinished task by its ID. Done tasks cannot change. A failed task must be revised with a new approach or dropped. Attempts show how often a task ran: one that keeps failing needs a different approach, a smaller step, or a check task first.
 - Do not recreate verified work: a new task may reuse the check of a done task only if the failure report lists that check as failing, or the failure report comes from the verifier (its gaps fail no check; prefer a check task that writes a test which fails until the gap is fixed).
+- A review failure with a confirmed proof was demonstrated by the harness. For proof kind "test", its patch adds a test that fails because of the defect: add a check task that adopts that test into the repository, and grade the fix with the proof's command as the check ({"shell": the command}, written_by that check task). For proof kind "mutation", the named check still passes with the feature broken by the patch: strengthen that check so it fails on the mutation (through evidence_change when it is approved evidence).
 - Environment limits: when the failure report contains env_blocked, or work needs network access, permissions or tools the sandbox denies, never weaken, skip or rewrite checks to avoid it. Set needs_human and ask for the exact permission or decision instead.
 - When the goal links an issue or document, its referenced material is the specification: derive criteria, tasks and evidence from it. If it was not fetched, try WebFetch (or gh via Bash for GitHub) before asking the user.
 - Dependencies must be acyclic. Do not perform implementation work. If a user decision is essential, set needs_human and ask one precise question.
@@ -108,7 +109,7 @@ func planGoal(ctx context.Context, session *agent.AgentSession, state goal.State
 		return goal.ValidatePlan(ctx, validator, state, candidate, request.Mode)
 	}}
 	prompt := goalPlanPrompt(state, request.Mode, request.Reason, session.WorkspaceDir())
-	stats, err := callGoalJSON(ctx, session, "planner", "Plan remaining tasks", prompt, goalInspectTools, state.Models.Planner, &plan)
+	stats, err := callGoalJSON(ctx, session, "planner", "Plan remaining tasks", prompt, goalWorkspaceTools(session, goalInspectTools...), state.Models.Planner, &plan)
 	if err != nil {
 		return goal.Proposal{}, err
 	}

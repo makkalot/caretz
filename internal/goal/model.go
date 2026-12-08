@@ -166,6 +166,9 @@ type Failure struct {
 	Status string `json:"status"`
 	Reason string `json:"reason"`
 	Tail   string `json:"output_tail,omitempty"`
+	// Proof is the confirmed proof of an accepted review finding. A test
+	// proof's command must become the fix task's check.
+	Proof *Proof `json:"proof,omitempty"`
 }
 
 // Reference is material the goal links to, such as the issue it implements.
@@ -190,6 +193,62 @@ type Finding struct {
 	Criterion string `json:"criterion,omitempty"`
 	Problem   string `json:"problem"`
 	Fix       string `json:"fix,omitempty"`
+	// HowToProve is the reviewer's hint for the prover: the test to write
+	// or the mutation to try, and the command that would show it.
+	HowToProve string `json:"how_to_prove,omitempty"`
+	// Proof is set by the harness, never by the reviewer.
+	Proof *Proof `json:"proof,omitempty"`
+}
+
+// Proof kinds: a test that fails because of the defect, or a mutation that
+// breaks the implementation while a goal check still passes.
+const (
+	ProofTest     = "test"
+	ProofMutation = "mutation"
+)
+
+// Proof statuses. Only a confirmed finding can block the goal.
+const (
+	// ProofConfirmed: the harness replayed the proof and it showed the defect.
+	ProofConfirmed = "confirmed"
+	// ProofRejected: the harness replayed the proof and it did not.
+	ProofRejected = "rejected"
+	// ProofInconclusive: the proof could not run cleanly, such as a control
+	// run that failed or a command the sandbox blocked.
+	ProofInconclusive = "inconclusive"
+	// ProofUnproven: the prover found no command that shows the defect.
+	ProofUnproven = "unproven"
+	// ProofSkipped: no prover ran, for example over the per-round limit or
+	// outside a git repository.
+	ProofSkipped = "skipped"
+	// ProofOutOfScope: the finding is not in a file this goal changed.
+	ProofOutOfScope = "out_of_scope"
+)
+
+// MaxProvedFindings caps how many findings the prover tries per round.
+const MaxProvedFindings = 5
+
+// Proof is the harness's replay of the prover's demonstration of a finding.
+// The prover's own runs never count: the harness re-applies the patch and
+// runs the command itself.
+type Proof struct {
+	Status      string   `json:"status"`
+	Kind        string   `json:"kind,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Timeout     int      `json:"timeout_seconds,omitempty"`
+	Patch       string   `json:"patch,omitempty"`
+	Files       []string `json:"files,omitempty"`
+	Explanation string   `json:"explanation,omitempty"`
+	// Reason says why the proof ended with its status.
+	Reason string `json:"reason,omitempty"`
+	Tail   string `json:"output_tail,omitempty"`
+}
+
+// Proved is what the prover returns for a round: one proof per finding it
+// was given, in order, and what it spent.
+type Proved struct {
+	Proofs []Proof
+	Tokens int64
 }
 
 func (f Finding) Location() string {
@@ -199,8 +258,23 @@ func (f Finding) Location() string {
 	return f.File
 }
 
-func (f Finding) Blocking() bool {
+// Claimed reports a finding the reviewer rated blocker or major. It blocks
+// the goal only once the harness confirms its proof.
+func (f Finding) Claimed() bool {
 	return f.Severity == "blocker" || f.Severity == "major"
+}
+
+// Blocking reports a claimed finding whose proof the harness confirmed.
+func (f Finding) Blocking() bool {
+	return f.Claimed() && f.Proof != nil && f.Proof.Status == ProofConfirmed
+}
+
+// ProofStatus names the finding's proof status, or "" when it has none.
+func (f Finding) ProofStatus() string {
+	if f.Proof == nil {
+		return ""
+	}
+	return f.Proof.Status
 }
 
 // Review is the reviewer's report on the change: whether each criterion is
@@ -327,7 +401,11 @@ func (v Verdict) Failures(review Review) []Failure {
 		if finding.Fix != "" {
 			reason += " — fix: " + finding.Fix
 		}
-		failures = append(failures, Failure{Source: "review", Check: finding.Location(), Key: "review:" + finding.File, Status: finding.Severity, Reason: Compact(reason, 400)})
+		failure := Failure{Source: "review", Check: finding.Location(), Key: "review:" + finding.File, Status: finding.Severity, Reason: Compact(reason, 400)}
+		if finding.Blocking() {
+			failure.Proof = finding.Proof
+		}
+		failures = append(failures, failure)
 	}
 	if len(failures) == 0 {
 		failures = append(failures, Failure{Source: "judge", Status: "gap", Reason: Compact(v.Reason, 300)})

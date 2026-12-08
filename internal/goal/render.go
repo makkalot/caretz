@@ -213,8 +213,40 @@ func FormatReview(review Review) string {
 			fmt.Fprintf(&b, " — fix: %s", finding.Fix)
 		}
 		b.WriteByte('\n')
+		if proof := finding.Proof; proof != nil {
+			fmt.Fprintf(&b, "  proof: %s", proof.Status)
+			if finding.Blocking() {
+				b.WriteString(" (blocking)")
+			} else if finding.Claimed() {
+				b.WriteString(" (not blocking: only a confirmed proof blocks)")
+			}
+			if proof.Kind != "" {
+				fmt.Fprintf(&b, "; %s proof, command: %s", proof.Kind, proof.Command)
+			}
+			if proof.Reason != "" {
+				fmt.Fprintf(&b, "; %s", proof.Reason)
+			}
+			b.WriteByte('\n')
+			if proof.Explanation != "" {
+				fmt.Fprintf(&b, "  prover: %s\n", Compact(proof.Explanation, 400))
+			}
+			if proof.Status == ProofConfirmed && len(proof.Files) > 0 {
+				fmt.Fprintf(&b, "  proof changes: %s\n", strings.Join(proof.Files, ", "))
+			}
+			if proof.Tail != "" {
+				fmt.Fprintf(&b, "  harness output (tail):\n%s\n", indentLines(proof.Tail, "    "))
+			}
+		}
 	}
 	return b.String()
+}
+
+func indentLines(text, prefix string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = prefix + line
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ReviewNotes lists the non-blocking notes of a finished goal: findings the
@@ -234,6 +266,8 @@ func ReviewNotes(review *Review, verdict *Verdict) []string {
 			notes = append(notes, fmt.Sprintf("F%d [%s, dismissed: %s] %s: %s", i+1, finding.Severity, Preview(decision.Reason, 120), finding.Location(), Preview(finding.Problem, 160)))
 		case finding.Severity == "minor":
 			notes = append(notes, fmt.Sprintf("F%d [minor] %s: %s", i+1, finding.Location(), Preview(finding.Problem, 160)))
+		case !finding.Blocking():
+			notes = append(notes, fmt.Sprintf("F%d [%s, %s] %s: %s", i+1, finding.Severity, DefaultString(finding.ProofStatus(), "unproven"), finding.Location(), Preview(finding.Problem, 160)))
 		}
 	}
 	return notes
@@ -259,7 +293,11 @@ func ReviewProgress(review Review) string {
 		if finding.Blocking() {
 			mark = "✗"
 		}
-		fmt.Fprintf(&b, "\n  %s F%d %s %s — %s", mark, i+1, finding.Severity, finding.Location(), Preview(finding.Problem, 200))
+		severity := finding.Severity
+		if status := finding.ProofStatus(); status != "" {
+			severity += ", " + status
+		}
+		fmt.Fprintf(&b, "\n  %s F%d %s %s — %s", mark, i+1, severity, finding.Location(), Preview(finding.Problem, 200))
 	}
 	return b.String()
 }

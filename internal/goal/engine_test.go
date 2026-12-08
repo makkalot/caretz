@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -60,6 +61,26 @@ type fakeRoles struct {
 	verdicts []Verdict
 	requests []PlanRequest
 	workers  int
+	// review, when set, replaces the default review.
+	review *Review
+	// prove returns the proof of each finding; nil leaves every finding
+	// unproven.
+	prove  func(Finding) Proof
+	proved [][]Finding
+	judged []Review
+}
+
+func (r *fakeRoles) Prove(_ context.Context, _ State, findings []Finding) (Proved, error) {
+	r.proved = append(r.proved, findings)
+	proved := Proved{Tokens: 7}
+	for _, finding := range findings {
+		proof := Proof{Status: ProofUnproven}
+		if r.prove != nil {
+			proof = r.prove(finding)
+		}
+		proved.Proofs = append(proved.Proofs, proof)
+	}
+	return proved, nil
 }
 
 func (r *fakeRoles) Plan(_ context.Context, _ State, request PlanRequest) (Proposal, error) {
@@ -80,10 +101,16 @@ func (r *fakeRoles) Work(context.Context, State, Task) (Handoff, error) {
 }
 
 func (r *fakeRoles) Review(context.Context, State, string) (Review, error) {
+	if r.review != nil {
+		review := *r.review
+		review.Findings = append([]Finding(nil), r.review.Findings...)
+		return review, nil
+	}
 	return Review{Summary: "fine", Criteria: []CriterionResult{{Criterion: "works", Status: "met", Evidence: []string{"main.go:1"}}}, Tokens: 30}, nil
 }
 
-func (r *fakeRoles) Judge(context.Context, State, string, Review) (Verdict, error) {
+func (r *fakeRoles) Judge(_ context.Context, _ State, _ string, review Review) (Verdict, error) {
+	r.judged = append(r.judged, review)
 	verdict := r.verdicts[0]
 	if len(r.verdicts) > 1 {
 		r.verdicts = r.verdicts[1:]
@@ -293,7 +320,8 @@ func TestApplyPatchOwnsTaskIdentity(t *testing.T) {
 }
 
 func TestVerdictMustAddressBlockingFindings(t *testing.T) {
-	review := Review{Findings: []Finding{{Severity: "blocker", File: "main.go", Line: 2, Problem: "never registered", Fix: "register it"}, {Severity: "minor", File: "a.md", Problem: "typo"}}}
+	proof := &Proof{Status: ProofConfirmed, Kind: ProofTest, Command: "go test ./... -run TestRegistered"}
+	review := Review{Findings: []Finding{{Severity: "blocker", File: "main.go", Line: 2, Problem: "never registered", Fix: "register it", Proof: proof}, {Severity: "minor", File: "a.md", Problem: "typo"}}}
 	for name, test := range map[string]struct {
 		verdict Verdict
 		want    string
@@ -314,8 +342,85 @@ func TestVerdictMustAddressBlockingFindings(t *testing.T) {
 	}
 	accepted := Verdict{Reason: "gap", Gaps: []string{"no docs"}, Decisions: []FindingDecision{{Index: 1, Decision: "accept"}, {Index: 2, Decision: "dismiss", Reason: "cosmetic"}}}
 	failures := accepted.Failures(review)
-	if len(failures) != 2 || failures[0].Source != "judge" || failures[1].Source != "review" || failures[1].Check != "main.go:2" || !strings.Contains(failures[1].Reason, "fix: register it") {
+	if len(failures) != 2 || failures[0].Source != "judge" || failures[1].Source != "review" || failures[1].Check != "main.go:2" || !strings.Contains(failures[1].Reason, "fix: register it") || failures[1].Proof != proof {
 		t.Fatalf("failures = %+v", failures)
+	}
+}
+
+// The fix of a confirmed test proof is graded by the proof's own command.
+func TestPlanMustGradeFixWithProofCommand(t *testing.T) {
+	state := State{Failures: []Failure{
+		{Source: "review", Check: "main.go:2", Proof: &Proof{Status: ProofConfirmed, Kind: ProofTest, Command: "sh tests/registered.sh", Files: []string{"tests/registered.sh"}}},
+		{Source: "review", Check: "main.go:1", Proof: &Proof{Status: ProofConfirmed, Kind: ProofMutation, Command: "true"}},
+	}}
+	unrelated := []Task{{ID: "T2", Check: Check{Shell: "go test ./..."}}}
+	if err := requireProofChecks(state, unrelated); err == nil || !strings.Contains(err.Error(), `{"shell":"sh tests/registered.sh"}`) || !strings.Contains(err.Error(), "tests/registered.sh") {
+		t.Fatalf("plan without the proof check: %v", err)
+	}
+	for _, check := range []Check{{Shell: "sh tests/registered.sh"}, {Argv: []string{"sh", "tests/registered.sh"}}} {
+		if err := requireProofChecks(state, append(unrelated, Task{ID: "T3", Check: check})); err != nil {
+			t.Fatalf("plan grading the fix with %+v: %v", check, err)
+		}
+	}
+}
+
+// Only a finding the harness confirmed can block: an unproven blocker needs
+// no decision and cannot stop done=true.
+func TestVerdictIgnoresUnprovenBlockers(t *testing.T) {
+	for _, status := range []string{ProofRejected, ProofInconclusive, ProofUnproven, ProofSkipped, ProofOutOfScope} {
+		review := Review{Findings: []Finding{{Severity: "blocker", File: "main.go", Line: 2, Problem: "never registered", Proof: &Proof{Status: status}}}}
+		if review.BlockingFindings() != 0 {
+			t.Fatalf("%s finding counts as blocking", status)
+		}
+		verdict := Verdict{Done: true, Reason: "checks prove it", Decisions: []FindingDecision{{Index: 1, Decision: "accept"}}}
+		if err := verdict.Validate(review); err != nil {
+			t.Fatalf("%s finding blocked done: %v", status, err)
+		}
+	}
+}
+
+func TestEngineProvesClaimedFindingsBeforeTheJudge(t *testing.T) {
+	var findings []Finding
+	for i := 1; i <= MaxProvedFindings+2; i++ {
+		findings = append(findings, Finding{Severity: "major", File: "main.go", Line: i, Problem: fmt.Sprintf("major %d", i)})
+	}
+	findings = append(findings,
+		Finding{Severity: "blocker", File: "main.go", Line: 99, Problem: "blocker"},
+		Finding{Severity: "minor", File: "main.go", Line: 1, Problem: "minor"},
+		Finding{Severity: "major", File: "other.go", Line: 1, Problem: "outside", Proof: &Proof{Status: ProofOutOfScope}},
+	)
+	roles := &fakeRoles{
+		plans:    []Proposal{onePlan("check-1")},
+		verdicts: []Verdict{done},
+		review:   &Review{Summary: "found", Criteria: []CriterionResult{{Criterion: "works", Status: "met", Evidence: []string{"main.go:1"}}}, Findings: findings, Tokens: 30},
+		prove: func(finding Finding) Proof {
+			if finding.Severity == "blocker" {
+				return Proof{Status: ProofConfirmed, Kind: ProofTest, Command: "go test ./..."}
+			}
+			return Proof{Status: ProofRejected, Reason: "test passed"}
+		},
+	}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roles.proved) != 1 || len(roles.proved[0]) != MaxProvedFindings || roles.proved[0][0].Problem != "blocker" {
+		t.Fatalf("proved = %+v, want %d findings, the blocker first", roles.proved, MaxProvedFindings)
+	}
+	judged := roles.judged[0]
+	statuses := map[string]string{}
+	for _, finding := range judged.Findings {
+		statuses[finding.Problem] = finding.ProofStatus()
+	}
+	if statuses["blocker"] != ProofConfirmed || statuses["major 1"] != ProofRejected || statuses["major 5"] != ProofSkipped || statuses["major 7"] != ProofSkipped || statuses["minor"] != "" || statuses["outside"] != ProofOutOfScope {
+		t.Fatalf("proof statuses = %v", statuses)
+	}
+	if judged.BlockingFindings() != 1 || judged.Tokens != 37 {
+		t.Fatalf("judged review blocking %d, tokens %d", judged.BlockingFindings(), judged.Tokens)
+	}
+	if state.Review == nil || state.Review.BlockingFindings() != 1 {
+		t.Fatalf("state review = %+v", state.Review)
 	}
 }
 
