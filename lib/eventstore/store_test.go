@@ -3,8 +3,11 @@ package eventstore
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +44,65 @@ func TestInMemoryStoreAppendGetLogsAndDuplicates(t *testing.T) {
 
 	if err := store.Append(event2); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate append error = %v, want ErrDuplicate", err)
+	}
+}
+
+// A goal worker's context log was read by the harness collecting its result
+// while a background-job notice started another turn on it. Both readers
+// seeked the one shared file, so one parsed a mix of two lines and the goal
+// stalled with "failed to unmarshal event at offset N".
+func TestFileMemoryStoreServesConcurrentReadersAndWriters(t *testing.T) {
+	store, err := NewFileMemoryStore(filepath.Join(t.TempDir(), "context.jsonpl"))
+	if err != nil {
+		t.Fatalf("NewFileMemoryStore: %v", err)
+	}
+	body := strings.Repeat("x", 4096)
+	appendEvent := func(version uint64) error {
+		payload := fmt.Sprintf(`{"Content":%q,"n":%d}`, body, version)
+		return store.Append(types.NewEvent(types.NewOriginator("worker", version), "LLMAgentMessage.Created", payload))
+	}
+	for v := uint64(1); v <= 40; v++ {
+		if err := appendEvent(v); err != nil {
+			t.Fatalf("Append %d: %v", v, err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				if _, err := store.Get(types.NewOriginator("worker", 0), false); err != nil {
+					errs <- err
+					return
+				}
+				if _, err := store.Logs(0, 100, ""); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for v := uint64(41); v <= 80; v++ {
+			if err := appendEvent(v); err != nil {
+				errs <- err
+				return
+			}
+		}
+	})
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent use: %v", err)
+	}
+
+	events, err := store.Get(types.NewOriginator("worker", 0), false)
+	if err != nil {
+		t.Fatalf("Get after: %v", err)
+	}
+	if len(events) != 80 {
+		t.Fatalf("events = %d, want 80", len(events))
 	}
 }
 

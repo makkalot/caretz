@@ -563,7 +563,10 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 	ctx = turnscope.With(ctx, scope)
 	// A subagent running inside its parent's turn keeps the parent's
 	// notifier: the parent outlives the child and owns the shared shell.
-	if !tools.HasBackgroundJobNotifier(ctx) {
+	// A child run outside one, such as a goal worker, gets none: its task is
+	// over when its turn ends, so a report turn after it is read by no one
+	// and races the caller collecting the child's result.
+	if !tools.HasBackgroundJobNotifier(ctx) && !a.childSession {
 		ctx = tools.WithBackgroundJobNotifier(ctx, a.reportBackgroundJob)
 	}
 	userPersisted := inContext && !retryingInterruptedTurn
