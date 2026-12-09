@@ -147,9 +147,19 @@ func callChoices(choices func() []config.ModelChoice) []config.ModelChoice {
 	return choices()
 }
 
-func newGoalEngine(session *agent.AgentSession) *goal.Engine {
+// inModelTurnKey marks a context that runs inside the model's turn, such as
+// a goal tool call. The turn holds the session, so the goal must not wait
+// for it.
+type inModelTurnKey struct{}
+
+func withinModelTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inModelTurnKey{}, true)
+}
+
+func newGoalEngine(ctx context.Context, session *agent.AgentSession) *goal.Engine {
+	inTurn, _ := ctx.Value(inModelTurnKey{}).(bool)
 	return &goal.Engine{
-		Store:  goalStore{session: session, limits: goalLimits},
+		Store:  goalStore{session: session, limits: goalLimits, inModelTurn: inTurn},
 		Roles:  goalRoles{session: session},
 		Exec:   goalExec{session: session},
 		Limits: goalLimits,
@@ -165,7 +175,7 @@ func stepGoal(ctx context.Context, session *agent.AgentSession, in goal.Input) (
 	}
 	// The prior state only feeds the plan diff; Step reports load errors.
 	before, _, _ := loadGoalState(session)
-	state, err := newGoalEngine(session).Step(ctx, in)
+	state, err := newGoalEngine(ctx, session).Step(ctx, in)
 	if err != nil {
 		return Result{}, err
 	}
@@ -180,7 +190,7 @@ func stepGoal(ctx context.Context, session *agent.AgentSession, in goal.Input) (
 			break
 		}
 		in = decision
-		if state, err = newGoalEngine(session).Step(ctx, in); err != nil {
+		if state, err = newGoalEngine(ctx, session).Step(ctx, in); err != nil {
 			return Result{}, err
 		}
 	}

@@ -6,9 +6,13 @@ description: "Respond to questions and change course mid-goal."
 
 # Answer, Retry, and Stop
 
-When a decision needs you, Caretz prints the question and your options:
+When a decision needs you, Caretz prints who asks, where your answer goes, the
+question, and your options:
 
 ```text
+Asked by: the worker of task T3 (Export the filtered rows)
+Your answer goes to: the worker of task T3, which reruns the task with it
+
 Which rows should the CSV contain?
 Next:
 - /goal:why — every failing check with its full output
@@ -16,12 +20,16 @@ Next:
 - /goal:answer <your answer> — resume
 ```
 
-Answer with `/goal:answer Use the currently filtered rows`. Plain messages go
+A question comes from the planner, from a task's worker, or from the goal
+harness itself (changed evidence, a check the sandbox refused, checks that keep
+failing). An answer to a worker reruns its task without a new plan; an answer
+to the planner makes a new plan. Answer with `/goal:answer Use the currently
+filtered rows`. Plain messages go
 to the model as usual and never resume the goal, so you can ask "why did T9
 fail?" first. Other commands:
 
 ```text
-/goal:why        every failing check with its full output
+/goal:why        every failing check with its full output, and the review behind a review failure
 /goal:status     what it is doing and what it needs
 /goal:report     what it decided without you (--yes, --auto)
 /goal:resume     continue after an interruption, or after an answer from chat

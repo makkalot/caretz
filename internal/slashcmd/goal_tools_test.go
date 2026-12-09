@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +77,12 @@ func TestGoalAmendAnswerNeedsApprovalAndWaitsForResume(t *testing.T) {
 	if err != nil || !strings.Contains(status, "Which rows should be exported?") || !strings.Contains(status, "/goal:why") {
 		t.Fatalf("GoalStatus = %q, %v", status, err)
 	}
+	// The user can tell whom they answer: the blocked task's worker.
+	for _, want := range []string{"Asked by: the worker of task T1 (", "Your answer goes to: the worker of task T1, which reruns the task with it"} {
+		if !strings.Contains(status, want) {
+			t.Fatalf("GoalStatus lacks %q:\n%s", want, status)
+		}
+	}
 
 	for _, decision := range []string{eventing.PermissionDecisionDeny, eventing.PermissionDecisionAllow} {
 		result := make(chan string, 1)
@@ -87,7 +94,7 @@ func TestGoalAmendAnswerNeedsApprovalAndWaitsForResume(t *testing.T) {
 			result <- out
 		}()
 		request := waitForGoalPermission(t, session)
-		if request.Capability != GoalAmendCapability || request.Preview != "filtered rows" || !request.NoSessionGrant || !strings.Contains(request.Command, "/goal:resume") {
+		if request.Capability != GoalAmendCapability || request.Preview != "filtered rows" || !request.NoSessionGrant || !strings.Contains(request.Command, "/goal:resume") || !strings.Contains(request.Command, "for the worker of task T1") {
 			t.Fatalf("permission request = %+v", request)
 		}
 		if err := session.ResolvePermission(eventing.PermissionResolution{RequestID: request.RequestID, Decision: decision}); err != nil {
@@ -109,6 +116,64 @@ func TestGoalAmendAnswerNeedsApprovalAndWaitsForResume(t *testing.T) {
 
 	result := runGoalCommand(t, session, GoalResumeCommand{}, "")
 	if !strings.Contains(result.Message, "Goal complete") || !strings.Contains(provider.workerPrompts[1], "User answer: filtered rows") {
+		t.Fatalf("resume = %+v", result)
+	}
+}
+
+// The model calls GoalAmend inside its own turn, which holds the session.
+// Recording the answer must not wait for the session the turn already
+// holds: it once hung there, and Esc could not end the turn.
+func TestGoalAmendInsideAModelTurnFinishesTheTurn(t *testing.T) {
+	session, provider := pauseOnBlockedWorker(t)
+	defer closeGoalTestSession(t, session)
+	provider.chat = func(messages []llm.Message) (llm.Response, bool) {
+		last := messages[len(messages)-1]
+		switch {
+		case last.Role == llm.RoleTool:
+			return goalMockAnswer("Recorded; run /goal:resume."), true
+		case strings.Contains(last.Content, "answer the goal"):
+			call := goalToolCall("GoalAmend", map[string]string{"action": "answer", "text": "filtered rows", "reason": "the user said so"})
+			return llm.Response{ToolCalls: []llm.ToolCall{call}, Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}}}, true
+		}
+		return llm.Response{}, false
+	}
+
+	var mu sync.Mutex
+	var shown []string
+	ctx := WithProgress(context.Background(), func(message string) {
+		mu.Lock()
+		defer mu.Unlock()
+		shown = append(shown, message)
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := session.CallUntilStopWithPermissions(ctx, "answer the goal: filtered rows", nil)
+		done <- err
+	}()
+	request := waitForGoalPermission(t, session)
+	if err := session.ResolvePermission(eventing.PermissionResolution{RequestID: request.RequestID, Decision: eventing.PermissionDecisionAllow}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn hung after GoalAmend recorded the answer")
+	}
+	if state := mustLoadGoal(t, session); state.Answer != "filtered rows" {
+		t.Fatalf("answer %q, stage %s", state.Answer, state.Stage)
+	}
+	// The user sees the next step without relying on the model's reply.
+	mu.Lock()
+	lines := strings.Join(shown, "\n")
+	mu.Unlock()
+	if !strings.Contains(lines, "your answer is recorded; run /goal:resume") {
+		t.Fatalf("progress lacks the next step:\n%s", lines)
+	}
+	// The task panel catches up on the next step outside the turn.
+	if result := runGoalCommand(t, session, GoalResumeCommand{}, ""); !strings.Contains(result.Message, "Goal complete") {
 		t.Fatalf("resume = %+v", result)
 	}
 }

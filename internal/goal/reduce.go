@@ -273,6 +273,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		}
 		review := data.Review
 		s.Review, s.Verdict = &review, nil
+		s.ReviewPass, s.ReviewedAt = s.Pass, &at
 		s.TokensUsed += data.Tokens
 		s.logf("", "review: %d findings (%d blocking) — %s", len(review.Findings), review.BlockingFindings(), Preview(review.Summary, 160))
 	case EventJudged:
@@ -284,6 +285,9 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		s.Verdict = &verdict
 		s.TokensUsed += data.Tokens
 		s.Summary = Compact(DefaultString(verdict.Summary, FirstSentence(verdict.Reason)), 300)
+		if s.AutoApprove && s.Review != nil && len(verdict.Decisions) > 0 {
+			s.decideJudgement(*s.Review, verdict)
+		}
 		result := "gap"
 		if verdict.Done {
 			result = "done"
@@ -298,7 +302,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 			s.decide(DecisionSkipped, data.Skipped, "replanned instead of asking you")
 		}
 		s.Repeated = RepeatedChecks(s.Failures, data.Failures)
-		s.Failures, s.Suspect = data.Failures, data.Suspect
+		s.Failures, s.Suspect, s.FailuresPass = data.Failures, data.Suspect, s.Pass
 		s.note(EntryFeedback, "", Compact(fmt.Sprintf("pass %d: %s", s.Pass, SummarizeFailures(data.Failures)), 500))
 		if key := FailureKey(data.Failures); key == s.NoProgressKey {
 			s.NoProgressPasses++
@@ -335,8 +339,9 @@ func (s *State) apply(event eventing.GoalEvent) error {
 			return err
 		}
 		s.Question, s.TamperedEvidence, s.Blocked, s.PendingEvidence = data.Question, data.Tampered, data.Blocked, data.EvidenceChange
+		s.QuestionFrom, s.QuestionTask = data.AskedBy, data.TaskID
 		if data.Failures != nil {
-			s.Failures = data.Failures
+			s.Failures, s.FailuresPass = data.Failures, s.Pass
 		}
 		s.PausedFrom, s.Stage = s.Stage, AwaitingInput
 		s.stopClock(at)
@@ -360,12 +365,9 @@ func (s *State) apply(event eventing.GoalEvent) error {
 				s.note(EntryFeedback, "", Compact("user kept the approved evidence and declined the change: "+s.PendingEvidence.Why, 500))
 			}
 		}
+		s.Stage = s.answerStage()
 		s.Answer, s.Question, s.TamperedEvidence, s.Blocked, s.PendingEvidence = data.Answer, "", nil, nil, nil
-		if s.Stage == AwaitingApproval || len(s.Tasks) == 0 || s.PendingEdit != nil || s.PausedFrom == Planning || !s.PausedFrom.Running() {
-			s.Stage = Planning
-		} else {
-			s.Stage = s.PausedFrom
-		}
+		s.QuestionFrom, s.QuestionTask = "", ""
 	case EventEditRequested:
 		data, err := decode[EditData](event)
 		if err != nil {
@@ -481,6 +483,10 @@ func (s *State) applyPlan(data PlanData) error {
 		history = append(history, task)
 	}
 	s.Tasks = append(history, proposed...)
+	s.PlanTasks = s.PlanTasks[:0:0]
+	for _, task := range proposed {
+		s.PlanTasks = append(s.PlanTasks, task.ID)
+	}
 	s.PlanVersion++
 	s.PlanSummary = Compact(data.Plan.Summary, 800)
 	if data.Plan.Evidence != nil {

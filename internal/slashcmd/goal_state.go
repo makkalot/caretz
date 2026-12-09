@@ -1,6 +1,7 @@
 package slashcmd
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -21,6 +22,10 @@ import (
 type goalStore struct {
 	session *agent.AgentSession
 	limits  goal.Limits
+	// inModelTurn skips the task panel: updating it waits for the session,
+	// which the model's turn holds. The next sync outside the turn catches
+	// the panel up, since the goal events are the truth.
+	inModelTurn bool
 }
 
 func (s goalStore) Load() ([]eventing.GoalEvent, error) { return s.session.GoalEvents() }
@@ -30,8 +35,10 @@ func (s goalStore) Append(event eventing.GoalEvent) error {
 }
 
 func (s goalStore) Sync(state goal.State) error {
-	if err := projectGoalTasks(s.session, state); err != nil {
-		return err
+	if !s.inModelTurn {
+		if err := projectGoalTasks(s.session, state); err != nil {
+			return err
+		}
 	}
 	path := goalStateFile(s.session)
 	if path == "" {
@@ -65,7 +72,7 @@ func goalStateFile(session *agent.AgentSession) string {
 }
 
 func loadGoalState(session *agent.AgentSession) (goal.State, bool, error) {
-	state, found, err := newGoalEngine(session).Load()
+	state, found, err := newGoalEngine(context.Background(), session).Load()
 	if found {
 		// From now on the model is told about the goal tools.
 		session.AnnounceSessionTools(goalToolNames...)
@@ -322,7 +329,7 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 		}
 	case goal.AwaitingInput:
 		if state.PendingEvidence != nil {
-			message = "Goal is awaiting your decision on an evidence change.\n" + state.Question + "\nNext:\n" +
+			message = "Goal is awaiting your decision on an evidence change.\n" + state.Question + "\n" + goal.QuestionRouteLines(state) + "\nNext:\n" +
 				"- /goal:answer accept — use the proposed evidence and continue\n" +
 				"- /goal:answer keep — keep the approved evidence; the planner works within it\n" +
 				"- /goal:answer <your own evidence change>\n" +
@@ -330,7 +337,7 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 				"- /goal:stop"
 			break
 		}
-		message = "Goal is awaiting your answer.\n" + state.Question + "\nNext:\n" +
+		message = "Goal is awaiting your answer.\n" + goal.QuestionRouteLines(state) + "\n\n" + state.Question + "\nNext:\n" +
 			"- /goal:why — every failing check with its full output\n" +
 			"- Ask in chat to investigate; the goal stays paused until you answer\n" +
 			"- /goal:answer <your answer> — resume"

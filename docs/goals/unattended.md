@@ -27,6 +27,9 @@ When the goal ends, its result includes the report:
   - no longer proves: the legacy importer
   - ~ changes E1: `go test ./...` → `go test -run TestExport ./...` — WEAKER: runs only part of the tests
 - pass 2 · plan: Approved plan v3: revised around the evidence change --auto accepted
+- pass 3 · judge: Judged the review: 1 accepted, 1 dismissed; goal not done
+  - F1 [major, proof confirmed] export.go:42 accepted: totals row is dropped when a filter is set
+  - F2 [minor] export.go:10 dismissed: stale comment — why: cleanup only, no criterion depends on it
 
 **Evidence now vs. the first approved plan**
 
@@ -34,7 +37,8 @@ When the goal ends, its result includes the report:
 ```
 
 Look for `WEAKER` and "no longer proves": these are where the finish line
-moved. The last section compares the evidence the goal ended with to the
+moved. `judge` lines are the review findings the judge turned into work or
+dropped, with its reason for each dismissal. The last section compares the evidence the goal ended with to the
 evidence you would have approved at the start, so several small changes show
 up as one diff.
 

@@ -374,13 +374,19 @@ func (e *Engine) planForApproval(ctx context.Context, requests []pending, reason
 	// A question with no plan to attach it to, or with --yes, waits for an
 	// answer instead of approval.
 	if data.Plan == nil && (e.state.AutoApprove || len(e.state.ActiveTaskIDs()) == 0) {
-		return e.state, e.pause(data.Question, nil, nil)
+		return e.state, e.pause(AskerPlanner, data.Question, nil, nil)
 	}
 	summary := "Plan question"
 	if data.Plan != nil {
 		summary = fmt.Sprintf("Plan v%d created with %d tasks", e.state.PlanVersion+1, len(data.Plan.Tasks))
 	}
-	return e.state, e.emit(EventPlanCreated, summary, "", data)
+	if err := e.emit(EventPlanCreated, summary, "", data); err != nil {
+		return e.state, err
+	}
+	if data.Plan != nil {
+		e.notify(ctx, PlanProgress(e.state))
+	}
+	return e.state, nil
 }
 
 // run drives the loop: work (worker, then its deterministic check) ->
@@ -478,7 +484,11 @@ func (e *Engine) work(ctx context.Context) error {
 		}
 		checkValid = true
 	}
-	e.notify(ctx, fmt.Sprintf("goal pass %d task %s worker starting: %s", e.state.Pass, e.state.ShortTaskID(task.ID), Preview(task.Title, 80)))
+	position := ""
+	if n, total, ok := e.state.PlanPosition(task.ID); ok {
+		position = fmt.Sprintf(" %d/%d", n, total)
+	}
+	e.notify(ctx, fmt.Sprintf("goal pass %d task%s %s worker starting: %s", e.state.Pass, position, e.state.ShortTaskID(task.ID), Preview(task.Title, 80)))
 	if err := e.emit(EventTaskStarted, fmt.Sprintf("Attempt %d started", task.Attempts+1), task.ID, TaskStartedData{TaskID: task.ID, CheckValid: checkValid}); err != nil {
 		return err
 	}
@@ -513,7 +523,7 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 	switch data.Result {
 	case "blocked":
-		return e.pause(fmt.Sprintf("Task %s (%s) is blocked: %s\nAnswer with the decision or grant the access; the task then reruns.", e.state.ShortTaskID(task.ID), task.Title, DefaultString(task.LastOutcome, "no details")), nil, nil)
+		return e.pauseForWorker(task, fmt.Sprintf("Task %s (%s) is blocked: %s\nAnswer with the decision or grant the access; the task then reruns.", e.state.ShortTaskID(task.ID), task.Title, DefaultString(task.LastOutcome, "no details")))
 	case "scope_changed":
 		return e.escalate([]Failure{{Source: "task " + task.ID, Status: "scope_changed", Reason: DefaultString(task.LastOutcome, "worker reported the task is wrong as written")}})
 	}
@@ -648,6 +658,7 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 			status += "; " + item.note
 		}
 		details = append(details, fmt.Sprintf("%s | %s | %s (exit %d)\n%s", item.source, item.check.Label(), status, outcome.ExitCode, Compact(outcome.Tail, 1200)))
+		e.notify(ctx, fmt.Sprintf("goal check %d/%d %s %s: %s", i+1, len(checks), strings.Replace(item.source, e.state.ID+"-", "", 1), outcome.Status, Preview(item.check.Label(), 100)))
 		if outcome.Status == CheckPassed {
 			if outcome.Suspect {
 				report.suspect = append(report.suspect, Failure{Source: item.source, Check: item.check.Label(), Key: item.check.Key(), Status: outcome.Status, Reason: outcome.Reason, Tail: outcome.Tail})
@@ -672,7 +683,7 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 
 func (e *Engine) verify(ctx context.Context) error {
 	if tampered := Tampered(e.Exec, e.state); len(tampered) > 0 {
-		return e.pause(TamperedQuestion(tampered), tampered, nil)
+		return e.pause(AskerHarness, TamperedQuestion(tampered), tampered, nil)
 	}
 	e.notify(ctx, "goal overall verification started")
 	report, err := e.runEvidence(ctx)
@@ -694,7 +705,7 @@ func (e *Engine) verify(ctx context.Context) error {
 		escalated := EscalatedData{Failures: report.failures, Suspect: report.suspect}
 		if len(stuck) > 0 {
 			if !e.state.Unattended {
-				return e.pause(EvidenceQuestion(stuck), nil, report.failures)
+				return e.pause(AskerHarness, EvidenceQuestion(stuck), nil, report.failures)
 			}
 			// Unattended, the planner may propose an evidence change
 			// instead; the no-progress stall bounds the retries.
@@ -819,7 +830,7 @@ func (e *Engine) replan(ctx context.Context) error {
 	reason, skipped := fmt.Sprintf("replan after pass %d", e.state.Pass), ""
 	if len(e.state.Repeated) > 0 && e.state.Answer == "" {
 		if !e.state.Unattended {
-			return e.pause(RepeatedQuestion(e.state.Repeated), nil, nil)
+			return e.pause(AskerHarness, RepeatedQuestion(e.state.Repeated), nil, nil)
 		}
 		skipped = "checks failed again after the planner changed course: " + SummarizeFailures(e.state.Repeated)
 		reason += "; " + skipped + ". Take a different approach, or propose an evidence_change if the evidence itself is wrong"
@@ -840,12 +851,16 @@ func (e *Engine) replan(ctx context.Context) error {
 			if changes, _ := e.state.AutoEvidenceChanges(); e.state.Unattended && changes >= MaxAutoEvidenceChanges {
 				question += fmt.Sprintf("\nThis goal already accepted %d evidence changes without you, so it asks about this one.", changes)
 			}
-			return e.emit(EventPaused, question, "", PausedData{Question: question, EvidenceChange: change})
+			return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: AskerPlanner, EvidenceChange: change})
 		}
-		return e.pause(data.Question, nil, nil)
+		return e.pause(AskerPlanner, data.Question, nil, nil)
 	}
 	data.Skipped = skipped
-	return e.emit(EventReplanned, fmt.Sprintf("Revised plan v%d", e.state.PlanVersion+1), "", data)
+	if err := e.emit(EventReplanned, fmt.Sprintf("Revised plan v%d", e.state.PlanVersion+1), "", data); err != nil {
+		return err
+	}
+	e.notify(ctx, PlanProgress(e.state))
+	return nil
 }
 
 // decideEvidence applies the user's decision on the planner's evidence
@@ -914,13 +929,20 @@ func (e *Engine) escalate(failures []Failure) error {
 	return e.emit(EventEscalated, SummarizeFailures(failures), "", EscalatedData{Failures: failures})
 }
 
-func (e *Engine) pause(question string, tampered []string, failures []Failure) error {
-	return e.emit(EventPaused, question, "", PausedData{Question: question, Tampered: tampered, Failures: failures})
+// pause asks the user a question on behalf of asker (AskerPlanner,
+// AskerHarness; a worker's question goes through pauseForWorker).
+func (e *Engine) pause(asker, question string, tampered []string, failures []Failure) error {
+	return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: asker, Tampered: tampered, Failures: failures})
+}
+
+// pauseForWorker asks the user what the worker of task needs.
+func (e *Engine) pauseForWorker(task Task, question string) error {
+	return e.emit(EventPaused, question, task.ID, PausedData{Question: question, AskedBy: AskerWorker, TaskID: task.ID})
 }
 
 // pauseBlocked asks the user to unblock checks the sandbox refused.
 func (e *Engine) pauseBlocked(question string, blocked []Failure) error {
-	return e.emit(EventPaused, question, "", PausedData{Question: question, Blocked: blocked})
+	return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: AskerHarness, Blocked: blocked})
 }
 
 // blockedTailLines is how much output of each blocked check the pause

@@ -29,6 +29,10 @@ type openAIProvider struct {
 	maxBackoff      time.Duration
 	logf            func(string, ...any)
 	chatGPTPlan     bool
+
+	// streamIdleTimeout ends a chat stream silent this long after its
+	// first byte; 0 disables it.
+	streamIdleTimeout time.Duration
 }
 
 const (
@@ -57,6 +61,9 @@ type OpenAIProviderOptions struct {
 	// ChatGPT"): Responses API only, store:false, and developer instead of
 	// system items. HTTPClient must then supply the account's bearer token.
 	ChatGPTPlan bool
+	// StreamIdleTimeout overrides DefaultStreamIdleTimeout; a negative
+	// value disables it.
+	StreamIdleTimeout time.Duration
 }
 
 const (
@@ -246,6 +253,12 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = DefaultMaxAttempts
 	}
+	switch {
+	case opts.StreamIdleTimeout == 0:
+		opts.StreamIdleTimeout = DefaultStreamIdleTimeout
+	case opts.StreamIdleTimeout < 0:
+		opts.StreamIdleTimeout = 0
+	}
 	if opts.InitialBackoff <= 0 {
 		opts.InitialBackoff = DefaultInitialBackoff
 	}
@@ -276,6 +289,8 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 		maxBackoff:      opts.MaxBackoff,
 		logf:            opts.Logf,
 		chatGPTPlan:     opts.ChatGPTPlan,
+
+		streamIdleTimeout: opts.StreamIdleTimeout,
 	}
 }
 
@@ -468,7 +483,9 @@ func (p *openAIProvider) chatOnce(ctx context.Context, params chatCompletionPara
 	}
 	result, err := p.chatStreaming(ctx, params, true, onDelta)
 	if err != nil {
-		if isRateLimitError(err) || IsContextSizeError(err) {
+		// A stream that went idle worked until it stalled: retry it, not
+		// the fallbacks for servers that cannot stream.
+		if isRateLimitError(err) || IsContextSizeError(err) || errors.Is(err, errStreamIdle) {
 			return Response{}, err
 		}
 		result, err = p.chatStreaming(ctx, params, false, onDelta)
@@ -737,11 +754,15 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 	}
 
 	start := time.Now()
-	resp, err := p.postJSON(ctx, "/chat/completions", params, true)
+	streamCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	resp, err := p.postJSON(streamCtx, "/chat/completions", params, true)
 	if err != nil {
 		return Response{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	body := newIdleReader(resp.Body, p.streamIdleTimeout, cancel)
+	defer body.stop()
 
 	var contentBuf strings.Builder
 	var reasoningBuf strings.Builder
@@ -750,7 +771,7 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 	acc := chatStreamAccumulator{toolCalls: map[int]*chatToolCall{}}
 	reasoningHandler := ReasoningHandlerFromContext(ctx)
 
-	err = readSSE(resp.Body, func(data []byte) error {
+	err = readSSE(body, func(data []byte) error {
 		var chunk chatCompletionChunk
 		if err := json.Unmarshal(data, &chunk); err != nil {
 			return err
@@ -781,7 +802,7 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		return nil
 	})
 	if err != nil {
-		return Response{}, fmt.Errorf("stream error: %w", err)
+		return Response{}, fmt.Errorf("stream error: %w", idleCause(streamCtx, err))
 	}
 	end := time.Now()
 
