@@ -103,7 +103,7 @@ func (e *Engine) baseline(ctx context.Context, items []EvidenceItem) error {
 		return e.pauseBlocked("The evidence check before the work was blocked by the environment, which work cannot fix:\n- "+strings.Join(FailureLines(run.blocked), "\n- ")+"\n"+blockedTails(run.blocked)+"\nGrant the access (for example in the sandbox settings) and answer to rerun it, or revise the evidence with /goal:evidence --edit.", run.blocked)
 	}
 	if len(run.problems) > 0 {
-		return e.pause(BaselineQuestion(run.problems), nil, nil)
+		return e.pause(AskerHarness, BaselineQuestion(run.problems), nil, nil)
 	}
 	return nil
 }

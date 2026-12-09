@@ -207,6 +207,62 @@ func TestApproveOrRetryWithAutoSwitchesAGoalToUnattended(t *testing.T) {
 	}
 }
 
+// Unattended, the judge accepting one finding and dismissing another is a
+// decision the user never saw; the report lists both, and /goal:why traces
+// the accepted finding back to its review.
+func TestUnattendedGoalReportsTheJudgesFindingDecisions(t *testing.T) {
+	review := &Review{Summary: "mostly there", Criteria: []CriterionResult{{Criterion: "works", Status: "unclear"}}, Findings: []Finding{
+		{Severity: "major", File: "backup_test.go", Line: 179, Problem: "the backup tests skip without Google credentials"},
+		{Severity: "minor", File: "docs.sh", Line: 18, Problem: "stale comment"},
+	}}
+	notDone := Verdict{Reason: "backup not proven", Decisions: []FindingDecision{{Index: 1, Decision: "accept"}, {Index: 2, Decision: "dismiss", Reason: "cleanup only"}}}
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), {PlanSummary: "fix F1", Ops: []PlanOp{addOp("b", "check-2")}}}, verdicts: []Verdict{notDone, done}, review: review}
+	engine, store, _ := newTestEngine(roles, &fakeExec{})
+	state, err := engine.Step(context.Background(), unattended())
+	if err != nil || state.Stage != Done {
+		t.Fatalf("stage %s, %v", state.Stage, err)
+	}
+	report := DecisionReport(state)
+	for _, want := range []string{
+		"pass 1 · judge: Judged the review: 1 accepted, 1 dismissed; goal not done",
+		"F1 [major, proof unproven] backup_test.go:179 accepted: the backup tests skip",
+		"F2 [minor] docs.sh:18 dismissed: stale comment — why: cleanup only",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report lacks %q:\n%s", want, report)
+		}
+	}
+
+	// Stop the replay at the replan: the review failure is open and T2,
+	// done after it, may have fixed it.
+	var events = store.events
+	for i, event := range events {
+		if event.Type == EventEscalated {
+			events = events[:i+1]
+			break
+		}
+	}
+	mid, _, err := Replay(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mid.Tasks = append(mid.Tasks, Task{ID: mid.ID + "-T9", Status: TaskDone, LastPass: mid.Pass + 1})
+	why := FailureReport(mid)
+	for _, want := range []string{
+		"### Failing checks from the last verification (pass 1)",
+		"Done since pass 1: T9.",
+		"### Where the review failures come from",
+		"The reviewer ran after the checks passed (pass 1, ",
+		"- F1 [major, proof unproven] backup_test.go:179: the backup tests skip",
+		"  judge: dismiss — cleanup only",
+		"Judge: not done — backup not proven",
+	} {
+		if !strings.Contains(why, want) {
+			t.Errorf("/goal:why lacks %q:\n%s", want, why)
+		}
+	}
+}
+
 func TestAttendedGoalDecidesNothingWithoutTheUser(t *testing.T) {
 	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}}
 	engine, _, _ := newTestEngine(roles, &fakeExec{})

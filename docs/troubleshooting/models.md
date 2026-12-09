@@ -65,6 +65,11 @@ request's timing and token counts, without printing the API key. `-vv` adds
 token-estimate calibration and full tool arguments. Increase `--llm-timeout` for slow local models and use
 `--llm-max-attempts 1` while diagnosing deterministic request errors.
 
+`--llm-timeout` bounds the whole request, including the wait for the first
+token while the server reads a long prompt. A response that starts streaming
+and then sends nothing for 2 minutes is cut off and retried right away, without
+waiting for the full timeout. The retry shows in the terminal.
+
 ## ChatGPT Plan Errors
 
 `not signed in` or `run caretz auth login chatgpt`: the tokens were revoked,

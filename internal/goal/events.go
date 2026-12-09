@@ -113,7 +113,11 @@ type EscalatedData struct {
 }
 
 type PausedData struct {
-	Question string    `json:"question"`
+	Question string `json:"question"`
+	// AskedBy is who asks: AskerPlanner, AskerWorker or AskerHarness.
+	// TaskID is the task whose worker asked.
+	AskedBy  string    `json:"asked_by,omitempty"`
+	TaskID   string    `json:"task_id,omitempty"`
 	Tampered []string  `json:"tampered,omitempty"`
 	Failures []Failure `json:"failures,omitempty"`
 	// Blocked holds checks the sandbox refused, with their output, when

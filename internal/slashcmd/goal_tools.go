@@ -207,7 +207,8 @@ func (g goalIntegration) amend(ctx context.Context, call llm.ToolCall) (string, 
 		if state.Stage != goal.AwaitingInput {
 			return "", fmt.Errorf("the goal is %s, not awaiting an answer, so there is nothing to amend; only the user can move it on: %s", state.Stage, goalNextCommand(state))
 		}
-		command = "record this answer to the paused goal; it resumes when you run /goal:resume"
+		_, next := goal.QuestionRoute(state)
+		command = "record this answer for " + next + "; it resumes when you run /goal:resume"
 	case "edit_evidence":
 		command = "ask the planner to revise the goal's checks; you review the new plan with /goal:approve"
 	default:
@@ -232,10 +233,15 @@ func (g goalIntegration) amend(ctx context.Context, call llm.ToolCall) (string, 
 	if resolution.Decision != eventing.PermissionDecisionAllow {
 		return "The user declined the change; the goal is unchanged. Ask what they want instead.", nil
 	}
+	// The model's turn holds the session while this tool runs.
+	ctx = withinModelTurn(ctx)
 	if input.Action == "answer" {
-		if _, err := newGoalEngine(g.session).Step(ctx, goal.Answer{Text: input.Text, Defer: true}); err != nil {
+		if _, err := newGoalEngine(ctx, g.session).Step(ctx, goal.Answer{Text: input.Text, Defer: true}); err != nil {
 			return "", err
 		}
+		// Said to the user directly, so the next step shows even if the
+		// model never replies.
+		EmitProgress(ctx, fmt.Sprintf("goal %s: your answer is recorded; run /goal:resume to continue", state.ShortID()))
 		return "The user approved; the answer is recorded. Tell the user to run /goal:resume to continue the goal.", nil
 	}
 	result, err := stepGoal(ctx, g.session, goal.Revise{Edit: goal.Edit{Target: goal.EditEvidence, Text: input.Text}})

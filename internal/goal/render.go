@@ -108,7 +108,7 @@ func RenderMarkdown(state State, limits Limits, now time.Time) string {
 		fmt.Fprintf(&b, "\n%s\n", strings.Replace(report, "### ", "# ", 1))
 	}
 	if state.Question != "" {
-		fmt.Fprintf(&b, "\n# Pending question\n%s\n", state.Question)
+		fmt.Fprintf(&b, "\n# Pending question\n%s\n\n%s\n", QuestionRouteLines(state), state.Question)
 	}
 	if state.Answer != "" {
 		fmt.Fprintf(&b, "\n# Latest user answer\n%s\n", state.Answer)
@@ -396,8 +396,19 @@ func FailureReport(state State) string {
 		writeFailures(state.Blocked)
 	}
 	if len(state.Failures) > 0 {
-		section("Failing checks from the last verification")
+		title := "Failing checks from the last verification"
+		if state.FailuresPass > 0 {
+			title += fmt.Sprintf(" (pass %d)", state.FailuresPass)
+		}
+		section(title)
 		writeFailures(state.Failures)
+		if since := tasksDoneSince(state, state.FailuresPass); len(since) > 0 {
+			fmt.Fprintf(&b, "\nDone since pass %d: %s. The next verification reruns these checks; until then they may already be fixed.\n", state.FailuresPass, strings.Join(since, ", "))
+		}
+	}
+	if fromReview(state.Failures) && state.Review != nil {
+		section("Where the review failures come from")
+		writeLastReview(&b, state)
 	}
 	wroteTasks := false
 	for _, task := range state.Tasks {
@@ -419,6 +430,112 @@ func FailureReport(state State) string {
 		return "No failing checks recorded."
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// PlanPosition places a task in the current plan: it is task n of total.
+// Tasks the plan already closed count as before it. ok is false for a task
+// outside the plan, such as one from a goal recorded before PlanTasks.
+func (s State) PlanPosition(id string) (n, total int, ok bool) {
+	closed := 0
+	for _, planned := range s.PlanTasks {
+		if planned == id {
+			ok = true
+			continue
+		}
+		if index := s.TaskIndex(planned); index >= 0 && s.Tasks[index].Status.Closed() {
+			closed++
+		}
+	}
+	return closed + 1, len(s.PlanTasks), ok
+}
+
+// PlanProgress says what the current plan will run: how many tasks, which
+// are already closed, and each open task with its kind.
+func PlanProgress(s State) string {
+	if len(s.PlanTasks) == 0 {
+		return ""
+	}
+	var open []string
+	for _, id := range s.PlanTasks {
+		index := s.TaskIndex(id)
+		if index < 0 || s.Tasks[index].Status.Closed() {
+			continue
+		}
+		task := s.Tasks[index]
+		kind := "work"
+		if task.Kind == KindCheck {
+			kind = "check"
+		}
+		open = append(open, fmt.Sprintf("  • %s [%s] %s", s.ShortTaskID(id), kind, Preview(task.Title, 100)))
+	}
+	line := fmt.Sprintf("goal plan v%d: %d %s to run", s.PlanVersion, len(open), plural(len(open), "task", "tasks"))
+	if done := len(s.PlanTasks) - len(open); done > 0 {
+		line += fmt.Sprintf(" (%d of %d already closed)", done, len(s.PlanTasks))
+	}
+	if len(open) == 0 {
+		return line
+	}
+	return line + "\n" + strings.Join(open, "\n")
+}
+
+// tasksDoneSince lists the tasks done in a pass after pass, by short ID.
+func tasksDoneSince(state State, pass int) []string {
+	if pass <= 0 {
+		return nil
+	}
+	var done []string
+	for _, task := range state.Tasks {
+		if task.Status == TaskDone && task.LastPass > pass {
+			done = append(done, state.ShortTaskID(task.ID))
+		}
+	}
+	return done
+}
+
+func fromReview(failures []Failure) bool {
+	for _, failure := range failures {
+		if failure.Source == "review" || failure.Source == "judge" {
+			return true
+		}
+	}
+	return false
+}
+
+// writeLastReview says when the reviewer ran, what it found, what the prover
+// showed and what the judge decided, so a review failure is traceable.
+func writeLastReview(b *strings.Builder, state State) {
+	line := func(format string, args ...any) { b.WriteString(cutLine(fmt.Sprintf(format, args...)) + "\n") }
+	review := *state.Review
+	when := fmt.Sprintf("pass %d", state.ReviewPass)
+	if state.ReviewedAt != nil {
+		when += ", " + state.ReviewedAt.Local().Format("Jan 2 15:04")
+	}
+	b.WriteString("\n")
+	line("The reviewer ran after the checks passed (%s): %d findings, %d blocking.", when, len(review.Findings), review.BlockingFindings())
+	if review.Summary != "" {
+		line("Summary: %s", Preview(review.Summary, 240))
+	}
+	for i, finding := range review.Findings {
+		what := finding.Severity
+		if status := finding.ProofStatus(); status != "" {
+			what += ", proof " + status
+		}
+		line("- F%d [%s] %s: %s", i+1, what, finding.Location(), Preview(finding.Problem, 160))
+		if state.Verdict == nil {
+			continue
+		}
+		if decision, ok := state.Verdict.Decision(i + 1); ok {
+			line("  judge: %s — %s", decision.Decision, Preview(decision.Reason, 200))
+		}
+	}
+	if state.Verdict != nil {
+		outcome := "not done"
+		if state.Verdict.Done {
+			outcome = "done"
+		}
+		line("Judge: %s — %s", outcome, Preview(state.Verdict.Reason, 240))
+	}
+	line("Full review: the Review section of state.md (/goal:status names the file).")
 }
 
 const (

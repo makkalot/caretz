@@ -21,6 +21,8 @@ const (
 	DecisionEvidence DecisionKind = "evidence"
 	// DecisionSkipped is a question the goal did not stop to ask.
 	DecisionSkipped DecisionKind = "skipped"
+	// DecisionJudge is the judge accepting or dismissing review findings.
+	DecisionJudge DecisionKind = "judge"
 	// DecisionMode marks where the user switched the goal to --auto; the
 	// decisions after it were made without them.
 	DecisionMode DecisionKind = "mode"
@@ -65,6 +67,40 @@ func (s *State) decideEvidence(change EvidenceChange) {
 	}
 	s.decide(DecisionEvidence, "Accepted the planner's evidence change", details...)
 	s.Decisions[len(s.Decisions)-1].Weaker = weaker
+}
+
+// decideJudgement records the judge's decision on each review finding: an
+// accepted one becomes work, a dismissed one is dropped, both unseen by the
+// user.
+func (s *State) decideJudgement(review Review, verdict Verdict) {
+	accepted, dismissed := 0, 0
+	var details []string
+	for _, decision := range verdict.Decisions {
+		if decision.Index < 1 || decision.Index > len(review.Findings) {
+			continue
+		}
+		finding := review.Findings[decision.Index-1]
+		what := finding.Severity
+		if status := finding.ProofStatus(); status != "" {
+			what += ", proof " + status
+		}
+		line := fmt.Sprintf("F%d [%s] %s %sed: %s", decision.Index, what, finding.Location(), decision.Decision, Preview(finding.Problem, 160))
+		if decision.Decision == "accept" {
+			accepted++
+		} else {
+			dismissed++
+			line += " — why: " + Preview(decision.Reason, 200)
+		}
+		details = append(details, line)
+	}
+	if len(details) == 0 {
+		return
+	}
+	outcome := "not done"
+	if verdict.Done {
+		outcome = "done"
+	}
+	s.decide(DecisionJudge, fmt.Sprintf("Judged the review: %d accepted, %d dismissed; goal %s", accepted, dismissed, outcome), details...)
 }
 
 // droppedTasks lists the tasks of active (IDs active before a replan) that

@@ -34,6 +34,9 @@ type goalMockProvider struct {
 	review func(call int, prompt string) string
 	judge  func(call int, prompt string) string
 	prove  func(call int, prompt string) string
+	// chat, when set, answers the session's own model first; ok=false
+	// falls through to the goal roles.
+	chat func(messages []llm.Message) (response llm.Response, ok bool)
 
 	planCalls, workerCalls, reviewCalls, judgeCalls, proveCalls           int
 	planPrompts, workerPrompts, reviewPrompts, judgePrompts, provePrompts []string
@@ -62,6 +65,11 @@ func goalPromptKind(prompt string) string {
 }
 
 func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.ToolDefinition, _ func(string)) (llm.Response, error) {
+	if m.chat != nil {
+		if response, ok := m.chat(messages); ok {
+			return response, nil
+		}
+	}
 	last := messages[len(messages)-1].Content
 	if strings.Contains(last, "What did /goal finish?") {
 		m.followUpMessages = append([]llm.Message(nil), messages...)

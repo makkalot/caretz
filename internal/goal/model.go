@@ -516,11 +516,15 @@ type State struct {
 	StartEvidence []EvidenceItem `json:"start_evidence,omitempty"`
 	Pass          int            `json:"pass"`
 	PlanVersion   int            `json:"plan_version"`
-	PlanSummary   string         `json:"plan_summary,omitempty"`
-	Evidence      Evidence       `json:"evidence"`
-	Tasks         []Task         `json:"tasks"`
-	// Failures is the latest failure report.
-	Failures []Failure `json:"failures,omitempty"`
+	// PlanTasks are the IDs of the current plan's tasks, in order, for
+	// "task 2/5" progress.
+	PlanTasks   []string `json:"plan_tasks,omitempty"`
+	PlanSummary string   `json:"plan_summary,omitempty"`
+	Evidence    Evidence `json:"evidence"`
+	Tasks       []Task   `json:"tasks"`
+	// Failures is the latest failure report, from pass FailuresPass.
+	Failures     []Failure `json:"failures,omitempty"`
+	FailuresPass int       `json:"failures_pass,omitempty"`
 	// Suspect lists passing checks of the latest failure report whose
 	// output reports a failure.
 	Suspect []Failure `json:"suspect,omitempty"`
@@ -529,8 +533,14 @@ type State struct {
 	Repeated []Failure `json:"repeated,omitempty"`
 	Review   *Review   `json:"review,omitempty"`
 	Verdict  *Verdict  `json:"verdict,omitempty"`
-	// Question is pending until the user answers it.
-	Question string `json:"question,omitempty"`
+	// ReviewPass and ReviewedAt say when the latest Review ran.
+	ReviewPass int        `json:"review_pass,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	// Question is pending until the user answers it. QuestionFrom and
+	// QuestionTask say who asked it (see QuestionRoute).
+	Question     string `json:"question,omitempty"`
+	QuestionFrom string `json:"question_from,omitempty"`
+	QuestionTask string `json:"question_task,omitempty"`
 	// Answer is the latest user answer; the next replan consumes it.
 	Answer           string   `json:"answer,omitempty"`
 	PendingEdit      *Edit    `json:"pending_edit,omitempty"`

@@ -424,6 +424,44 @@ func TestEngineProvesClaimedFindingsBeforeTheJudge(t *testing.T) {
 	}
 }
 
+// Verification reports each check as it finishes, then the prover, the
+// review and the judge, so a long verification is not silent.
+func TestEngineReportsEachVerificationStep(t *testing.T) {
+	roles := &fakeRoles{
+		plans:    []Proposal{onePlan("check-1")},
+		verdicts: []Verdict{done},
+		review:   &Review{Summary: "found", Criteria: []CriterionResult{{Criterion: "works", Status: "met"}}, Findings: []Finding{{Severity: "major", File: "main.go", Line: 3, Problem: "bug"}}},
+	}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	var progress []string
+	engine.Notify = func(_ context.Context, message string) {
+		progress = append(progress, strings.SplitN(message, "\n", 2)[0])
+	}
+	if state, err := engine.Step(context.Background(), start(true)); err != nil || state.Stage != Done {
+		t.Fatalf("stage %s, %v", state.Stage, err)
+	}
+	want := []string{
+		"goal plan v1: 1 task to run",
+		"goal pass 1 task 1/1 T1 worker starting: task check-1",
+		"goal overall verification started",
+		"goal check 1/2 E1 passed: verify",
+		"goal check 2/2 regression T1 passed: shell: check-1",
+		"goal review started",
+		"goal prover started: 1 findings",
+		"goal review: 1 findings (0 blocking)",
+		"goal judge: ",
+	}
+	at := 0
+	for _, line := range progress {
+		if at < len(want) && strings.HasPrefix(line, want[at]) {
+			at++
+		}
+	}
+	if at < len(want) {
+		t.Fatalf("progress lacks %q in order:\n%s", want[at], strings.Join(progress, "\n"))
+	}
+}
+
 // mapWorkspace serves evidence files from a map; absent files are missing.
 type mapWorkspace map[string]string
 
@@ -628,7 +666,7 @@ func TestDeferredAnswerCannotAcceptEvidenceOrReplan(t *testing.T) {
 	if err := engine.emit(EventApproved, "approved", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.pause("changed?", []string{"E1 a_test.go (modified)"}, nil); err != nil {
+	if err := engine.pause(AskerHarness, "changed?", []string{"E1 a_test.go (modified)"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	before := len(store.events)
