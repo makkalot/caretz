@@ -3,6 +3,7 @@ package goal
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,9 @@ type Proposal struct {
 	NeedsHuman   bool           `json:"needs_human"`
 	Question     string         `json:"question"`
 	Questions    []Question     `json:"questions,omitempty"`
+	// EvidenceChange asks the user to change evidence the planner may not
+	// change itself; it replaces the plan until the user decides.
+	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
 	// Tokens is what the planner spent; it is charged to the budget.
 	Tokens int64 `json:"-"`
 }
@@ -153,7 +157,7 @@ func ApplyPatch(state State, ops []PlanOp) (PatchResult, error) {
 			if op.Check != nil {
 				task.Check = *op.Check
 			}
-			task.Status, task.WorkerStatus, task.LastFailureKey = TaskPending, "", ""
+			task.Status, task.WorkerStatus, task.LastFailureKey, task.RevisedAt = TaskPending, "", "", task.Attempts
 		default:
 			return result, fmt.Errorf("ops[%d]: op must be add, drop or revise, got %q", i, op.Op)
 		}
@@ -207,6 +211,10 @@ func ApplyPatch(state State, ops []PlanOp) (PatchResult, error) {
 // event: it resolves questions, applies the patch and rewrites evidence.
 func PlanFromProposal(state State, proposal Proposal, mode EvidenceMode) (PlanData, error) {
 	data := PlanData{Tokens: proposal.Tokens}
+	if proposal.EvidenceChange != nil && mode == EvidenceLocked {
+		data.EvidenceChange = proposal.EvidenceChange
+		return data, nil
+	}
 	if proposal.NeedsHuman && len(proposal.Questions) > 0 {
 		var rendered, defaults []string
 		allDefaults := true
@@ -254,7 +262,7 @@ func PlanFromProposal(state State, proposal Proposal, mode EvidenceMode) (PlanDa
 						items[i].Check.WrittenBy = id
 					}
 				}
-				items[i].Files = nil
+				items[i].Files, items[i].Baseline = nil, nil
 			}
 			evidence.Items = items
 			if mode == EvidenceRevision || mode == EvidenceRetry {
@@ -326,6 +334,27 @@ func ValidateDependencies(proposed []Task, old map[string]Task) error {
 	return nil
 }
 
+// requireProofChecks makes the plan grade each fix of a confirmed test proof
+// with the proof's own command, so the fix is checked by the test that
+// showed the defect.
+func requireProofChecks(state State, tasks []Task) error {
+	for _, failure := range state.Failures {
+		proof := failure.Proof
+		if proof == nil || proof.Status != ProofConfirmed || proof.Kind != ProofTest {
+			continue
+		}
+		if !slices.ContainsFunc(tasks, func(task Task) bool { return proofCheck(task.Check, proof.Command) }) {
+			return fmt.Errorf("the confirmed finding at %s has a proof test; adopt its patch (%s) in a task and give a task the check {\"shell\":%q}, so the fix is graded by the test that showed the defect", failure.Check, strings.Join(proof.Files, ", "), proof.Command)
+		}
+	}
+	return nil
+}
+
+func proofCheck(check Check, command string) bool {
+	command = strings.TrimSpace(command)
+	return strings.TrimSpace(check.Shell) == command || (len(check.Argv) > 0 && strings.Join(check.Argv, " ") == command)
+}
+
 // reviewGap reports a failure report raised by the reviewer or judge
 // rather than by a failing check.
 func reviewGap(failures []Failure) bool {
@@ -346,6 +375,12 @@ func OnlyEvidenceRevision(state State, mode EvidenceMode) bool {
 // ValidatePlan applies every deterministic plan rule to the patched plan. It
 // runs only cheap probes through validator, never the checks themselves.
 func ValidatePlan(ctx context.Context, validator CheckValidator, state State, plan Proposal, mode EvidenceMode) error {
+	if plan.EvidenceChange != nil {
+		if mode != EvidenceLocked {
+			return fmt.Errorf("evidence_change is only for replans, where evidence is locked; return the evidence field instead")
+		}
+		return ValidateEvidenceChange(ctx, validator, state, *plan.EvidenceChange)
+	}
 	if plan.NeedsHuman {
 		if strings.TrimSpace(plan.Question) == "" && len(plan.Questions) == 0 {
 			return fmt.Errorf("needs_human requires a question")
@@ -380,6 +415,9 @@ func ValidatePlan(ctx context.Context, validator CheckValidator, state State, pl
 	}
 	for _, task := range patch.Tasks {
 		kinds[task.ID] = DefaultString(task.Kind, KindWork)
+	}
+	if err := requireProofChecks(state, patch.Tasks); err != nil {
+		return err
 	}
 	failing := map[string]bool{}
 	for _, key := range state.FailingChecks() {
@@ -445,6 +483,9 @@ func ValidatePlan(ctx context.Context, validator CheckValidator, state State, pl
 		if _, err := item.Check.Command(); err != nil {
 			return fmt.Errorf("evidence %s: %w", name, err)
 		}
+		if err := validateExpect("evidence "+name, item.Expect); err != nil {
+			return err
+		}
 		writer := strings.TrimSpace(item.Check.WrittenBy)
 		if writer == "self" {
 			return fmt.Errorf("evidence %s: written_by must name the check task that writes it", name)
@@ -465,6 +506,15 @@ func ValidatePlan(ctx context.Context, validator CheckValidator, state State, pl
 		if err := validator.Validate(ctx, item.Check); err != nil {
 			return fmt.Errorf("evidence %s `%s` cannot run (%v); if a check task writes it, set written_by", name, item.Check.Label(), err)
 		}
+	}
+	return nil
+}
+
+// validateExpect requires how evidence should end before any work, which the
+// harness checks before the first task.
+func validateExpect(label, expect string) error {
+	if expect != ExpectFail && expect != ExpectPass {
+		return fmt.Errorf("%s: expect must be %q (the check proves new behavior, so it fails before the work) or %q (it guards what already works)", label, ExpectFail, ExpectPass)
 	}
 	return nil
 }

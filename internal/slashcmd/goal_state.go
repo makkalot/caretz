@@ -1,6 +1,7 @@
 package slashcmd
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -21,6 +22,10 @@ import (
 type goalStore struct {
 	session *agent.AgentSession
 	limits  goal.Limits
+	// inModelTurn skips the task panel: updating it waits for the session,
+	// which the model's turn holds. The next sync outside the turn catches
+	// the panel up, since the goal events are the truth.
+	inModelTurn bool
 }
 
 func (s goalStore) Load() ([]eventing.GoalEvent, error) { return s.session.GoalEvents() }
@@ -30,8 +35,10 @@ func (s goalStore) Append(event eventing.GoalEvent) error {
 }
 
 func (s goalStore) Sync(state goal.State) error {
-	if err := projectGoalTasks(s.session, state); err != nil {
-		return err
+	if !s.inModelTurn {
+		if err := projectGoalTasks(s.session, state); err != nil {
+			return err
+		}
 	}
 	path := goalStateFile(s.session)
 	if path == "" {
@@ -65,7 +72,12 @@ func goalStateFile(session *agent.AgentSession) string {
 }
 
 func loadGoalState(session *agent.AgentSession) (goal.State, bool, error) {
-	return newGoalEngine(session).Load()
+	state, found, err := newGoalEngine(context.Background(), session).Load()
+	if found {
+		// From now on the model is told about the goal tools.
+		session.AnnounceSessionTools(goalToolNames...)
+	}
+	return state, found, err
 }
 
 // projectGoalTasks mirrors goal tasks into the session task panel. The goal
@@ -274,6 +286,19 @@ func goalFileHash(workspace, rel string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+// goalStepName names a running stage for a person.
+func goalStepName(stage goal.Stage) string {
+	switch stage {
+	case goal.Working:
+		return "working on a task"
+	case goal.Verifying:
+		return "verifying"
+	case goal.Replanning:
+		return "replanning"
+	}
+	return stage.String()
+}
+
 func goalExitCode(stage goal.Stage) int {
 	switch stage {
 	case goal.AwaitingApproval:
@@ -282,7 +307,7 @@ func goalExitCode(stage goal.Stage) int {
 		return 4
 	case goal.Stalled, goal.OverBudget:
 		return 5
-	case goal.Stopped:
+	case goal.Stopped, goal.Interrupted:
 		return 6
 	}
 	return 0
@@ -292,14 +317,35 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 	var message string
 	switch state.Stage {
 	case goal.Planning:
+		if state.AnswerAwaitsPlan() {
+			message = "Your answer is recorded and needs a new plan.\nNext: /goal:resume plans with it; /goal:stop ends the goal."
+			break
+		}
 		message = "Goal setup is in progress. If the previous run ended, stop it with /goal:stop and start the goal again."
 	case goal.AwaitingApproval:
-		message = fmt.Sprintf("## Goal awaiting approval\n\n%d tasks, %d evidence checks, %d goal criteria\n\nModels: %s\n\n%s\n\n### Next\n\n- Approve: `/goal:approve`\n- Revise: `/goal:approve --edit \"describe changes\"`", len(state.ActiveTaskIDs()), len(state.Evidence.Items), len(state.Evidence.Criteria), state.Models.Line(), previewGoalPlan(state))
+		message = fmt.Sprintf("## Goal awaiting approval\n\n%d tasks, %d evidence checks, %d goal criteria\n\nModels: %s\n\n%s\n\n### Next\n\n- Approve: `/goal:approve`\n- Approve and run unattended: `/goal:approve --auto`\n- Revise: `/goal:approve --edit \"describe changes\"`", len(state.ActiveTaskIDs()), len(state.Evidence.Items), len(state.Evidence.Criteria), state.Models.Line(), previewGoalPlan(state))
 		if state.Question != "" {
-			message += "\nQuestion: " + state.Question + "\nReply with an answer to revise the proposal."
+			message += "\nQuestion: " + state.Question + "\nAnswer with `/goal:answer <your answer>` to revise the proposal."
 		}
 	case goal.AwaitingInput:
-		message = "Goal is awaiting your answer.\n" + state.Question + "\nNext: /goal:answer <your answer>"
+		if state.PendingEvidence != nil {
+			message = "Goal is awaiting your decision on an evidence change.\n" + state.Question + "\n" + goal.QuestionRouteLines(state) + "\nNext:\n" +
+				"- /goal:answer accept — use the proposed evidence and continue\n" +
+				"- /goal:answer keep — keep the approved evidence; the planner works within it\n" +
+				"- /goal:answer <your own evidence change>\n" +
+				"- /goal:why — the failing checks behind the proposal\n" +
+				"- /goal:stop"
+			break
+		}
+		message = "Goal is awaiting your answer.\n" + goal.QuestionRouteLines(state) + "\n\n" + state.Question + "\nNext:\n" +
+			"- /goal:why — every failing check with its full output\n" +
+			"- Ask in chat to investigate; the goal stays paused until you answer\n" +
+			"- /goal:answer <your answer> — resume"
+	case goal.Interrupted:
+		message = fmt.Sprintf("Goal was interrupted while %s (%s). Nothing is lost.\nNext:\n"+
+			"- /goal:resume — continue where it stopped\n"+
+			"- /goal:retry [feedback] — plan the remaining work again\n"+
+			"- /goal:stop", goalStepName(state.PausedFrom), goal.Preview(state.ExitReason, 120))
 	case goal.Working, goal.Verifying, goal.Replanning:
 		message = fmt.Sprintf("Goal is running (%d worker attempts, %s). If the previous run ended, continue with /goal:resume.", state.WorkerAttempts, goal.BudgetLine(state, goalLimits, time.Now()))
 	case goal.Done:
@@ -335,14 +381,18 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 		message = fmt.Sprintf("Goal %s: %s", state.Stage, goal.Preview(goal.FirstSentence(state.ExitReason), 240))
 		if state.EvidenceFailureIDs(state.Failures) != nil {
 			message += "\nOnly approved evidence fails, which a retry cannot change.\nNext: /goal:evidence --edit \"CHANGES\" if the check is wrong; otherwise /goal:retry"
-		} else if state.Stage != goal.Stopped {
-			message += "\nNext: /goal:retry"
+		} else {
+			// A stopped goal continues with a retry; /goal:resume refuses it.
+			message += "\nNext: /goal:retry [feedback]"
 		}
 	default:
 		message = fmt.Sprintf("Goal %s", state.Stage)
 	}
 	if state.Stage.Terminal() && strings.TrimSpace(state.Goal) != "" {
 		message += "\nGoal: " + goal.Preview(state.Goal, 220)
+	}
+	if summary := goal.DecisionSummary(state); summary != "" {
+		message += "\n" + summary
 	}
 	if state.SessionID != "" && !state.Stage.Terminal() {
 		message += fmt.Sprintf("\nSession: %s (%s)", state.SessionID, state.Adapter)
@@ -370,6 +420,12 @@ func previewGoalPlan(state goal.State) string {
 		}
 		if item.Check.WrittenBy != "" {
 			line += " _(written by " + state.ShortTaskID(item.Check.WrittenBy) + ")_"
+		}
+		switch item.Expect {
+		case goal.ExpectFail:
+			line += " _(fails before the work)_"
+		case goal.ExpectPass:
+			line += " _(passes before the work)_"
 		}
 		evidence = append(evidence, line)
 	}

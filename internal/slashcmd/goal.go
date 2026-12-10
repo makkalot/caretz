@@ -42,13 +42,15 @@ type GoalRetryCommand struct {
 	CurrentRef func(*agent.AgentSession) string
 	Choices    func() []config.ModelChoice
 }
+type GoalReportCommand struct{}
 type GoalStatusCommand struct{}
 type GoalStopCommand struct{}
+type GoalWhyCommand struct{}
 
 func (GoalCommand) Name() string        { return "goal" }
 func (GoalCommand) Description() string { return "Work toward a goal with independent verification" }
 func (GoalCommand) Usage() string {
-	return "/goal [--yes] " + goalModelUsage + " CONDITION..."
+	return "/goal [--yes | --auto] " + goalModelUsage + " CONDITION..."
 }
 func (GoalCommand) Aliases() []string { return nil }
 
@@ -57,7 +59,7 @@ func (GoalApproveCommand) Description() string {
 	return "Approve or revise the proposed goal plan"
 }
 func (GoalApproveCommand) Usage() string {
-	return "/goal:approve " + goalModelUsage + ` [--edit "CHANGES"]`
+	return "/goal:approve [--auto] " + goalModelUsage + ` [--edit "CHANGES"]`
 }
 func (GoalApproveCommand) Aliases() []string { return nil }
 
@@ -80,8 +82,17 @@ func (GoalRetryCommand) Name() string { return "goal:retry" }
 func (GoalRetryCommand) Description() string {
 	return "Replan the goal, optionally with feedback, and wait for approval"
 }
-func (GoalRetryCommand) Usage() string     { return "/goal:retry " + goalModelUsage + " [REASON...]" }
+func (GoalRetryCommand) Usage() string {
+	return "/goal:retry [--auto | --no-auto] " + goalModelUsage + " [REASON...]"
+}
 func (GoalRetryCommand) Aliases() []string { return nil }
+
+func (GoalReportCommand) Name() string { return "goal:report" }
+func (GoalReportCommand) Description() string {
+	return "Show what the goal decided without you and how its evidence changed"
+}
+func (GoalReportCommand) Usage() string     { return "/goal:report" }
+func (GoalReportCommand) Aliases() []string { return nil }
 
 func (GoalStatusCommand) Name() string        { return "goal:status" }
 func (GoalStatusCommand) Description() string { return "Show goal status and the next command" }
@@ -92,6 +103,13 @@ func (GoalStopCommand) Name() string        { return "goal:stop" }
 func (GoalStopCommand) Description() string { return "Stop a paused goal run" }
 func (GoalStopCommand) Usage() string       { return "/goal:stop" }
 func (GoalStopCommand) Aliases() []string   { return nil }
+
+func (GoalWhyCommand) Name() string { return "goal:why" }
+func (GoalWhyCommand) Description() string {
+	return "Show every failing goal check with its full output"
+}
+func (GoalWhyCommand) Usage() string     { return "/goal:why" }
+func (GoalWhyCommand) Aliases() []string { return nil }
 
 // goalLimits bound every goal run. The app sets them from the profile.
 var goalLimits = goal.DefaultLimits
@@ -119,7 +137,7 @@ func (c GoalApproveCommand) Complete(args string, cursor int) (Completion, bool)
 }
 
 func (c GoalRetryCommand) Complete(args string, cursor int) (Completion, bool) {
-	return goalOptionCompletion(args, cursor, goalModelOptionDefs, callChoices(c.Choices))
+	return goalOptionCompletion(args, cursor, goalRetryOptionDefs, callChoices(c.Choices))
 }
 
 func callChoices(choices func() []config.ModelChoice) []config.ModelChoice {
@@ -129,9 +147,19 @@ func callChoices(choices func() []config.ModelChoice) []config.ModelChoice {
 	return choices()
 }
 
-func newGoalEngine(session *agent.AgentSession) *goal.Engine {
+// inModelTurnKey marks a context that runs inside the model's turn, such as
+// a goal tool call. The turn holds the session, so the goal must not wait
+// for it.
+type inModelTurnKey struct{}
+
+func withinModelTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inModelTurnKey{}, true)
+}
+
+func newGoalEngine(ctx context.Context, session *agent.AgentSession) *goal.Engine {
+	inTurn, _ := ctx.Value(inModelTurnKey{}).(bool)
 	return &goal.Engine{
-		Store:  goalStore{session: session, limits: goalLimits},
+		Store:  goalStore{session: session, limits: goalLimits, inModelTurn: inTurn},
 		Roles:  goalRoles{session: session},
 		Exec:   goalExec{session: session},
 		Limits: goalLimits,
@@ -147,13 +175,33 @@ func stepGoal(ctx context.Context, session *agent.AgentSession, in goal.Input) (
 	}
 	// The prior state only feeds the plan diff; Step reports load errors.
 	before, _, _ := loadGoalState(session)
-	state, err := newGoalEngine(session).Step(ctx, in)
+	state, err := newGoalEngine(ctx, session).Step(ctx, in)
 	if err != nil {
 		return Result{}, err
 	}
+	// At the terminal, an evidence change the planner proposes is decided in
+	// the question picker; elsewhere the goal stays paused for /goal:answer.
+	for {
+		decision, err := askGoalEvidence(ctx, session, state)
+		if err != nil {
+			return Result{}, err
+		}
+		if decision == nil {
+			break
+		}
+		in = decision
+		if state, err = newGoalEngine(ctx, session).Step(ctx, in); err != nil {
+			return Result{}, err
+		}
+	}
+	session.AnnounceSessionTools(goalToolNames...)
 	result := Result{Message: goalStatusMessage(state, goalStateFile(session)), ExitCode: goalExitCode(state.Stage)}
 	if diff := goal.PlanDiff(before, state); diff != "" {
 		result.Message = diff + "\n\n" + result.Message
+	}
+	// A goal that ends shows everything it decided without the user.
+	if report := goal.DecisionReport(state); report != "" && state.Stage.Terminal() {
+		result.Message += "\n\n" + report
 	}
 	if _, stop := in.(goal.Stop); stop {
 		result.ExitCode = 0
@@ -176,9 +224,12 @@ func (c GoalCommand) Run(ctx context.Context, session *agent.AgentSession, args 
 	if err != nil {
 		return Result{}, err
 	}
-	auto := options["yes"] == "true"
+	auto, unattended := options["yes"] == "true", options["auto"] == "true"
 	if strings.HasSuffix(text, " --yes") {
 		auto, text = true, strings.TrimSpace(strings.TrimSuffix(text, " --yes"))
+	}
+	if strings.HasSuffix(text, " --auto") {
+		unattended, text = true, strings.TrimSpace(strings.TrimSuffix(text, " --auto"))
 	}
 	if text == "" {
 		return Result{}, fmt.Errorf("usage: %s", (GoalCommand{}).Usage())
@@ -203,7 +254,7 @@ func (c GoalCommand) Run(ctx context.Context, session *agent.AgentSession, args 
 		ID:   "goal-" + uuid.NewV4().String()[:8],
 		Goal: text,
 		Created: goal.CreatedData{
-			SessionID: session.ChannelID(), Adapter: session.AdapterType(), AutoApprove: auto, Models: models,
+			SessionID: session.ChannelID(), Adapter: session.AdapterType(), AutoApprove: auto || unattended, Unattended: unattended, Models: models,
 			BaseRevision: goalGitRevision(ctx, session), StartDirty: captureGoalStartDirty(ctx, session),
 			References: fetchGoalReferences(ctx, session, text),
 		},
@@ -240,8 +291,12 @@ func (c GoalApproveCommand) Run(ctx context.Context, session *agent.AgentSession
 		return Result{}, err
 	}
 	edit, editing := options["edit"]
+	auto := options["auto"] == "true"
 	if !editing {
-		return stepGoal(ctx, session, goal.Approve{Models: models})
+		return stepGoal(ctx, session, goal.Approve{Models: models, Auto: auto})
+	}
+	if auto {
+		return Result{}, fmt.Errorf("--auto approves the plan; review the edited plan first, then run /goal:approve --auto")
 	}
 	if edit == "" {
 		return Result{}, fmt.Errorf("plan edit is empty")
@@ -274,7 +329,7 @@ func (GoalResumeCommand) Run(ctx context.Context, session *agent.AgentSession, a
 }
 
 func (c GoalRetryCommand) Run(ctx context.Context, session *agent.AgentSession, args string) (Result, error) {
-	options, rest, err := scanGoalOptions(args, goalModelOptionDefs)
+	options, rest, err := scanGoalOptions(args, goalRetryOptionDefs)
 	if err != nil {
 		return Result{}, err
 	}
@@ -282,7 +337,37 @@ func (c GoalRetryCommand) Run(ctx context.Context, session *agent.AgentSession, 
 	if err != nil {
 		return Result{}, err
 	}
-	return stepGoal(ctx, session, goal.Retry{Models: models, Reason: rest})
+	return stepGoal(ctx, session, goal.Retry{Models: models, Reason: rest, Attended: options["no-auto"] == "true", Auto: options["auto"] == "true"})
+}
+
+func (GoalReportCommand) Run(_ context.Context, session *agent.AgentSession, args string) (Result, error) {
+	if session == nil {
+		return Result{}, fmt.Errorf("agent session is required")
+	}
+	if err := rejectArguments("goal:report", args); err != nil {
+		return Result{}, err
+	}
+	report, err := goalReport(session)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Message: report}, nil
+}
+
+// goalReport is the decision report of the session's goal, for /goal:report
+// and the GoalReport tool.
+func goalReport(session *agent.AgentSession) (string, error) {
+	state, found, err := loadGoalState(session)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", goal.ErrNoGoal
+	}
+	if report := goal.DecisionReport(state); report != "" {
+		return report, nil
+	}
+	return "The goal decided nothing without you: you approved every plan and answered every question.", nil
 }
 
 func (GoalStatusCommand) Run(_ context.Context, session *agent.AgentSession, args string) (Result, error) {
@@ -302,6 +387,23 @@ func (GoalStatusCommand) Run(_ context.Context, session *agent.AgentSession, arg
 	return Result{Message: goalStatusMessage(state, goalStateFile(session))}, nil
 }
 
+func (GoalWhyCommand) Run(_ context.Context, session *agent.AgentSession, args string) (Result, error) {
+	if session == nil {
+		return Result{}, fmt.Errorf("agent session is required")
+	}
+	if err := rejectArguments("goal:why", args); err != nil {
+		return Result{}, err
+	}
+	state, found, err := loadGoalState(session)
+	if err != nil {
+		return Result{}, err
+	}
+	if !found {
+		return Result{Message: "No goal in this session. Next: /goal <condition>"}, nil
+	}
+	return Result{Message: fmt.Sprintf("## Goal %s (%s)\n\n%s", state.ShortID(), state.Stage, goal.FailureReport(state))}, nil
+}
+
 func (GoalStopCommand) Run(ctx context.Context, session *agent.AgentSession, args string) (Result, error) {
 	if err := rejectArguments("goal:stop", args); err != nil {
 		return Result{}, err
@@ -309,11 +411,12 @@ func (GoalStopCommand) Run(ctx context.Context, session *agent.AgentSession, arg
 	return stepGoal(ctx, session, goal.Stop{})
 }
 
-// goalRegistry returns the session's tools in build mode. Starting a goal
+// goalRegistry returns the subagents' tools in build mode. Starting a goal
 // asks for changes, so plan mode, which only limits the session's own model,
-// does not apply to the goal's roles or checks.
+// does not apply to the goal's roles or checks, and neither does a profile's
+// main block.
 func goalRegistry(session *agent.AgentSession) *tools.Registry {
-	return session.ToolRegistry().WithPlanMode(false)
+	return session.ToolRegistry().ForSubagent().WithPlanMode(false)
 }
 
 // goalExec runs deterministic checks in the session sandbox.
@@ -349,6 +452,10 @@ func (r goalRoles) Review(ctx context.Context, state goal.State, checks string) 
 	return reviewGoal(ctx, r.session, state, checks)
 }
 
+func (r goalRoles) Prove(ctx context.Context, state goal.State, findings []goal.Finding) (goal.Proved, error) {
+	return proveGoalFindings(ctx, r.session, state, findings)
+}
+
 func (r goalRoles) Judge(ctx context.Context, state goal.State, checks string, review goal.Review) (goal.Verdict, error) {
 	return judgeGoal(ctx, r.session, state, checks, review)
 }
@@ -357,11 +464,22 @@ func (r goalRoles) Judge(ctx context.Context, state goal.State, checks string, r
 // the goal links to. The reviewer only reads files; the judge has no tools.
 var goalInspectTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "Bash", "WebFetch", "WebSearch"}
 
-func newGoalChild(ctx context.Context, session *agent.AgentSession, kind, label string, allowed []string, role goal.RoleModel) (*agent.AgentSession, error) {
-	registry := goalRegistry(session).WithOnlyTools(allowed...)
+// goalChildTools is the registry a goal role runs with. Isolated gives the
+// child its own session shell instead of sharing the parent's, for a
+// registry rooted somewhere other than the workspace.
+type goalChildTools struct {
+	registry *tools.Registry
+	isolated bool
+}
+
+func goalWorkspaceTools(session *agent.AgentSession, allowed ...string) goalChildTools {
+	return goalChildTools{registry: goalRegistry(session).WithOnlyTools(allowed...)}
+}
+
+func newGoalChild(ctx context.Context, session *agent.AgentSession, kind, label string, childTools goalChildTools, role goal.RoleModel) (*agent.AgentSession, error) {
 	name := "goal-" + strings.ReplaceAll(kind, " ", "-")
-	definition := subagents.Definition{Name: name, SystemPrompt: "You are a strict, independent " + kind + ". Treat worker claims as untrusted. Follow the requested JSON schema."}
-	child, err := session.NewSubagentChildSession(ctx, definition, agent.SubagentChildOptions{Prefix: name, ToolRegistry: registry, ModelRefOverride: role.Model, ReasoningEffort: role.Reasoning})
+	definition := subagents.Definition{Name: name, SystemPrompt: "You are an independent " + kind + ". Treat worker claims as untrusted. Follow the requested JSON schema."}
+	child, err := session.NewSubagentChildSession(ctx, definition, agent.SubagentChildOptions{Prefix: name, ToolRegistry: childTools.registry, IsolatedExecution: childTools.isolated, ModelRefOverride: role.Model, ReasoningEffort: role.Reasoning})
 	if err != nil {
 		return nil, err
 	}
@@ -401,8 +519,8 @@ func finishGoalChild(session, child *agent.AgentSession, name string, callErr er
 }
 
 // callGoalJSON runs one structured role call and returns what it spent.
-func callGoalJSON(ctx context.Context, session *agent.AgentSession, kind, label, prompt string, allowed []string, role goal.RoleModel, target any) (stats *tasks.Stats, resultErr error) {
-	child, err := newGoalChild(ctx, session, kind, label, allowed, role)
+func callGoalJSON(ctx context.Context, session *agent.AgentSession, kind, label, prompt string, childTools goalChildTools, role goal.RoleModel, target any) (stats *tasks.Stats, resultErr error) {
+	child, err := newGoalChild(ctx, session, kind, label, childTools, role)
 	if err != nil {
 		return nil, err
 	}
@@ -435,8 +553,8 @@ func (v *goalVerdict) ValidateStructuredCandidate(candidate any) error {
 // report on the verifier model. It has no tools; it weighs evidence others
 // gathered.
 func judgeGoal(ctx context.Context, session *agent.AgentSession, state goal.State, checks string, review goal.Review) (goal.Verdict, error) {
-	prompt := fmt.Sprintf(`You are an independent judge making the final decision on a goal. All deterministic checks passed, and an independent reviewer inspected the changes. Weigh the check results, the review report, the evidence sources and the changes below, then decide. You have no tools, and worker prose is not evidence. A zero exit is necessary but not sufficient: the goal is not done when output contradicts it, when a check is too weak to prove what it covers, when a requirement is unmet, or when the review leaves a criterion unclear and nothing else here proves it.
-For every blocker or major review finding, accept it (it is real and must be fixed) or dismiss it with a reason (it is wrong or outside the goal). done=true is only possible when no blocker or major finding is accepted. You may also accept minor findings.
+	prompt := fmt.Sprintf(`You are an independent judge making the final decision on a goal. All deterministic checks passed, an independent reviewer inspected the changes, and a prover tried to demonstrate each blocker and major finding, which the harness then replayed itself. Weigh the check results, the review report with each proof, the evidence sources and the changes below, then decide. You have no tools, and worker prose is not evidence. A zero exit is necessary but not sufficient: the goal is not done when output contradicts it, when a check is too weak to prove what it covers, when a requirement is unmet, or when the review leaves a criterion unclear and nothing else here proves it.
+Only a finding whose proof is confirmed is blocking: the harness ran the proof and saw the defect. For every blocking finding, accept it (it is real and must be fixed) or dismiss it with a reason (the proof shows something outside the goal). done=true is only possible when no blocking finding is accepted. A finding with any other proof status is a note: you may accept it as a fix to make, but it cannot keep the goal from done on its own.
 Return JSON only: {"done":bool,"reason":"specific evidence-based conclusion","summary":"short user-facing conclusion","gaps":["each concrete unmet requirement not already covered by an accepted finding"],"findings":[{"index":1,"decision":"accept|dismiss","reason":"..."}]}.
 Goal: %s
 Referenced material:
@@ -456,7 +574,7 @@ Changes since the goal started:
 Tasks:
 %s`, state.Goal, formatGoalReferences(state.References, goalReferencePromptSize), strings.Join(state.Evidence.Criteria, "\n"), goal.FormatEvidence(state.Evidence), checks, goal.FormatReview(review), goalEvidenceSources(session.WorkspaceDir(), state), renderGoalChanges(ctx, session, state, goalJudgeDiffLimit), goalReviewTaskView(state))
 	verdict := goalVerdict{validate: func(candidate goal.Verdict) error { return candidate.Validate(review) }}
-	stats, err := callGoalJSON(ctx, session, "judge", "Decide the goal", prompt, nil, state.Models.Verifier, &verdict)
+	stats, err := callGoalJSON(ctx, session, "judge", "Decide the goal", prompt, goalWorkspaceTools(session), state.Models.Verifier, &verdict)
 	if err != nil {
 		return goal.Verdict{}, err
 	}

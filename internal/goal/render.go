@@ -2,6 +2,7 @@ package goal
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,12 @@ func RenderMarkdown(state State, limits Limits, now time.Time) string {
 		}
 		if item.Check.WrittenBy != "" {
 			fmt.Fprintf(&b, "; created by: %s", item.Check.WrittenBy)
+		}
+		if item.Expect != "" {
+			fmt.Fprintf(&b, "; expect before the work: %s", item.Expect)
+		}
+		if item.Baseline != nil {
+			fmt.Fprintf(&b, "; before the work: %s", item.Baseline.Status)
 		}
 		b.WriteByte('\n')
 		for _, rel := range sortedKeys(item.Files) {
@@ -97,8 +104,11 @@ func RenderMarkdown(state State, limits Limits, now time.Time) string {
 			fmt.Fprintf(&b, "- %s\n", line)
 		}
 	}
+	if report := DecisionReport(state); report != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.Replace(report, "### ", "# ", 1))
+	}
 	if state.Question != "" {
-		fmt.Fprintf(&b, "\n# Pending question\n%s\n", state.Question)
+		fmt.Fprintf(&b, "\n# Pending question\n%s\n\n%s\n", QuestionRouteLines(state), state.Question)
 	}
 	if state.Answer != "" {
 		fmt.Fprintf(&b, "\n# Latest user answer\n%s\n", state.Answer)
@@ -170,7 +180,11 @@ func TaskLog(task Task) string {
 func FormatEvidence(evidence Evidence) string {
 	var lines []string
 	for _, item := range evidence.Items {
-		lines = append(lines, fmt.Sprintf("%s: %s; covers: %s; gaps: %s", item.ID, item.Check.Label(), item.Covers, item.Gaps))
+		line := fmt.Sprintf("%s: %s; covers: %s; gaps: %s", item.ID, item.Check.Label(), item.Covers, item.Gaps)
+		if note := baselineNote(item); note != "" {
+			line += "; " + note
+		}
+		lines = append(lines, line)
 	}
 	for _, criterion := range evidence.Criteria {
 		lines = append(lines, "Criterion: "+criterion)
@@ -199,8 +213,40 @@ func FormatReview(review Review) string {
 			fmt.Fprintf(&b, " — fix: %s", finding.Fix)
 		}
 		b.WriteByte('\n')
+		if proof := finding.Proof; proof != nil {
+			fmt.Fprintf(&b, "  proof: %s", proof.Status)
+			if finding.Blocking() {
+				b.WriteString(" (blocking)")
+			} else if finding.Claimed() {
+				b.WriteString(" (not blocking: only a confirmed proof blocks)")
+			}
+			if proof.Kind != "" {
+				fmt.Fprintf(&b, "; %s proof, command: %s", proof.Kind, proof.Command)
+			}
+			if proof.Reason != "" {
+				fmt.Fprintf(&b, "; %s", proof.Reason)
+			}
+			b.WriteByte('\n')
+			if proof.Explanation != "" {
+				fmt.Fprintf(&b, "  prover: %s\n", Compact(proof.Explanation, 400))
+			}
+			if proof.Status == ProofConfirmed && len(proof.Files) > 0 {
+				fmt.Fprintf(&b, "  proof changes: %s\n", strings.Join(proof.Files, ", "))
+			}
+			if proof.Tail != "" {
+				fmt.Fprintf(&b, "  harness output (tail):\n%s\n", indentLines(proof.Tail, "    "))
+			}
+		}
 	}
 	return b.String()
+}
+
+func indentLines(text, prefix string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = prefix + line
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ReviewNotes lists the non-blocking notes of a finished goal: findings the
@@ -220,6 +266,8 @@ func ReviewNotes(review *Review, verdict *Verdict) []string {
 			notes = append(notes, fmt.Sprintf("F%d [%s, dismissed: %s] %s: %s", i+1, finding.Severity, Preview(decision.Reason, 120), finding.Location(), Preview(finding.Problem, 160)))
 		case finding.Severity == "minor":
 			notes = append(notes, fmt.Sprintf("F%d [minor] %s: %s", i+1, finding.Location(), Preview(finding.Problem, 160)))
+		case !finding.Blocking():
+			notes = append(notes, fmt.Sprintf("F%d [%s, %s] %s: %s", i+1, finding.Severity, DefaultString(finding.ProofStatus(), "unproven"), finding.Location(), Preview(finding.Problem, 160)))
 		}
 	}
 	return notes
@@ -245,7 +293,11 @@ func ReviewProgress(review Review) string {
 		if finding.Blocking() {
 			mark = "✗"
 		}
-		fmt.Fprintf(&b, "\n  %s F%d %s %s — %s", mark, i+1, finding.Severity, finding.Location(), Preview(finding.Problem, 200))
+		severity := finding.Severity
+		if status := finding.ProofStatus(); status != "" {
+			severity += ", " + status
+		}
+		fmt.Fprintf(&b, "\n  %s F%d %s %s — %s", mark, i+1, severity, finding.Location(), Preview(finding.Problem, 200))
 	}
 	return b.String()
 }
@@ -301,7 +353,7 @@ func humanCount(value int64) string {
 	return fmt.Sprintf("%d", value)
 }
 
-func sortedKeys(values map[string]string) []string {
+func sortedKeys[V any](values map[string]V) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
@@ -315,4 +367,285 @@ func shortHash(hash string) string {
 		return hash[:12]
 	}
 	return hash
+}
+
+// FailureReport shows every failing check the goal knows of with its full
+// stored output: checks the sandbox blocked, the latest verification
+// failures, and tasks whose own check failed. It backs /goal:why and the
+// GoalStatus tool.
+func FailureReport(state State) string {
+	var b strings.Builder
+	section := func(title string) { fmt.Fprintf(&b, "\n### %s\n", title) }
+	writeFailures := func(failures []Failure) {
+		for _, group := range groupSameScript(failures) {
+			first := group[0]
+			fmt.Fprintf(&b, "\n**%s** %s", shortSource(state, first.Source), first.Status)
+			if first.Check != "" {
+				fmt.Fprintf(&b, " — `%s`", first.Check)
+			}
+			b.WriteString("\n")
+			for _, same := range group[1:] {
+				fmt.Fprintf(&b, "Same check: %s `%s`\n", shortSource(state, same.Source), same.Check)
+			}
+			fmt.Fprintf(&b, "Reason: %s\n", Compact(first.Reason, 240))
+			writeOutput(&b, first.Reason, first.Tail)
+		}
+	}
+	if state.Stage == AwaitingInput && len(state.Blocked) > 0 {
+		section("Blocked by the sandbox")
+		writeFailures(state.Blocked)
+	}
+	if len(state.Failures) > 0 {
+		title := "Failing checks from the last verification"
+		if state.FailuresPass > 0 {
+			title += fmt.Sprintf(" (pass %d)", state.FailuresPass)
+		}
+		section(title)
+		writeFailures(state.Failures)
+		if since := tasksDoneSince(state, state.FailuresPass); len(since) > 0 {
+			fmt.Fprintf(&b, "\nDone since pass %d: %s. The next verification reruns these checks; until then they may already be fixed.\n", state.FailuresPass, strings.Join(since, ", "))
+		}
+	}
+	if fromReview(state.Failures) && state.Review != nil {
+		section("Where the review failures come from")
+		writeLastReview(&b, state)
+	}
+	wroteTasks := false
+	for _, task := range state.Tasks {
+		if task.Status.Closed() || task.LastCheck == "" || task.Attempts == 0 || task.Status == TaskRunning {
+			continue
+		}
+		if len(task.CheckHistory) > 0 && task.CheckHistory[len(task.CheckHistory)-1].Passed {
+			continue
+		}
+		if !wroteTasks {
+			section("Tasks whose check did not pass")
+			wroteTasks = true
+		}
+		fmt.Fprintf(&b, "\n**%s** %s, %d attempts — `%s`\n", state.ShortTaskID(task.ID), task.Status, task.Attempts, task.Check.Label())
+		fmt.Fprintf(&b, "Task: %s\nReason: %s\n", task.Title, Compact(task.LastCheck, 240))
+		writeOutput(&b, task.LastCheck, task.LastCheckOutput)
+	}
+	if b.Len() == 0 {
+		return "No failing checks recorded."
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// PlanPosition places a task in the current plan: it is task n of total.
+// Tasks the plan already closed count as before it. ok is false for a task
+// outside the plan, such as one from a goal recorded before PlanTasks.
+func (s State) PlanPosition(id string) (n, total int, ok bool) {
+	closed := 0
+	for _, planned := range s.PlanTasks {
+		if planned == id {
+			ok = true
+			continue
+		}
+		if index := s.TaskIndex(planned); index >= 0 && s.Tasks[index].Status.Closed() {
+			closed++
+		}
+	}
+	return closed + 1, len(s.PlanTasks), ok
+}
+
+// PlanProgress says what the current plan will run: how many tasks, which
+// are already closed, and each open task with its kind.
+func PlanProgress(s State) string {
+	if len(s.PlanTasks) == 0 {
+		return ""
+	}
+	var open []string
+	for _, id := range s.PlanTasks {
+		index := s.TaskIndex(id)
+		if index < 0 || s.Tasks[index].Status.Closed() {
+			continue
+		}
+		task := s.Tasks[index]
+		kind := "work"
+		if task.Kind == KindCheck {
+			kind = "check"
+		}
+		open = append(open, fmt.Sprintf("  • %s [%s] %s", s.ShortTaskID(id), kind, Preview(task.Title, 100)))
+	}
+	line := fmt.Sprintf("goal plan v%d: %d %s to run", s.PlanVersion, len(open), plural(len(open), "task", "tasks"))
+	if done := len(s.PlanTasks) - len(open); done > 0 {
+		line += fmt.Sprintf(" (%d of %d already closed)", done, len(s.PlanTasks))
+	}
+	if len(open) == 0 {
+		return line
+	}
+	return line + "\n" + strings.Join(open, "\n")
+}
+
+// tasksDoneSince lists the tasks done in a pass after pass, by short ID.
+func tasksDoneSince(state State, pass int) []string {
+	if pass <= 0 {
+		return nil
+	}
+	var done []string
+	for _, task := range state.Tasks {
+		if task.Status == TaskDone && task.LastPass > pass {
+			done = append(done, state.ShortTaskID(task.ID))
+		}
+	}
+	return done
+}
+
+func fromReview(failures []Failure) bool {
+	for _, failure := range failures {
+		if failure.Source == "review" || failure.Source == "judge" {
+			return true
+		}
+	}
+	return false
+}
+
+// writeLastReview says when the reviewer ran, what it found, what the prover
+// showed and what the judge decided, so a review failure is traceable.
+func writeLastReview(b *strings.Builder, state State) {
+	line := func(format string, args ...any) { b.WriteString(cutLine(fmt.Sprintf(format, args...)) + "\n") }
+	review := *state.Review
+	when := fmt.Sprintf("pass %d", state.ReviewPass)
+	if state.ReviewedAt != nil {
+		when += ", " + state.ReviewedAt.Local().Format("Jan 2 15:04")
+	}
+	b.WriteString("\n")
+	line("The reviewer ran after the checks passed (%s): %d findings, %d blocking.", when, len(review.Findings), review.BlockingFindings())
+	if review.Summary != "" {
+		line("Summary: %s", Preview(review.Summary, 240))
+	}
+	for i, finding := range review.Findings {
+		what := finding.Severity
+		if status := finding.ProofStatus(); status != "" {
+			what += ", proof " + status
+		}
+		line("- F%d [%s] %s: %s", i+1, what, finding.Location(), Preview(finding.Problem, 160))
+		if state.Verdict == nil {
+			continue
+		}
+		if decision, ok := state.Verdict.Decision(i + 1); ok {
+			line("  judge: %s — %s", decision.Decision, Preview(decision.Reason, 200))
+		}
+	}
+	if state.Verdict != nil {
+		outcome := "not done"
+		if state.Verdict.Done {
+			outcome = "done"
+		}
+		line("Judge: %s — %s", outcome, Preview(state.Verdict.Reason, 240))
+	}
+	line("Full review: the Review section of state.md (/goal:status names the file).")
+}
+
+const (
+	reportExcerptLines = 20
+	reportLastLines    = 10
+	reportLineWidth    = 180
+)
+
+// writeOutput shows a check's output in two short blocks: the lines that
+// report a failure, such as a test's "--- FAIL" and its messages, then the
+// last lines. Long lines, such as JSON bodies, are cut.
+func writeOutput(b *strings.Builder, reason, output string) {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return
+	}
+	if excerpt := failureExcerpt(output, reason); len(excerpt) > 0 {
+		fmt.Fprintf(b, "\nFailing lines:\n```text\n%s\n```\n", strings.Join(excerpt, "\n"))
+	}
+	last := strings.Split(LastLines(output, reportLastLines), "\n")
+	for i := range last {
+		last[i] = cutLine(last[i])
+	}
+	fmt.Fprintf(b, "\nLast lines:\n```text\n%s\n```\n", strings.Join(last, "\n"))
+}
+
+// failureSummaryLine matches lines that only repeat that something failed,
+// such as Go's package "FAIL" lines and make's error line.
+var failureSummaryLine = regexp.MustCompile(`^\s*(FAIL\s*$|FAIL\t|ok\s|make(\[\d+\])?: \*\*\*)`)
+
+// testBoundary starts the output of another test; failure context stops there.
+var testBoundary = regexp.MustCompile(`^\s*(=== (RUN|CONT|PAUSE)|--- (PASS|FAIL|SKIP)|PASS\s*$)`)
+
+// failureExcerpt picks the lines that say what failed, with the messages
+// around them, leaving out summary lines and the line the reason already
+// shows.
+func failureExcerpt(output, reason string) []string {
+	lines := strings.Split(output, "\n")
+	keep := make([]bool, len(lines))
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !failureLine.MatchString(line) || failureSummaryLine.MatchString(line) || (trimmed != "" && strings.Contains(reason, trimmed)) {
+			continue
+		}
+		keep[i] = true
+		// Go prints a test's messages before its "--- FAIL" line, most
+		// other runners after it.
+		for j := i - 1; j >= 0 && j >= i-failureContextBefore && !testBoundary.MatchString(lines[j]); j-- {
+			keep[j] = true
+		}
+		for j := i + 1; j < len(lines) && j <= i+failureContextBefore && !testBoundary.MatchString(lines[j]) && strings.HasPrefix(lines[j], " "); j++ {
+			keep[j] = true
+		}
+	}
+	var excerpt []string
+	for i, line := range lines {
+		if !keep[i] || strings.TrimSpace(line) == "" {
+			continue
+		}
+		if len(excerpt) == reportExcerptLines {
+			excerpt = append(excerpt, "...")
+			break
+		}
+		excerpt = append(excerpt, cutLine(line))
+	}
+	return excerpt
+}
+
+func cutLine(line string) string {
+	if runes := []rune(line); len(runes) > reportLineWidth {
+		return string(runes[:reportLineWidth]) + "…"
+	}
+	return line
+}
+
+// groupSameScript groups failures of one script run two ways, such as
+// `bash x.sh` as evidence and `./x.sh` as a task's regression check.
+func groupSameScript(failures []Failure) [][]Failure {
+	var groups [][]Failure
+	index := map[string]int{}
+	for n, failure := range failures {
+		key := failure.Status + "|" + scriptLabel(failure.Check)
+		if failure.Check == "" {
+			key = fmt.Sprintf("#%d", n)
+		}
+		if i, ok := index[key]; ok {
+			groups[i] = append(groups[i], failure)
+			continue
+		}
+		index[key] = len(groups)
+		groups = append(groups, []Failure{failure})
+	}
+	return groups
+}
+
+func scriptLabel(label string) string {
+	fields := strings.Fields(label)
+	if len(fields) > 1 && (fields[0] == "bash" || fields[0] == "sh") {
+		fields = fields[1:]
+	}
+	if len(fields) > 0 {
+		fields[0] = strings.TrimPrefix(fields[0], "./")
+	}
+	return strings.Join(fields, " ")
+}
+
+// shortSource drops the goal prefix from task IDs in a failure source.
+func shortSource(state State, source string) string {
+	if state.ID == "" {
+		return source
+	}
+	return strings.ReplaceAll(source, state.ID+"-", "")
 }

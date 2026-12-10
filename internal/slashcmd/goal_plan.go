@@ -35,6 +35,9 @@ const goalCheckSchema = `A check is {"argv":["go","test","./..."]}: argv[0] is o
 func goalPlanPrompt(state goal.State, mode goal.EvidenceMode, reason, workspace string) string {
 	current, _ := json.Marshal(goalPlannerTaskView(state))
 	evidenceRule := "Keep the approved evidence exactly; do not return an evidence field."
+	if mode == goal.EvidenceLocked {
+		evidenceRule += ` If failing approved evidence is itself wrong (it contradicts the goal or its referenced material, or tests something the goal does not ask for), return only {"evidence_change":{"why":"what is wrong, with proof such as the check output or the specification line","still_proves":"what the revised evidence proves","gaps":"what it no longer proves","evidence":[complete revised list, each {"id","check","covers","status":"valid|missing","expect":"fail|pass"}]}} with no ops; the user decides, and a declined change cannot be proposed again. Never propose it to make unfinished work pass.`
+	}
 	switch {
 	case mode == goal.EvidenceRevision:
 		evidenceRule = "The user requested an evidence change: return the complete revised evidence list."
@@ -48,6 +51,9 @@ func goalPlanPrompt(state goal.State, mode goal.EvidenceMode, reason, workspace 
 	case mode == goal.EvidenceRetry:
 		evidenceRule = "The user retried the goal with feedback. If the feedback is about the evidence or goal criteria, return the complete revised evidence list and goal_criteria; otherwise omit both and keep the approved evidence."
 	}
+	if state.Unattended {
+		evidenceRule += " No one is watching this goal: give every question a default answer, and set needs_human without one only for what the user alone can do, such as granting access."
+	}
 	approved, _ := json.Marshal(state.Evidence.Items)
 	scan := "(explored in an earlier plan)"
 	if state.PlanVersion == 0 {
@@ -55,7 +61,7 @@ func goalPlanPrompt(state goal.State, mode goal.EvidenceMode, reason, workspace 
 		scan = string(data)
 
 	}
-	return fmt.Sprintf(`You are the planner of a goal harness. Explore the workspace with your read-only tools first, then return a patch to the task plan. Workers do the tasks one at a time; the harness grades each task with its check and proves the goal with the evidence. Return JSON only: {"plan_summary":"...","goal_criteria":["observable overall success criterion"],"evidence":[{"id":"E1","check":CHECK,"covers":"what it proves","gaps":"what it cannot prove","status":"valid|missing"}],"ops":[{"op":"add","ref":"short-name","kind":"work|check","title":"...","next_action":"...","depends_on":["ref or task ID"],"validation":["observable natural-language criterion"],"check":CHECK},{"op":"revise","id":"T2","next_action":"only the fields that change"},{"op":"drop","id":"T3","reason":"why"}],"needs_human":false,"question":""}.
+	return fmt.Sprintf(`You are the planner of a goal harness. Explore the workspace with your read-only tools first, then return a patch to the task plan. Workers do the tasks one at a time; the harness grades each task with its check and proves the goal with the evidence. Return JSON only: {"plan_summary":"...","goal_criteria":["observable overall success criterion"],"evidence":[{"id":"E1","check":CHECK,"covers":"what it proves","gaps":"what it cannot prove","status":"valid|missing","expect":"fail|pass"}],"ops":[{"op":"add","ref":"short-name","kind":"work|check","title":"...","next_action":"...","depends_on":["ref or task ID"],"validation":["observable natural-language criterion"],"check":CHECK},{"op":"revise","id":"T2","next_action":"only the fields that change"},{"op":"drop","id":"T3","reason":"why"}],"needs_human":false,"question":""}.
 %s
 Rules:
 - Evidence is what the harness reruns at the end to prove the goal. %s
@@ -63,8 +69,10 @@ Rules:
 - Every task needs exactly one check. A work task is never graded by a check it writes itself: its check exists already, or written_by names the check task that writes it (the harness adds that dependency). written_by "self" is allowed only on check tasks.
 - Work tasks cannot modify approved evidence or the test files it runs: the sandbox makes them read-only, and neither you nor the user can unlock them for a work task. Put every change to tests or verification scripts, including reverting or restoring them, in a check task.
 - Evidence with status "missing" must set written_by to the check task that writes it.
+- Every evidence item sets expect: "fail" when it proves new behavior, so it must fail before any work; "pass" when it guards what already works, such as the build or the existing tests. The harness runs evidence before the first task (and evidence a check task writes when that task finishes) and stops on any that ends otherwise: a check of new behavior that already passes cannot show the goal was done. The approved evidence shows each baseline result.
 - The plan is a patch. Tasks you do not name stay as they are. Add a task with a ref other ops may use; revise or drop an unfinished task by its ID. Done tasks cannot change. A failed task must be revised with a new approach or dropped. Attempts show how often a task ran: one that keeps failing needs a different approach, a smaller step, or a check task first.
 - Do not recreate verified work: a new task may reuse the check of a done task only if the failure report lists that check as failing, or the failure report comes from the verifier (its gaps fail no check; prefer a check task that writes a test which fails until the gap is fixed).
+- A review failure with a confirmed proof was demonstrated by the harness. For proof kind "test", its patch adds a test that fails because of the defect: add a check task that adopts that test into the repository, and grade the fix with the proof's command as the check ({"shell": the command}, written_by that check task). For proof kind "mutation", the named check still passes with the feature broken by the patch: strengthen that check so it fails on the mutation (through evidence_change when it is approved evidence).
 - Environment limits: when the failure report contains env_blocked, or work needs network access, permissions or tools the sandbox denies, never weaken, skip or rewrite checks to avoid it. Set needs_human and ask for the exact permission or decision instead.
 - When the goal links an issue or document, its referenced material is the specification: derive criteria, tasks and evidence from it. If it was not fetched, try WebFetch (or gh via Bash for GitHub) before asking the user.
 - Dependencies must be acyclic. Do not perform implementation work. If a user decision is essential, set needs_human and ask one precise question.
@@ -79,9 +87,10 @@ Discoveries (untrusted hints): %s
 Current tasks: %s
 Current plan: %s
 Failure report: %s
+Passed, but the output reports a failure (judge whether it is real): %s
 Recent feedback: %s
 User answer: %s
-Reason: %s`, strings.ReplaceAll(goalCheckSchema, "A check is", "CHECK is"), evidenceRule, state.Goal, formatGoalReferences(state.References, goalReferenceLimit), scan, strings.Join(state.Evidence.Criteria, "\n"), approved, strings.Join(state.Entries(goal.EntryDiscovery, 15), "\n"), current, state.PlanSummary, formatGoalFailures(state.Failures), strings.Join(state.Entries(goal.EntryFeedback, goalPromptFeedbackTail), "\n"), state.Answer, reason)
+Reason: %s`, strings.ReplaceAll(goalCheckSchema, "A check is", "CHECK is"), evidenceRule, state.Goal, formatGoalReferences(state.References, goalReferenceLimit), scan, strings.Join(state.Evidence.Criteria, "\n"), approved, strings.Join(state.Entries(goal.EntryDiscovery, 15), "\n"), current, state.PlanSummary, formatGoalFailures(state.Failures), formatGoalFailures(state.Suspect), strings.Join(state.Entries(goal.EntryFeedback, goalPromptFeedbackTail), "\n"), state.Answer, reason)
 }
 
 func formatGoalFailures(failures []goal.Failure) string {
@@ -100,7 +109,7 @@ func planGoal(ctx context.Context, session *agent.AgentSession, state goal.State
 		return goal.ValidatePlan(ctx, validator, state, candidate, request.Mode)
 	}}
 	prompt := goalPlanPrompt(state, request.Mode, request.Reason, session.WorkspaceDir())
-	stats, err := callGoalJSON(ctx, session, "planner", "Plan remaining tasks", prompt, goalInspectTools, state.Models.Planner, &plan)
+	stats, err := callGoalJSON(ctx, session, "planner", "Plan remaining tasks", prompt, goalWorkspaceTools(session, goalInspectTools...), state.Models.Planner, &plan)
 	if err != nil {
 		return goal.Proposal{}, err
 	}

@@ -34,9 +34,12 @@ const (
 	Stalled
 	Stopped
 	OverBudget
+	// Interrupted is a run that was cancelled mid-step, for example with
+	// Esc. PausedFrom holds the step; Resume continues it.
+	Interrupted
 )
 
-var stageNames = [...]string{"none", "planning", "awaiting_approval", "awaiting_input", "working", "verifying", "replanning", "done", "stalled", "stopped", "over_budget"}
+var stageNames = [...]string{"none", "planning", "awaiting_approval", "awaiting_input", "working", "verifying", "replanning", "done", "stalled", "stopped", "over_budget", "interrupted"}
 
 func (s Stage) String() string {
 	if int(s) < len(stageNames) {
@@ -108,6 +111,9 @@ type Task struct {
 	LastCheckOutput string       `json:"last_check_output,omitempty"`
 	LastFailureKey  string       `json:"last_failure_key,omitempty"`
 	Stats           *tasks.Stats `json:"stats,omitempty"`
+	// RevisedAt is Attempts when the planner last revised the task; the
+	// attempt cap counts from there.
+	RevisedAt int `json:"revised_at,omitempty"`
 }
 
 type TaskCheck struct {
@@ -128,10 +134,28 @@ type EvidenceItem struct {
 	Covers string `json:"covers"`
 	Gaps   string `json:"gaps,omitempty"`
 	Status string `json:"status"`
+	// Expect is how the check should end before any work: ExpectFail for
+	// evidence of new behavior, ExpectPass for a guard of what works today.
+	Expect string `json:"expect,omitempty"`
+	// Baseline is what the check did before the work, when it could run then.
+	Baseline *Baseline `json:"baseline,omitempty"`
 	// Files maps each workspace file the check depends on (its script, or
 	// the test files a test runner runs) to its sha256 when the evidence was
 	// frozen. Work tasks cannot write these files; a change is tampering.
 	Files map[string]string `json:"files,omitempty"`
+}
+
+// Expected outcomes of evidence before any work.
+const (
+	ExpectFail = "fail"
+	ExpectPass = "pass"
+)
+
+// Baseline is one evidence check run before the work it grades.
+type Baseline struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	Tail   string `json:"output_tail,omitempty"`
 }
 
 // Failure is one item of the structured report that drives a replan.
@@ -142,6 +166,9 @@ type Failure struct {
 	Status string `json:"status"`
 	Reason string `json:"reason"`
 	Tail   string `json:"output_tail,omitempty"`
+	// Proof is the confirmed proof of an accepted review finding. A test
+	// proof's command must become the fix task's check.
+	Proof *Proof `json:"proof,omitempty"`
 }
 
 // Reference is material the goal links to, such as the issue it implements.
@@ -166,6 +193,62 @@ type Finding struct {
 	Criterion string `json:"criterion,omitempty"`
 	Problem   string `json:"problem"`
 	Fix       string `json:"fix,omitempty"`
+	// HowToProve is the reviewer's hint for the prover: the test to write
+	// or the mutation to try, and the command that would show it.
+	HowToProve string `json:"how_to_prove,omitempty"`
+	// Proof is set by the harness, never by the reviewer.
+	Proof *Proof `json:"proof,omitempty"`
+}
+
+// Proof kinds: a test that fails because of the defect, or a mutation that
+// breaks the implementation while a goal check still passes.
+const (
+	ProofTest     = "test"
+	ProofMutation = "mutation"
+)
+
+// Proof statuses. Only a confirmed finding can block the goal.
+const (
+	// ProofConfirmed: the harness replayed the proof and it showed the defect.
+	ProofConfirmed = "confirmed"
+	// ProofRejected: the harness replayed the proof and it did not.
+	ProofRejected = "rejected"
+	// ProofInconclusive: the proof could not run cleanly, such as a control
+	// run that failed or a command the sandbox blocked.
+	ProofInconclusive = "inconclusive"
+	// ProofUnproven: the prover found no command that shows the defect.
+	ProofUnproven = "unproven"
+	// ProofSkipped: no prover ran, for example over the per-round limit or
+	// outside a git repository.
+	ProofSkipped = "skipped"
+	// ProofOutOfScope: the finding is not in a file this goal changed.
+	ProofOutOfScope = "out_of_scope"
+)
+
+// MaxProvedFindings caps how many findings the prover tries per round.
+const MaxProvedFindings = 5
+
+// Proof is the harness's replay of the prover's demonstration of a finding.
+// The prover's own runs never count: the harness re-applies the patch and
+// runs the command itself.
+type Proof struct {
+	Status      string   `json:"status"`
+	Kind        string   `json:"kind,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Timeout     int      `json:"timeout_seconds,omitempty"`
+	Patch       string   `json:"patch,omitempty"`
+	Files       []string `json:"files,omitempty"`
+	Explanation string   `json:"explanation,omitempty"`
+	// Reason says why the proof ended with its status.
+	Reason string `json:"reason,omitempty"`
+	Tail   string `json:"output_tail,omitempty"`
+}
+
+// Proved is what the prover returns for a round: one proof per finding it
+// was given, in order, and what it spent.
+type Proved struct {
+	Proofs []Proof
+	Tokens int64
 }
 
 func (f Finding) Location() string {
@@ -175,8 +258,23 @@ func (f Finding) Location() string {
 	return f.File
 }
 
-func (f Finding) Blocking() bool {
+// Claimed reports a finding the reviewer rated blocker or major. It blocks
+// the goal only once the harness confirms its proof.
+func (f Finding) Claimed() bool {
 	return f.Severity == "blocker" || f.Severity == "major"
+}
+
+// Blocking reports a claimed finding whose proof the harness confirmed.
+func (f Finding) Blocking() bool {
+	return f.Claimed() && f.Proof != nil && f.Proof.Status == ProofConfirmed
+}
+
+// ProofStatus names the finding's proof status, or "" when it has none.
+func (f Finding) ProofStatus() string {
+	if f.Proof == nil {
+		return ""
+	}
+	return f.Proof.Status
 }
 
 // Review is the reviewer's report on the change: whether each criterion is
@@ -303,7 +401,11 @@ func (v Verdict) Failures(review Review) []Failure {
 		if finding.Fix != "" {
 			reason += " — fix: " + finding.Fix
 		}
-		failures = append(failures, Failure{Source: "review", Check: finding.Location(), Key: "review:" + finding.File, Status: finding.Severity, Reason: Compact(reason, 400)})
+		failure := Failure{Source: "review", Check: finding.Location(), Key: "review:" + finding.File, Status: finding.Severity, Reason: Compact(reason, 400)}
+		if finding.Blocking() {
+			failure.Proof = finding.Proof
+		}
+		failures = append(failures, failure)
 	}
 	if len(failures) == 0 {
 		failures = append(failures, Failure{Source: "judge", Status: "gap", Reason: Compact(v.Reason, 300)})
@@ -371,6 +473,10 @@ type Limits struct {
 	MaxActiveTime time.Duration
 }
 
+// MaxTaskAttempts is how often a worker tries a task, since the planner
+// last revised it, before the task goes back to the planner.
+const MaxTaskAttempts = 3
+
 var DefaultLimits = Limits{MaxTokens: 10_000_000, MaxActiveTime: 120 * time.Minute}
 
 // BillableTokens counts what a model call costs against the budget:
@@ -397,32 +503,58 @@ type State struct {
 	PlanMode     EvidenceMode      `json:"plan_mode,omitempty"`
 	Approved     bool              `json:"approved,omitempty"`
 	AutoApprove  bool              `json:"auto_approve,omitempty"`
+	Unattended   bool              `json:"unattended,omitempty"`
 	Models       Models            `json:"models,omitempty"`
 	BaseRevision string            `json:"base_revision,omitempty"`
 	StartDirty   map[string]string `json:"start_dirty,omitempty"`
 	References   []Reference       `json:"references,omitempty"`
-	Pass         int               `json:"pass"`
-	PlanVersion  int               `json:"plan_version"`
-	PlanSummary  string            `json:"plan_summary,omitempty"`
-	Evidence     Evidence          `json:"evidence"`
-	Tasks        []Task            `json:"tasks"`
-	// Failures is the latest failure report.
-	Failures []Failure `json:"failures,omitempty"`
+	// Decisions are what the goal decided without the user (--yes, --auto),
+	// for the report at the end.
+	Decisions []Decision `json:"decisions,omitempty"`
+	// StartEvidence is the evidence of the first approved plan, so the report
+	// shows how far the evidence moved since.
+	StartEvidence []EvidenceItem `json:"start_evidence,omitempty"`
+	Pass          int            `json:"pass"`
+	PlanVersion   int            `json:"plan_version"`
+	// PlanTasks are the IDs of the current plan's tasks, in order, for
+	// "task 2/5" progress.
+	PlanTasks   []string `json:"plan_tasks,omitempty"`
+	PlanSummary string   `json:"plan_summary,omitempty"`
+	Evidence    Evidence `json:"evidence"`
+	Tasks       []Task   `json:"tasks"`
+	// Failures is the latest failure report, from pass FailuresPass.
+	Failures     []Failure `json:"failures,omitempty"`
+	FailuresPass int       `json:"failures_pass,omitempty"`
+	// Suspect lists passing checks of the latest failure report whose
+	// output reports a failure.
+	Suspect []Failure `json:"suspect,omitempty"`
+	// Repeated lists failures of the latest report whose check also failed
+	// in the report before: a replan did not fix them.
+	Repeated []Failure `json:"repeated,omitempty"`
 	Review   *Review   `json:"review,omitempty"`
 	Verdict  *Verdict  `json:"verdict,omitempty"`
-	// Question is pending until the user answers it.
-	Question string `json:"question,omitempty"`
+	// ReviewPass and ReviewedAt say when the latest Review ran.
+	ReviewPass int        `json:"review_pass,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	// Question is pending until the user answers it. QuestionFrom and
+	// QuestionTask say who asked it (see QuestionRoute).
+	Question     string `json:"question,omitempty"`
+	QuestionFrom string `json:"question_from,omitempty"`
+	QuestionTask string `json:"question_task,omitempty"`
 	// Answer is the latest user answer; the next replan consumes it.
 	Answer           string   `json:"answer,omitempty"`
 	PendingEdit      *Edit    `json:"pending_edit,omitempty"`
 	TamperedEvidence []string `json:"tampered_evidence,omitempty"`
-	ExitReason       string   `json:"exit_reason,omitempty"`
-	Summary          string   `json:"summary,omitempty"`
-	WorkerAttempts   int      `json:"worker_attempts"`
-	Replans          int      `json:"replans"`
-	TokensUsed       int64    `json:"tokens_used"`
-	NoProgressKey    string   `json:"no_progress_key,omitempty"`
-	NoProgressPasses int      `json:"no_progress_passes,omitempty"`
+	// Blocked holds the checks the sandbox refused while the goal is paused
+	// on them; an answer clears it.
+	Blocked          []Failure `json:"blocked,omitempty"`
+	ExitReason       string    `json:"exit_reason,omitempty"`
+	Summary          string    `json:"summary,omitempty"`
+	WorkerAttempts   int       `json:"worker_attempts"`
+	Replans          int       `json:"replans"`
+	TokensUsed       int64     `json:"tokens_used"`
+	NoProgressKey    string    `json:"no_progress_key,omitempty"`
+	NoProgressPasses int       `json:"no_progress_passes,omitempty"`
 	// PrevEvidenceFailures holds the evidence IDs that alone failed the last
 	// verification, to detect evidence that keeps failing across replans.
 	PrevEvidenceFailures []string      `json:"prev_evidence_failures,omitempty"`
@@ -430,6 +562,11 @@ type State struct {
 	ActiveTime           time.Duration `json:"active_time"`
 	RunningSince         *time.Time    `json:"running_since,omitempty"`
 	Journal              []Entry       `json:"journal,omitempty"`
+	// PendingEvidence is the planner's evidence change awaiting the user.
+	PendingEvidence *EvidenceChange `json:"pending_evidence,omitempty"`
+	// RejectedEvidence keys the evidence changes the user declined, so the
+	// planner cannot propose them again.
+	RejectedEvidence []string `json:"rejected_evidence,omitempty"`
 }
 
 // ShortID is the goal ID without its "goal-" prefix.
@@ -613,6 +750,32 @@ func TaskFailure(task Task, status, reason string) Failure {
 		failure.Check, failure.Key = task.Check.Label(), task.Check.Key()
 	}
 	return failure
+}
+
+// AnswerAwaitsPlan reports an answer recorded from chat that needs a new
+// plan; /goal:resume runs the planner with it.
+func (s State) AnswerAwaitsPlan() bool {
+	return s.Stage == Planning && s.Answer != ""
+}
+
+// RepeatedChecks returns the failures in current whose check also failed in
+// previous. It compares which check failed, never the output, so output that
+// varies from run to run cannot hide a repeat. Failures without a check, such
+// as the judge's gaps, never repeat.
+func RepeatedChecks(previous, current []Failure) []Failure {
+	failed := map[string]bool{}
+	for _, failure := range previous {
+		if failure.Key != "" {
+			failed[failure.Key] = true
+		}
+	}
+	var repeated []Failure
+	for _, failure := range current {
+		if failure.Key != "" && failed[failure.Key] {
+			repeated = append(repeated, failure)
+		}
+	}
+	return repeated
 }
 
 var digits = regexp.MustCompile(`[0-9]+`)

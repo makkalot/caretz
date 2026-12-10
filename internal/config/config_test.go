@@ -1220,6 +1220,61 @@ func TestOpsProfileCanBeCustomized(t *testing.T) {
 	}
 }
 
+func TestMainBlockMergesFieldByField(t *testing.T) {
+	tmp := t.TempDir()
+	home, root := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "root.json")
+	writeFile(t, home, `{"profiles":{
+		"general":{"main":{"plan":true,"systemPrompt":"coordinate"}},
+		"coord":{"disabledTools":["WebFetch"],"main":{"disabledTools":["Edit","Write","SendFile"]}}
+	}}`)
+	writeFile(t, root, `{"profiles":{"coord":{"main":{"systemPrompt":"coordinate carefully"}}}}`)
+
+	cfg, err := LoadProfileWithTrust(home, root, "coord", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := cfg.Operational()
+	main := profile.Main
+	if main == nil || main.Plan == nil || !*main.Plan {
+		t.Fatalf("main.plan from general not inherited: %+v", main)
+	}
+	if main.SystemPrompt == nil || *main.SystemPrompt != "coordinate carefully" {
+		t.Fatalf("main.systemPrompt = %v, want the config-root override", main.SystemPrompt)
+	}
+	if !slices.Equal(main.DisabledTools, []string{"Edit", "Write", "SendFile"}) || main.Tools != nil {
+		t.Fatalf("main tools = %v / %v", main.Tools, main.DisabledTools)
+	}
+	if !slices.Equal(profile.DisabledTools, []string{"WebFetch"}) || profile.Plan != nil {
+		t.Fatalf("main block leaked into the profile: plan=%v disabled=%v", profile.Plan, profile.DisabledTools)
+	}
+}
+
+// A main block can give the top-level session more access than its
+// subagents, so a cloned repository must not set one.
+func TestWorkspaceConfigCannotSetMainBlock(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{}`)
+	writeFile(t, project, `{"profiles":{"general":{"main":{"disabledTools":[]}}}}`)
+
+	_, err := LoadProfileWithTrust(home, project, "", false)
+	if err == nil || !strings.Contains(err.Error(), "profiles.general.main is not allowed in workspace config") {
+		t.Fatalf("error = %v, want workspace main rejection", err)
+	}
+	if _, err := LoadProfileWithTrust(home, project, "", true); err != nil {
+		t.Fatalf("a --config-root config may set main: %v", err)
+	}
+}
+
+func TestMainBlockRejectsUnsupportedFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeFile(t, path, `{"profiles":{"coord":{"main":{"plan":true,"sandbox":{"writableRoots":["/tmp"]}}}}}`)
+	_, err := Load(path, "")
+	if err == nil || !strings.Contains(err.Error(), "profiles.coord.main: sandbox is not supported") {
+		t.Fatalf("error = %v, want unsupported main field", err)
+	}
+}
+
 func TestWorkspaceConfigCannotEnableMemory(t *testing.T) {
 	tmp := t.TempDir()
 	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")

@@ -1,7 +1,7 @@
 ---
 title: "How goals work"
 weight: 30
-description: "Checks, the reviewer and judge, frozen evidence, and records."
+description: "Checks, the reviewer, prover and judge, frozen evidence, and records."
 ---
 
 # How Goals Work
@@ -26,28 +26,78 @@ After approval, Caretz runs one task at a time and immediately runs that task's
 check:
 
 - A failing check retries the task with the check output, as long as each
-  attempt fails differently. The same failure twice sends the task back to the
-  planner, which sees how many attempts it took.
+  attempt fails differently, for up to three attempts. The same failure twice,
+  or a third failed attempt, sends the task back to the planner, which sees
+  how many attempts it took.
+- If a check fails again after the planner changed course, Caretz pauses and
+  asks you what to do differently. This compares which check failed, not its
+  output, so output that changes from run to run, such as temp file names,
+  cannot hide the repeat.
 - A broken check (missing or non-executable command, or a malformed
   invocation) goes back to the planner at once.
 - A check slower than two minutes needs `timeout_seconds`; a timeout counts as
   a failure.
 
-## Review and Judge
+## Evidence Runs Before the Work
+
+The planner marks each evidence check as one that should fail before the work
+(it tests new behavior) or pass (it guards what already works, like the build
+or the existing tests). After approval and before the first task, Caretz runs
+the evidence once and pauses if any check ends otherwise:
+
+```text
+Before any work, the evidence did not behave as the plan expects:
+- E1 `go test ./report -run TestCSVExport`: already passes before any work, so it cannot show the goal was done (exit 0)
+Answer to continue with this evidence anyway, or revise it with /goal:evidence --edit.
+```
+
+A check that passes too early can't show the goal was done. A guard that
+already fails means the project was broken before the goal started, and the
+workers would otherwise be blamed for it. A check that can't run at all, or
+that the sandbox refuses, pauses here too, instead of partway through the run.
+
+Evidence that a check task writes doesn't exist yet at the start. It runs as
+soon as that check task's own check passes. If it doesn't end as expected, the
+check task fails and retries with that reason, before any work task changes
+the product. Once a worker has started on the product, evidence added later
+gets no before-the-work run.
+
+The reviewer and judge see each check's result before the work next to its
+final result, so "failed before, passes now" counts as proof.
+
+## Review, Proof and Judge
 
 Once the tasks pass, Caretz reruns the approved goal evidence and each distinct
 task check to catch regressions. Only when every check passes, an independent
-reviewer reads the files the goal changed (with read-only tools) and checks the
-logic: whether each criterion is really implemented, with the code it cites,
-whether the new tests exercise it, and any defects rated blocker, major or
-minor. Files that were already modified before the goal started are kept out
-of the review's diff.
+reviewer reads the files the goal changed (with read-only tools) and answers
+two questions: was the plan implemented, citing the code for each criterion,
+and does the evidence test the right thing, so that a check would fail if its
+feature broke. It rates findings blocker, major or minor. Only this goal's
+changes are in scope; files that were already modified before the goal
+started are kept out of the review's diff.
 
-A judge then makes the final decision from the check results and the review.
-It must accept or dismiss, with a reason, every blocker and major finding, and
-cannot finish the goal while accepting one. Any gap or accepted finding returns
-to the planner with a structured failure report. If the same failures repeat
-across two passes, the goal stops as stalled instead of looping.
+A finding blocks the goal only when it is proved. A prover takes each blocker
+and major finding, at most five per pass, and tries to demonstrate it in a
+throwaway git worktree outside your workspace, which holds the goal's changes:
+
+- a **test** that fails because of the defect, or
+- a **mutation** that breaks the feature while a goal check still passes.
+
+Caretz then replays the proof on a clean copy and runs the command itself; the
+prover's own runs don't count. A mutation also needs a control run that passes
+on the unchanged copy. The proof is *confirmed* when the harness sees the
+defect, and otherwise *rejected*, *inconclusive* or *unproven*. A blocker or
+major finding in a file the goal didn't change is *out of scope* and isn't
+tried. Outside a git repository nothing can be proved, so no finding blocks.
+
+A judge then makes the final decision from the check results and the review
+with its proofs. It must accept or dismiss, with a reason, every confirmed
+finding, and cannot finish the goal while accepting one. Any gap or accepted
+finding returns to the planner with a structured failure report. The fix of a
+confirmed test proof must adopt that test and use its command as the task's
+check, so the fix is graded by the test that showed the defect. If the same
+failures repeat across two passes, the goal stops as stalled instead of
+looping.
 
 ## Evidence the Worker Cannot Weaken
 
@@ -58,12 +108,21 @@ then makes them read-only for work tasks, so a worker cannot edit a test to
 make it pass; changes to tests belong in check tasks. If a frozen file changes
 anyway, Caretz pauses and asks you to review the change before verifying.
 
+Replans cannot change the approved evidence either. When failing evidence is
+itself wrong, the planner can only propose a change, and you decide on it; see
+[When the planner wants different evidence](steering.md#when-the-planner-wants-different-evidence).
+A goal started with `--auto` accepts the change itself and lists it in its
+[report](unattended.md).
+
 Some failures cannot be fixed by changing code, for example when the sandbox
 denies a listening socket, network access, or a write outside the workspace.
 The sandbox reports what it refused, so Caretz pauses with the blocked command
-and asks you to grant access or revise the evidence instead of replanning
-around the restriction. After you answer, it reruns the check. A worker that
-needs a decision or a permission pauses the goal in the same way.
+and the end of its output, and asks you to grant access or revise the evidence
+instead of replanning around the restriction. After you answer, it reruns the
+check. Refusals that tools recover from on their own, such as xcrun's cache in
+the system temp directory on macOS, don't count: a check that fails next to
+them is graded as an ordinary failure, so its real error reaches the worker. A
+worker that needs a decision or a permission pauses the goal in the same way.
 
 ## Records
 
@@ -76,6 +135,7 @@ a new goal instead.
 
 `state.md` is a readable view of the same goal, regenerated after every step
 with the plan, evidence, model assignment, short conclusions, failure reasons
-and the tail of each failing check's output. Read it to follow a run; deleting
+and each failing check's output: its failure lines, such as `--- FAIL` with
+the messages before it, and its end. Read it to follow a run; deleting
 it loses nothing. Per-task attempt details live under `tasks/` in the session
 directory.

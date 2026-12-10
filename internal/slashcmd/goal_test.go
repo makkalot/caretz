@@ -33,13 +33,18 @@ type goalMockProvider struct {
 	worker func(call int, prompt string) string
 	review func(call int, prompt string) string
 	judge  func(call int, prompt string) string
+	prove  func(call int, prompt string) string
+	// chat, when set, answers the session's own model first; ok=false
+	// falls through to the goal roles.
+	chat func(messages []llm.Message) (response llm.Response, ok bool)
 
-	planCalls, workerCalls, reviewCalls, judgeCalls         int
-	planPrompts, workerPrompts, reviewPrompts, judgePrompts []string
-	corrections                                             []string
-	calls                                                   []string
-	toolSets                                                map[string][]llm.ToolDefinition
-	followUpMessages                                        []llm.Message
+	planCalls, workerCalls, reviewCalls, judgeCalls, proveCalls           int
+	planPrompts, workerPrompts, reviewPrompts, judgePrompts, provePrompts []string
+	corrections                                                           []string
+	calls                                                                 []string
+	toolSets                                                              map[string][]llm.ToolDefinition
+	followUpMessages                                                      []llm.Message
+	followUpTools                                                         []string
 }
 
 const (
@@ -47,10 +52,11 @@ const (
 	goalMarkerWorker   = "Work on this bounded task"
 	goalMarkerReviewer = "You are an independent code reviewer"
 	goalMarkerJudge    = "You are an independent judge"
+	goalMarkerProver   = "You are the prover of a goal harness"
 )
 
 func goalPromptKind(prompt string) string {
-	for marker, kind := range map[string]string{goalMarkerPlanner: "planner", goalMarkerWorker: "worker", goalMarkerReviewer: "reviewer", goalMarkerJudge: "judge"} {
+	for marker, kind := range map[string]string{goalMarkerPlanner: "planner", goalMarkerWorker: "worker", goalMarkerReviewer: "reviewer", goalMarkerJudge: "judge", goalMarkerProver: "prover"} {
 		if strings.Contains(prompt, marker) {
 			return kind
 		}
@@ -59,9 +65,15 @@ func goalPromptKind(prompt string) string {
 }
 
 func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.ToolDefinition, _ func(string)) (llm.Response, error) {
+	if m.chat != nil {
+		if response, ok := m.chat(messages); ok {
+			return response, nil
+		}
+	}
 	last := messages[len(messages)-1].Content
 	if strings.Contains(last, "What did /goal finish?") {
 		m.followUpMessages = append([]llm.Message(nil), messages...)
+		m.followUpTools = append(m.followUpTools, toolNames(defs))
 		return goalMockAnswer("The export report goal was verified."), nil
 	}
 	prompt := last
@@ -114,6 +126,14 @@ func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.Too
 			return goalMockAnswer(m.judge(m.judgeCalls, prompt)), nil
 		}
 		return goalMockAnswer(`{"done":true,"reason":"goal verified","summary":"Report verified."}`), nil
+	case "prover":
+		m.proveCalls++
+		m.calls = append(m.calls, "prover")
+		m.provePrompts = append(m.provePrompts, prompt)
+		if m.prove != nil {
+			return goalMockAnswer(m.prove(m.proveCalls, prompt)), nil
+		}
+		return goalMockAnswer(`{"proved":false,"explanation":"no proof found"}`), nil
 	}
 	return llm.Response{}, fmt.Errorf("unexpected goal prompt: %s", last)
 }
@@ -158,7 +178,7 @@ func mustJSON(value any) string {
 // defaultGoalPlan gives every plan a distinct task check so a replan never
 // reuses the check of a verified task.
 func defaultGoalPlan(call int) string {
-	return fmt.Sprintf(`{"plan_summary":"Implement the change, then verify it with the project check.","goal_criteria":["Goal works"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"goal","status":"valid"}],"ops":[{"op":"add","ref":"task","kind":"work","title":"task %d","next_action":"implement","validation":["Task works"],"check":{"shell":"true # task %d"}}]}`, call, call)
+	return fmt.Sprintf(`{"plan_summary":"Implement the change, then verify it with the project check.","goal_criteria":["Goal works"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"goal","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"task","kind":"work","title":"task %d","next_action":"implement","validation":["Task works"],"check":{"shell":"true # task %d"}}]}`, call, call)
 }
 
 func isGoalProbe(command string) bool {
@@ -638,7 +658,7 @@ func TestGoalBlockedWorkerPausesAndRerunsWithAnswer(t *testing.T) {
 
 func TestGoalFailedTaskCheckRetriesWorkerWithCheckOutput(t *testing.T) {
 	provider := &goalMockProvider{plan: func(int, string) string {
-		return `{"plan_summary":"Fix totals, then verify.","goal_criteria":["totals match"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"totals","status":"valid"}],"ops":[{"op":"add","ref":"fix","title":"fix totals","next_action":"fix","validation":["totals match"],"check":{"argv":["make","test"]}}]}`
+		return `{"plan_summary":"Fix totals, then verify.","goal_criteria":["totals match"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"totals","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"fix","title":"fix totals","next_action":"fix","validation":["totals match"],"check":{"argv":["make","test"]}}]}`
 	}}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
@@ -671,7 +691,7 @@ func TestGoalFailedTaskCheckRetriesWorkerWithCheckOutput(t *testing.T) {
 func TestGoalTaskFailingTheSameWayEscalates(t *testing.T) {
 	provider := &goalMockProvider{plan: func(call int, _ string) string {
 		if call == 1 {
-			return `{"plan_summary":"Fix totals.","goal_criteria":["totals match"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"totals","status":"valid"}],"ops":[{"op":"add","ref":"fix","title":"fix totals","next_action":"fix","validation":["totals match"],"check":{"argv":["make","test"]}}]}`
+			return `{"plan_summary":"Fix totals.","goal_criteria":["totals match"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"totals","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"fix","title":"fix totals","next_action":"fix","validation":["totals match"],"check":{"argv":["make","test"]}}]}`
 		}
 		return `{"plan_summary":"Try a smaller step.","ops":[{"op":"revise","id":"T1","next_action":"fix the rounding only"}]}`
 	}}
@@ -701,13 +721,14 @@ func TestGoalTaskFailingTheSameWayEscalates(t *testing.T) {
 
 func TestGoalEnvBlockedVerificationPausesInsteadOfReplanning(t *testing.T) {
 	provider := &goalMockProvider{plan: func(call int, _ string) string {
-		return fmt.Sprintf(`{"plan_summary":"Implement, then run the suite.","goal_criteria":["suite passes"],"evidence":[{"id":"E1","check":{"argv":["go","test","./..."]},"covers":"suite","status":"valid"}],"ops":[{"op":"add","ref":"impl","title":"implement %d","next_action":"implement","validation":["done"],"check":{"shell":"true # %d"}}]}`, call, call)
+		return fmt.Sprintf(`{"plan_summary":"Implement, then run the suite.","goal_criteria":["suite passes"],"evidence":[{"id":"E1","check":{"argv":["go","test","./..."]},"covers":"suite","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"impl","title":"implement %d","next_action":"implement","validation":["done"],"check":{"shell":"true # %d"}}]}`, call, call)
 	}}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
 	blocked := true
 	setGoalRunner(session, func(command string) (string, string, error) {
-		if command == "'go' 'test' './...'" && blocked {
+		// The suite runs before the work too; block only verification.
+		if command == "'go' 'test' './...'" && blocked && provider.workerCalls > 0 {
 			return "", "panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted", fmt.Errorf("exit status 1")
 		}
 		if command == "'go' 'test' './...'" {
@@ -758,7 +779,8 @@ func TestGoalStopsWhenTheSameFailureRepeats(t *testing.T) {
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
 	setGoalRunner(session, func(command string) (string, string, error) {
-		if command == "true" {
+		// The guard passes before the work, then the work keeps breaking it.
+		if command == "true" && provider.workerCalls > 0 {
 			return "", "totals mismatch: expected 3, got 2", fmt.Errorf("exit status 1")
 		}
 		return defaultGoalRunner(command)
@@ -791,7 +813,7 @@ func TestGoalStopsWhenTheSameFailureRepeats(t *testing.T) {
 func TestGoalPlannerCorrectsSelfGradedWorkTask(t *testing.T) {
 	provider := &goalMockProvider{plan: func(call int, prompt string) string {
 		if call == 1 {
-			return `{"plan_summary":"Write the code and its verifier.","goal_criteria":["report verified"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"report","status":"valid"}],"ops":[{"op":"add","ref":"build","kind":"work","title":"build report","next_action":"build","validation":["verified"],"check":{"argv":["./scripts/verify.sh"],"written_by":"self"}}]}`
+			return `{"plan_summary":"Write the code and its verifier.","goal_criteria":["report verified"],"evidence":[{"id":"E1","check":{"shell":"true"},"covers":"report","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"build","kind":"work","title":"build report","next_action":"build","validation":["verified"],"check":{"argv":["./scripts/verify.sh"],"written_by":"self"}}]}`
 		}
 		return defaultGoalPlan(call)
 	}}
@@ -832,8 +854,9 @@ func TestGoalPlanValidationRules(t *testing.T) {
 		{"unknown kind", plan(add("a", "docs", goal.Check{Shell: "true"})), goal.EvidenceLocked, "use work or check"},
 		{"empty check", plan(add("a", goal.KindWork, goal.Check{})), goal.EvidenceLocked, "needs argv"},
 		{"multiword executable", plan(add("a", goal.KindWork, goal.Check{Argv: []string{"go test"}})), goal.EvidenceLocked, "one executable"},
-		{"missing evidence without writer", goal.Proposal{PlanSummary: "s", Ops: []goal.PlanOp{add("a", goal.KindWork, goal.Check{Shell: "true"})}, Evidence: []goal.EvidenceItem{{ID: "E2", Check: goal.Check{Argv: []string{"./v.sh"}}, Status: "missing"}}}, goal.EvidenceRevision, "set written_by"},
-		{"evidence written by work task", goal.Proposal{PlanSummary: "s", Ops: []goal.PlanOp{add("a", goal.KindWork, goal.Check{Shell: "true"})}, Evidence: []goal.EvidenceItem{{ID: "E2", Check: goal.Check{Argv: []string{"./v.sh"}, WrittenBy: "a"}, Status: "missing"}}}, goal.EvidenceRevision, "not a check task"},
+		{"missing evidence without writer", goal.Proposal{PlanSummary: "s", Ops: []goal.PlanOp{add("a", goal.KindWork, goal.Check{Shell: "true"})}, Evidence: []goal.EvidenceItem{{ID: "E2", Check: goal.Check{Argv: []string{"./v.sh"}}, Status: "missing", Expect: goal.ExpectFail}}}, goal.EvidenceRevision, "set written_by"},
+		{"evidence written by work task", goal.Proposal{PlanSummary: "s", Ops: []goal.PlanOp{add("a", goal.KindWork, goal.Check{Shell: "true"})}, Evidence: []goal.EvidenceItem{{ID: "E2", Check: goal.Check{Argv: []string{"./v.sh"}, WrittenBy: "a"}, Status: "missing", Expect: goal.ExpectFail}}}, goal.EvidenceRevision, "not a check task"},
+		{"evidence without expect", goal.Proposal{PlanSummary: "s", Ops: []goal.PlanOp{add("a", goal.KindWork, goal.Check{Shell: "true"})}, Evidence: []goal.EvidenceItem{{ID: "E2", Check: goal.Check{Shell: "true"}, Status: "valid"}}}, goal.EvidenceRevision, `expect must be "fail"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -865,9 +888,10 @@ func TestGoalPlanValidationRules(t *testing.T) {
 func TestGoalCheckTaskEvidenceIsProtectedAndTamperingPauses(t *testing.T) {
 	workspace := t.TempDir()
 	script := filepath.Join(workspace, "scripts", "verify.sh")
+	built := false
 	provider := &goalMockProvider{
 		plan: func(int, string) string {
-			return `{"plan_summary":"Write the verifier first, then build the report it checks.","goal_criteria":["report verified"],"evidence":[{"id":"E1","check":{"argv":["./scripts/verify.sh"],"written_by":"verifier"},"covers":"report totals","status":"missing"}],"ops":[{"op":"add","ref":"verifier","kind":"check","title":"write verifier","next_action":"write scripts/verify.sh","validation":["verifier exists"],"check":{"argv":["test","-e","scripts/verify.sh"]}},{"op":"add","ref":"report","kind":"work","title":"build report","next_action":"build","validation":["report verified"],"check":{"argv":["./scripts/verify.sh"],"written_by":"verifier"}}]}`
+			return `{"plan_summary":"Write the verifier first, then build the report it checks.","goal_criteria":["report verified"],"evidence":[{"id":"E1","check":{"argv":["./scripts/verify.sh"],"written_by":"verifier"},"covers":"report totals","status":"missing","expect":"fail"}],"ops":[{"op":"add","ref":"verifier","kind":"check","title":"write verifier","next_action":"write scripts/verify.sh","validation":["verifier exists"],"check":{"argv":["test","-e","scripts/verify.sh"]}},{"op":"add","ref":"report","kind":"work","title":"build report","next_action":"build","validation":["report verified"],"check":{"argv":["./scripts/verify.sh"],"written_by":"verifier"}}]}`
 		},
 		worker: func(_ int, prompt string) string {
 			if strings.Contains(prompt, "Task: write verifier") {
@@ -877,6 +901,7 @@ func TestGoalCheckTaskEvidenceIsProtectedAndTamperingPauses(t *testing.T) {
 				_ = os.MkdirAll(filepath.Dir(script), 0700)
 				_ = os.WriteFile(script, []byte("#!/bin/sh\ntest -f report.csv\n"), 0700)
 			} else {
+				built = true
 				if !strings.Contains(prompt, "Read-only files: scripts/verify.sh") {
 					return goalHandoff(prompt, "blocked", "evidence was not protected")
 				}
@@ -889,6 +914,11 @@ func TestGoalCheckTaskEvidenceIsProtectedAndTamperingPauses(t *testing.T) {
 	session := newGoalTestSession(t, t.TempDir(), workspace, provider)
 	defer closeGoalTestSession(t, session)
 	setGoalRunner(session, func(command string) (string, string, error) {
+		// The verifier fails until the report is built, as evidence of new
+		// behavior must when its check task finishes.
+		if command == "'./scripts/verify.sh'" && !built {
+			return "", "report.csv missing", fmt.Errorf("exit status 1")
+		}
 		if command == "'test' '-e' 'scripts/verify.sh'" || command == "'./scripts/verify.sh'" {
 			return "ok", "", nil
 		}
@@ -900,6 +930,9 @@ func TestGoalCheckTaskEvidenceIsProtectedAndTamperingPauses(t *testing.T) {
 		t.Fatalf("tampering was not caught = %+v", result)
 	}
 	state := mustLoadGoal(t, session)
+	if baseline := state.Evidence.Items[0].Baseline; baseline == nil || baseline.Status != goal.CheckFailed {
+		t.Fatalf("evidence written by the check task did not run before the work: %+v", baseline)
+	}
 	if !goal.Contains(state.Tasks[1].DependsOn, state.Tasks[0].ID) || state.Evidence.Items[0].Check.WrittenBy != state.Tasks[0].ID || state.Evidence.Items[0].Files["scripts/verify.sh"] == "" {
 		t.Fatalf("check task wiring = %+v", state)
 	}
@@ -1163,7 +1196,7 @@ func TestGoalQuestionWithoutPlanAwaitsAnswerNotApproval(t *testing.T) {
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
 	result := runGoalCommand(t, session, GoalCommand{}, "export rows")
-	if result.ExitCode != 4 || strings.Contains(result.Message, "awaiting approval") || !strings.Contains(result.Message, "Next: /goal:answer") {
+	if result.ExitCode != 4 || strings.Contains(result.Message, "awaiting approval") || !strings.Contains(result.Message, "- /goal:answer <your answer> — resume") {
 		t.Fatalf("question without a plan = %+v", result)
 	}
 }
@@ -1308,7 +1341,7 @@ func TestGoalAcceptedReviewBlockerReplans(t *testing.T) {
 	if result.ExitCode != 0 || provider.reviewCalls != 2 || provider.judgeCalls != 2 {
 		t.Fatalf("result = %+v, calls %v", result, provider.calls)
 	}
-	if !strings.Contains(provider.reviewPrompts[0], "whether the logic is right") || !strings.Contains(provider.reviewPrompts[0], "E1 | shell: true | passed") {
+	if !strings.Contains(provider.reviewPrompts[0], "Does the evidence test the right thing?") || !strings.Contains(provider.reviewPrompts[0], "Review only this goal's changes") || !strings.Contains(provider.reviewPrompts[0], "E1 | shell: true | passed") {
 		t.Fatalf("reviewer prompt lacks its focus or the check results:\n%s", provider.reviewPrompts[0])
 	}
 	if !strings.Contains(provider.judgePrompts[0], "F1 [blocker] main.go:2: the command is never registered") || !strings.Contains(provider.judgePrompts[0], "Check results:") {
@@ -1320,28 +1353,24 @@ func TestGoalAcceptedReviewBlockerReplans(t *testing.T) {
 	}
 }
 
-func TestGoalJudgeMustAddressBlockingFindings(t *testing.T) {
+// Outside a git repository there is no copy to prove findings in, so a
+// blocker is skipped: it cannot block, and the judge need not address it.
+func TestGoalUnprovenBlockerDoesNotBlock(t *testing.T) {
 	provider := &goalMockProvider{
 		review: func(_ int, prompt string) string { return goalBlockerReview(prompt) },
-		judge: func(call int, _ string) string {
-			if call == 1 {
-				return `{"done":true,"reason":"checks pass"}`
-			}
-			return `{"done":true,"reason":"registration happens in the app registry","summary":"Done.","findings":[{"index":1,"decision":"dismiss","reason":"registered in internal/app instead"}]}`
-		},
+		judge:  func(int, string) string { return `{"done":true,"reason":"checks pass","summary":"Done."}` },
 	}
 	session := newGoalTestSession(t, t.TempDir(), writeGoalMain(t), provider)
 	defer closeGoalTestSession(t, session)
 	result := runGoalCommand(t, session, GoalCommand{}, "--yes register the command")
-	if result.ExitCode != 0 || provider.judgeCalls != 2 || len(provider.corrections) != 1 || !strings.Contains(provider.corrections[0], "address blocker finding F1") {
-		t.Fatalf("result = %+v, corrections %q", result, provider.corrections)
+	if result.ExitCode != 0 || provider.judgeCalls != 1 || provider.proveCalls != 0 || len(provider.corrections) != 0 {
+		t.Fatalf("result = %+v, prover calls %d, corrections %q", result, provider.proveCalls, provider.corrections)
 	}
-	if !strings.Contains(result.Message, "Review findings: 1") || !strings.Contains(result.Message, "dismissed: registered in internal/app instead") {
-		t.Fatalf("final message lacks the dismissed finding: %q", result.Message)
+	if !strings.Contains(provider.judgePrompts[0], "proof: skipped (not blocking: only a confirmed proof blocks); the workspace is not a git repository") {
+		t.Fatalf("judge prompt lacks the skipped proof:\n%s", provider.judgePrompts[0])
 	}
-	markdown, err := os.ReadFile(goalStateFile(session))
-	if err != nil || !strings.Contains(string(markdown), "# Review") || !strings.Contains(string(markdown), "judge on F1: dismiss") {
-		t.Fatalf("state.md review = %q, %v", markdown, err)
+	if !strings.Contains(result.Message, "F1 [blocker, skipped] main.go:2: the command is never registered") {
+		t.Fatalf("final message lacks the unproven finding: %q", result.Message)
 	}
 }
 
@@ -1362,14 +1391,15 @@ func TestGoalSuspectPassIsShownToReviewer(t *testing.T) {
 }
 
 // A malformed evidence check ("go ." for "go build .") must not burn replans:
-// work cannot change approved evidence. The run pauses at once, and an
-// evidence revision with every task done goes straight to verification.
+// work cannot change approved evidence. The run pauses before any work, again
+// at verification if the user continues anyway, and an evidence revision with
+// every task done goes straight to verification.
 func TestGoalMalformedEvidencePausesAndEvidenceEditReverifies(t *testing.T) {
 	provider := &goalMockProvider{plan: func(call int, _ string) string {
 		if call == 1 {
-			return `{"plan_summary":"Implement, then build.","goal_criteria":["binary builds"],"evidence":[{"id":"E1","check":{"argv":["go","."]},"covers":"build","status":"valid"}],"ops":[{"op":"add","ref":"impl","kind":"work","title":"implement","next_action":"implement","validation":["done"],"check":{"shell":"true # task"}}]}`
+			return `{"plan_summary":"Implement, then build.","goal_criteria":["binary builds"],"evidence":[{"id":"E1","check":{"argv":["go","."]},"covers":"build","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"impl","kind":"work","title":"implement","next_action":"implement","validation":["done"],"check":{"shell":"true # task"}}]}`
 		}
-		return `{"plan_summary":"Work is done; only the build evidence changes.","evidence":[{"id":"E1","check":{"argv":["go","build","."]},"covers":"build","status":"valid"}],"ops":[]}`
+		return `{"plan_summary":"Work is done; only the build evidence changes.","evidence":[{"id":"E1","check":{"argv":["go","build","."]},"covers":"build","status":"valid","expect":"pass"}],"ops":[]}`
 	}}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
@@ -1384,7 +1414,12 @@ func TestGoalMalformedEvidencePausesAndEvidenceEditReverifies(t *testing.T) {
 	})
 	result := runGoalCommand(t, session, GoalCommand{}, "--yes build it")
 	state := mustLoadGoal(t, session)
-	if result.ExitCode != 4 || state.PausedFrom != goal.Verifying || provider.planCalls != 1 || state.Replans != 0 || !strings.Contains(state.Question, "E1 `go .`") || !strings.Contains(state.Question, "/goal:evidence --edit") {
+	if result.ExitCode != 4 || state.PausedFrom != goal.Working || provider.workerCalls != 0 || !strings.Contains(state.Question, "Before any work") || !strings.Contains(state.Question, "E1 `go .`: cannot run as written") {
+		t.Fatalf("malformed evidence before the work = %+v, worker calls %d, state %+v", result, provider.workerCalls, state)
+	}
+	result = runGoalCommand(t, session, GoalAnswerCommand{}, "continue anyway")
+	state = mustLoadGoal(t, session)
+	if result.ExitCode != 4 || state.PausedFrom != goal.Verifying || provider.workerCalls != 1 || provider.planCalls != 1 || state.Replans != 0 || !strings.Contains(state.Question, "E1 `go .`") || !strings.Contains(state.Question, "/goal:evidence --edit") {
 		t.Fatalf("malformed evidence = %+v, plan calls %d, state %+v", result, provider.planCalls, state)
 	}
 	result = runGoalCommand(t, session, GoalEvidenceCommand{}, `--edit "E1 should run go build ."`)

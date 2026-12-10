@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -40,6 +41,9 @@ type AgentSession struct {
 	allowedAgents         map[string]bool
 	inMemorySessionStore  bool
 	disableContextManager bool
+	// subagentSystemPrompt is the prompt of child sessions whose agent
+	// file has none. Empty means the session's own prompt.
+	subagentSystemPrompt string
 
 	eventSessionStore       *ctxstore.EventSessionStore
 	subagentModelResolver   SubagentModelResolver
@@ -159,6 +163,10 @@ type SessionParams struct {
 	DisableCurrentDate bool
 	// Now is the clock for date stamps; nil uses time.Now. Tests set it.
 	Now func() time.Time
+	// SubagentSystemPrompt replaces SystemPrompt for child sessions whose
+	// agent file has no prompt, when a profile's main block gives the
+	// session a prompt of its own.
+	SubagentSystemPrompt string
 }
 
 func NewAgentSession(adapterType, channelId string, params SessionParams) (*AgentSession, error) {
@@ -361,6 +369,7 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 		agentPaths:            subagents.Snapshot([]string{subagents.AgentsDir(workspaceDir)}),
 		inMemorySessionStore:  params.InMemorySessionStore,
 		disableContextManager: params.DisableContextManager,
+		subagentSystemPrompt:  params.SubagentSystemPrompt,
 
 		eventSessionStore:     eventSessionStore,
 		integrations:          map[string]sessiontools.Integration{},
@@ -554,7 +563,10 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 	ctx = turnscope.With(ctx, scope)
 	// A subagent running inside its parent's turn keeps the parent's
 	// notifier: the parent outlives the child and owns the shared shell.
-	if !tools.HasBackgroundJobNotifier(ctx) {
+	// A child run outside one, such as a goal worker, gets none: its task is
+	// over when its turn ends, so a report turn after it is read by no one
+	// and races the caller collecting the child's result.
+	if !tools.HasBackgroundJobNotifier(ctx) && !a.childSession {
 		ctx = tools.WithBackgroundJobNotifier(ctx, a.reportBackgroundJob)
 	}
 	userPersisted := inContext && !retryingInterruptedTurn
@@ -739,6 +751,13 @@ func (a *AgentSession) SwitchSessionRuntime(toolRegistry *tools.Registry, system
 	return a.SwitchRuntime(bound, systemPrompt)
 }
 
+// SetSubagentSystemPrompt sets the prompt of child sessions whose agent file
+// has none; see SessionParams.SubagentSystemPrompt. Call it with the prompt
+// passed to SwitchSessionRuntime when that prompt is rebuilt.
+func (a *AgentSession) SetSubagentSystemPrompt(prompt string) {
+	a.subagentSystemPrompt = prompt
+}
+
 func (a *AgentSession) NewChildSession(prefix string) (*AgentSession, error) {
 	return a.NewChildSessionWithOptions(ChildSessionOptions{Prefix: prefix})
 }
@@ -755,6 +774,7 @@ func (a *AgentSession) NewSiblingSession(channelID string) (*AgentSession, error
 		Provider:              a.currentProvider(),
 		ToolRegistry:          baseRegistry,
 		SystemPrompt:          a.systemPrompt,
+		SubagentSystemPrompt:  a.subagentSystemPrompt,
 		ContextWindow:         a.ContextWindow(),
 		ReservedTokens:        a.ReservedTokens(),
 		KeepRecentTokens:      a.KeepRecentTokens(),
@@ -800,7 +820,7 @@ func (a *AgentSession) NewChildSessionWithOptions(opts ChildSessionOptions) (*Ag
 	}
 	systemPrompt := opts.SystemPrompt
 	if systemPrompt == "" {
-		systemPrompt = a.systemPrompt
+		systemPrompt = cmp.Or(a.subagentSystemPrompt, a.systemPrompt)
 	}
 	toolRegistry := opts.ToolRegistry
 	if toolRegistry == nil {
@@ -1626,13 +1646,13 @@ func (a *AgentSession) convertToContextEvent(e *types.Event) (*types.Event, bool
 	// notice and date stamp included, so context matching by content still
 	// finds it, even on a later day when a new stamp would read differently.
 	variants := modeNoticeVariants(logMessage.Content)
-	stored, ok, err := a.StoredUserMessage(e.Originator.Version, StripDateStamp, variants...)
+	stored, ok, err := a.StoredUserMessage(e.Originator.Version, func(s string) string { return StripToolsNotice(StripDateStamp(s)) }, variants...)
 	if err != nil {
 		a.logger.Debug("Could not read context events to find the stored copy of a restored message; stamping it with today's date instead: %v", err)
 	}
 	content := stored
 	if !ok {
-		content = a.dates.stamp(a.withModeNotice(logMessage.Content))
+		content = a.dates.stamp(a.withToolsNotice(a.withModeNotice(logMessage.Content)))
 	}
 	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content}), true, nil
 }

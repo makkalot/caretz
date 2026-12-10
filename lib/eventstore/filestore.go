@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/makkalot/caretz/lib/common"
@@ -14,6 +15,11 @@ import (
 )
 
 type FileMemoryStore struct {
+	// mu serializes every use of the store. Readers seek and scan the one
+	// shared read_file, so two unlocked readers move its offset under each
+	// other and parse a mix of two lines; Append also grows the index.
+	mu sync.Mutex
+
 	storePath        string
 	file             *os.File
 	read_file        *os.File
@@ -189,6 +195,9 @@ func payloadFromStored(stored interface{}) string {
 }
 
 func (s *FileMemoryStore) Cleanup() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if err := s.file.Close(); err != nil {
 		return fmt.Errorf("failed to close store file: %v", err)
 	}
@@ -203,6 +212,9 @@ func (s *FileMemoryStore) Cleanup() error {
 }
 
 func (s *FileMemoryStore) Append(event *types.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	var latestVersion uint64
 	var found bool
 	for i := len(s.storedLogEntries) - 1; i >= 0; i-- {
@@ -223,6 +235,9 @@ func (s *FileMemoryStore) Append(event *types.Event) error {
 }
 
 func (s *FileMemoryStore) Get(originator *types.Originator, fromVersion bool) ([]*types.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	var events []*types.Event
 	var qualifying []*storedLogEntry
 
@@ -308,6 +323,9 @@ func (s *FileMemoryStore) Get(originator *types.Originator, fromVersion bool) ([
 }
 
 func (s *FileMemoryStore) Logs(fromID uint64, size uint32, pipelineID string) ([]*types.AppLogEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if size == 0 {
 		size = 20
 	}

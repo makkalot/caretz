@@ -19,8 +19,8 @@ When a cheap worker keeps stalling, retry with a stronger one:
 /goal:retry --worker-model anthropic/claude-opus-5-5
 ```
 
-`--model` sets all three roles, `--verifier-model` picks the model for both the
-review and the judge, and a `--<role>-reasoning` value without a model applies
+`--model` sets all three roles, `--verifier-model` picks the model for the
+review, the prover and the judge, and a `--<role>-reasoning` value without a model applies
 to the current model. Every model is resolved before planning starts, so a typo
 fails at once. The choice is saved with the goal, so answers, approval and
 `/goal:resume` keep it after a restart. `/goal:approve` and `/goal:retry` take

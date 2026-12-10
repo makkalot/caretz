@@ -69,7 +69,9 @@ the other agents.
 
 Other permission values currently have no effect. Child sessions inherit the
 parent workspace, context limits, sandbox policy, and applicable tools, then
-apply their denied tools.
+apply their denied tools. A profile's `main` block can keep the parent
+read-only while its subagents still write; see
+[Coordinator](../profiles/coordinator.md).
 
 Agent directories are read-only to the session, and only agents that existed
 when the session started can run. Edits you make to an existing agent apply on

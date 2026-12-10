@@ -57,6 +57,11 @@ type AgentLoop struct {
 	// turned off.
 	dates              *dateStamper
 	disableCurrentDate bool
+
+	// toolsNotice lists the deferred session tools the model should be told
+	// about; see AnnounceSessionTools.
+	toolsNoticeMu sync.Mutex
+	toolsNotice   []string
 }
 
 type AgentLoopParams struct {

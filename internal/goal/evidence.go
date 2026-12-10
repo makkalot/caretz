@@ -128,6 +128,13 @@ func (s State) ProtectedFilesIn(text string) []string {
 }
 
 // EvidenceQuestion asks the user about evidence the work cannot fix.
+// RepeatedQuestion asks the user about checks that failed in two passes in a
+// row, after the planner already tried another approach.
+func RepeatedQuestion(repeated []Failure) string {
+	return "These checks failed again after the planner changed course:\n- " + strings.Join(FailureLines(repeated), "\n- ") +
+		"\nRun /goal:why for their output. Answer with what the planner should do differently, revise the evidence with /goal:evidence --edit \"CHANGES\", or /goal:stop."
+}
+
 func EvidenceQuestion(stuck []Failure) string {
 	return "Approved evidence keeps failing in a way the work cannot fix:\n- " + strings.Join(FailureLines(stuck), "\n- ") +
 		"\nIf the check itself is wrong, revise it with /goal:evidence --edit \"CHANGES\". Answer to rerun verification as is."

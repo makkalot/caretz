@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,6 +72,57 @@ type Registry struct {
 	// noBackgroundJobs refuses Bash background jobs. Background subagents
 	// use it because nothing watches or stops jobs they would start.
 	noBackgroundJobs bool
+	// subagentTools, when set, is what ForSubagent gives child agents in
+	// place of this registry's own tool lists and mode.
+	subagentTools *SubagentTools
+}
+
+// SubagentTools is the tool policy for the subagents of a session whose own
+// tools differ from theirs, as a profile's main block sets up.
+type SubagentTools struct {
+	EnabledTools  map[string]bool
+	DisabledTools map[string]bool
+	// PlanMode, when set, fixes the subagents' mode. It differs from the
+	// session's, so the session's mode can't be switched (PlanModeLocked).
+	// Nil lets subagents follow the session's mode, as without a policy.
+	PlanMode *bool
+}
+
+// WithSubagentTools returns a clone of r whose ForSubagent registries use
+// policy instead of r's tool lists.
+func (r *Registry) WithSubagentTools(policy SubagentTools) *Registry {
+	clone := r.clone()
+	policy.EnabledTools = maps.Clone(policy.EnabledTools)
+	policy.DisabledTools = maps.Clone(policy.DisabledTools)
+	if policy.PlanMode != nil {
+		mode := *policy.PlanMode
+		policy.PlanMode = &mode
+	}
+	clone.subagentTools = &policy
+	return clone
+}
+
+// ForSubagent returns the registry a child agent of r's session starts
+// from: r itself, or r with its subagent tool policy applied.
+func (r *Registry) ForSubagent() *Registry {
+	clone := r.clone()
+	policy := clone.subagentTools
+	if policy == nil {
+		return clone
+	}
+	clone.subagentTools = nil
+	clone.EnabledTools = maps.Clone(policy.EnabledTools)
+	clone.DisabledTools = maps.Clone(policy.DisabledTools)
+	if policy.PlanMode != nil {
+		clone.planMode.Store(*policy.PlanMode)
+	}
+	return clone
+}
+
+// PlanModeLocked reports whether the session's mode is fixed because its
+// subagents run in the other mode.
+func (r *Registry) PlanModeLocked() bool {
+	return r != nil && r.subagentTools != nil && r.subagentTools.PlanMode != nil
 }
 
 // WithReadOnlyWorkspace returns a clone of r whose Bash commands run in a
@@ -131,6 +183,10 @@ type Tool struct {
 	Definition     llm.ToolDefinition
 	Handler        ToolHandler
 	ValidateConfig ToolConfigValidator
+	// Deferred keeps a session tool's definition out of every request: the
+	// model calls it through SessionTool once a <caretz-tools> notice in the
+	// conversation describes it.
+	Deferred bool
 }
 
 func (r *Registry) WithWorkspaceDir(dir string) *Registry {
@@ -144,6 +200,17 @@ func (r *Registry) WithReadableRoots(roots ...string) *Registry {
 	clone := r.clone()
 	clone.ReadableRoots = append(clone.ReadableRoots, roots...)
 	clone.applyWorkspaceSandbox()
+	return clone
+}
+
+// WithWritableRoots lets the returned registry's tools write under roots as
+// well as the workspace. It is for harness commands, such as preparing a
+// scratch git worktree, never something a model can ask for.
+func (r *Registry) WithWritableRoots(roots ...string) *Registry {
+	clone := r.clone()
+	clone.WritableRoots = append(clone.WritableRoots, roots...)
+	clone.applyWorkspaceSandbox()
+	clone.executionState = nil
 	return clone
 }
 
@@ -309,7 +376,7 @@ func (r *Registry) WithSessionTool(tool Tool) (*Registry, error) {
 	}
 	// Integrations may add their own session tools, but not shadow a built-in
 	// or custom tool, apart from the built-ins each session binds itself.
-	if isBuiltInToolName(name) && !isSessionToolName(name) {
+	if (isBuiltInToolName(name) && !isSessionToolName(name)) || name == SessionToolName {
 		return nil, fmt.Errorf("tool %s is a built-in tool", name)
 	}
 	if _, exists := r.customTools[name]; exists {
@@ -362,6 +429,9 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 		return llm.Message{}, fmt.Errorf("tool %s is disabled", toolCall.Name)
 	}
 	if r != nil {
+		if toolCall.Name == SessionToolName && r.hasDeferredSessionTools() {
+			return r.dispatchSessionTool(ctx, toolCall)
+		}
 		if tool, ok := r.sessionTools[toolCall.Name]; ok {
 			content, err := tool.Handler(ctx, toolCall)
 			if err != nil {
@@ -989,9 +1059,12 @@ func (r *Registry) ToolDefinitions() []llm.ToolDefinition {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			if !containsToolDefinition(defs, name) {
+			if !r.sessionTools[name].Deferred && !containsToolDefinition(defs, name) {
 				defs = append(defs, r.sessionTools[name].Definition)
 			}
+		}
+		if r.hasDeferredSessionTools() {
+			defs = append(defs, sessionToolDefinition())
 		}
 	}
 
@@ -1050,6 +1123,9 @@ func (r *Registry) IsToolEnabled(name string) bool {
 		}
 		if _, ok := r.sessionTools[name]; ok {
 			return true
+		}
+		if name == SessionToolName {
+			return r.hasDeferredSessionTools()
 		}
 		_, ok := r.customTools[name]
 		return ok
