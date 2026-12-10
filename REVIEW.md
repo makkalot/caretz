@@ -100,6 +100,13 @@ change.
   `permission`, `workspace`, and `accept_from`. Not a problem because a
   read-only bot is meant to delegate. Still a finding if a message widens
   the receiving bot's limits. (makkalot, 2026-11-30, from R2-SEC-1)
+- **GoalAmend in plan mode**: the model may call `GoalAmend` while the
+  session is in plan mode, including coordinator profiles with
+  `main.plan: true`, and an approved change may resume the goal's build-mode
+  roles. Not a problem because how plan mode applies to `/goal` is a
+  deliberate grey area while the feature is experimental, and the user
+  approves each change. Still a finding if a change can go through without
+  that approval. (makkalot, 2026-12-10, from R1-SEC-2)
 
 ## Security
 
