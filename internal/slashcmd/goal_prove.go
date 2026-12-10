@@ -21,8 +21,8 @@ const (
 	// the whole workspace when the snapshot is taken.
 	goalProofSetupTimeout = 300
 	goalProofPatchName    = "proof.patch"
-	// goalGit runs git without the repository's hooks.
-	goalGit = "git -c core.hooksPath=/dev/null"
+	// goalGit runs git without hooks or a file system monitor command.
+	goalGit = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false"
 	// goalProofPathspec leaves caretz state and caches out of the snapshot
 	// and the proof.
 	goalProofPathspec = "-- . ':(exclude).caretz'"
@@ -74,6 +74,7 @@ type goalProofWorktree struct {
 	root      string // temp directory holding the worktree and the patch
 	dir       string // the worktree
 	commonDir string // the repository's git directory, shared with dir
+	gitDir    string // the worktree's own directory inside commonDir
 	snapshot  string
 }
 
@@ -103,15 +104,21 @@ GIT_INDEX_FILE="$idx" git add -A %[3]s
 tree="$(GIT_INDEX_FILE="$idx" git write-tree)"
 commit="$(git -c user.name=caretz -c user.email=caretz@localhost commit-tree "$tree" -p %[1]s -m 'caretz goal proof snapshot')"
 %[4]s worktree add --detach --quiet %[2]s "$commit"
-echo "$commit"`, shellQuote(base), shellQuote(w.dir), goalProofPathspec, goalGit)
+echo "$commit"
+git -C %[2]s rev-parse --absolute-git-dir`, shellQuote(base), shellQuote(w.dir), goalProofPathspec, goalGit)
 	out, err := goalRunScript(ctx, w.harness(), script)
 	if err != nil {
 		w.remove(context.WithoutCancel(ctx))
 		return nil, err
 	}
-	if w.snapshot = strings.TrimSpace(out); !goalCommitPattern.MatchString(w.snapshot) {
+	w.snapshot, w.gitDir, _ = strings.Cut(strings.TrimSpace(out), "\n")
+	if !goalCommitPattern.MatchString(w.snapshot) {
 		w.remove(context.WithoutCancel(ctx))
 		return nil, fmt.Errorf("snapshot commit is %q, not a commit ID", goal.Preview(w.snapshot, 80))
+	}
+	if !filepath.IsAbs(w.gitDir) {
+		w.remove(context.WithoutCancel(ctx))
+		return nil, fmt.Errorf("the copy's git directory is %q, not an absolute path", goal.Preview(w.gitDir, 80))
 	}
 	return w, nil
 }
@@ -122,9 +129,16 @@ func (w *goalProofWorktree) harness() *tools.Registry {
 	return goalRegistry(w.session).WithWritableRoots(w.root, w.commonDir)
 }
 
-// git runs the harness's git commands inside the worktree.
-func (w *goalProofWorktree) git() *tools.Registry {
-	return goalRegistry(w.session).WithWorkspaceDir(w.dir).WithWritableRoots(w.root, w.commonDir)
+// git runs a harness git script inside the worktree. The prover can rewrite
+// the worktree's .git file, so the script names the git directories itself
+// and never follows that file. Of the repository it can write only objects
+// and the worktree's own state, not hooks, config or branches.
+func (w *goalProofWorktree) git(ctx context.Context, script string) (string, error) {
+	registry := goalRegistry(w.session).WithWorkspaceDir(w.dir).
+		WithReadableRoots(w.commonDir).
+		WithWritableRoots(w.root, w.gitDir, filepath.Join(w.commonDir, "objects"))
+	return goalRunScript(ctx, registry, fmt.Sprintf("set -e\nexport GIT_DIR=%s GIT_COMMON_DIR=%s GIT_WORK_TREE=%s\n%s",
+		shellQuote(w.gitDir), shellQuote(w.commonDir), shellQuote(w.dir), script))
 }
 
 // checks runs proof commands in the worktree, which alone is writable.
@@ -132,8 +146,10 @@ func (w *goalProofWorktree) checks() *tools.Registry {
 	return goalRegistry(w.session).WithWorkspaceDir(w.dir)
 }
 
+// reset returns the worktree to the snapshot, with its original .git file so
+// that git also works for the next prover and for proof commands.
 func (w *goalProofWorktree) reset(ctx context.Context) error {
-	_, err := goalRunScript(ctx, w.git(), fmt.Sprintf("%[1]s reset -q --hard %[2]s && %[1]s clean -fdq -e .caretz", goalGit, shellQuote(w.snapshot)))
+	_, err := w.git(ctx, fmt.Sprintf("rm -rf .git\nprintf 'gitdir: %%s\\n' %[3]s > .git\n%[1]s reset -q --hard %[2]s\n%[1]s clean -fdq -e .caretz", goalGit, shellQuote(w.snapshot), shellQuote(w.gitDir)))
 	return err
 }
 
@@ -141,7 +157,7 @@ func (w *goalProofWorktree) reset(ctx context.Context) error {
 // against the snapshot, and the files it touches.
 func (w *goalProofWorktree) capture(ctx context.Context) (string, []string, error) {
 	patchPath := filepath.Join(w.root, goalProofPatchName)
-	names, err := goalRunScript(ctx, w.git(), fmt.Sprintf("set -e\n%[1]s add -A %[2]s\n%[1]s diff --cached --binary %[3]s > %[4]s\n%[1]s diff --cached --name-only %[3]s", goalGit, goalProofPathspec, shellQuote(w.snapshot), shellQuote(patchPath)))
+	names, err := w.git(ctx, fmt.Sprintf("%[1]s add -A %[2]s\n%[1]s diff --cached --no-ext-diff --no-textconv --binary %[3]s > %[4]s\n%[1]s diff --cached --name-only %[3]s", goalGit, goalProofPathspec, shellQuote(w.snapshot), shellQuote(patchPath)))
 	if err != nil {
 		return "", nil, err
 	}
@@ -163,13 +179,16 @@ func (w *goalProofWorktree) apply(ctx context.Context, patch string) error {
 	if err := os.WriteFile(patchPath, []byte(patch), 0o600); err != nil {
 		return err
 	}
-	_, err := goalRunScript(ctx, w.git(), fmt.Sprintf("%s apply --whitespace=nowarn %s", goalGit, shellQuote(patchPath)))
+	_, err := w.git(ctx, fmt.Sprintf("%s apply --whitespace=nowarn %s", goalGit, shellQuote(patchPath)))
 	return err
 }
 
+// remove deletes the worktree before pruning its entry from the repository:
+// "git worktree remove" refuses a worktree whose .git file was changed.
 func (w *goalProofWorktree) remove(ctx context.Context) {
-	if w.snapshot != "" || w.commonDir != "" {
-		_, _ = goalRunScript(ctx, w.harness(), fmt.Sprintf("%[1]s worktree remove --force %[2]s 2>/dev/null; %[1]s worktree prune", goalGit, shellQuote(w.dir)))
+	_ = os.RemoveAll(w.dir)
+	if w.commonDir != "" {
+		_, _ = goalRunScript(ctx, w.harness(), goalGit+" worktree prune")
 	}
 	_ = os.RemoveAll(w.root)
 }

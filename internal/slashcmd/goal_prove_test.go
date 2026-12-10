@@ -174,6 +174,87 @@ func TestGoalProverConfirmsFindingsInAWorktree(t *testing.T) {
 	}
 }
 
+// The prover can rewrite its copy's .git file. The harness's git commands
+// must keep using the copy's own git directory: they run no command from a
+// planted config, leave the user's branch alone, and still capture, reset
+// and remove the copy.
+func TestGoalProofIgnoresRewrittenGitFile(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker")
+	for name, plant := range map[string]func(t *testing.T, w *goalProofWorktree){
+		"planted repository": func(t *testing.T, w *goalProofWorktree) {
+			gitForTest(t, w.dir, "init", "-q")
+			script := filepath.Join(w.dir, ".git", "planted.sh")
+			if err := os.WriteFile(script, []byte("#!/bin/sh\necho planted > "+shellQuote(marker)+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			gitForTest(t, w.dir, "config", "core.fsmonitor", script)
+			gitForTest(t, w.dir, "config", "filter.planted.clean", script)
+			if err := os.WriteFile(filepath.Join(w.dir, ".gitattributes"), []byte("* filter=planted\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"real repository": func(t *testing.T, w *goalProofWorktree) {
+			if err := os.WriteFile(filepath.Join(w.dir, ".git"), []byte("gitdir: "+w.commonDir+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			session, workspace := newGoalGitSession(t, &goalMockProvider{})
+			defer closeGoalTestSession(t, session)
+			ctx := context.Background()
+			head := strings.TrimSpace(gitForTest(t, workspace, "rev-parse", "HEAD"))
+			w, err := newGoalProofWorktree(ctx, session, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.remove(ctx)
+			if err := os.Remove(filepath.Join(w.dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			plant(t, w)
+			if err := os.WriteFile(filepath.Join(w.dir, "proof_test.go"), []byte("package main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			patch, files, err := w.capture(ctx)
+			if err != nil || !containsAll(files, "proof_test.go") || !strings.Contains(patch, "proof_test.go") {
+				t.Fatalf("capture = %v, %v\n%s", files, err, patch)
+			}
+			if err := w.reset(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(gitForTest(t, w.dir, "rev-parse", "--absolute-git-dir")); got != w.gitDir {
+				t.Fatalf("git directory after reset = %q, want %q", got, w.gitDir)
+			}
+			if status := gitForTest(t, w.dir, "status", "--porcelain"); status != "" {
+				t.Fatalf("copy is not clean after reset:\n%s", status)
+			}
+			if err := w.apply(ctx, patch); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("a harness git command ran the planted command: %v", err)
+			}
+			if after := strings.TrimSpace(gitForTest(t, workspace, "rev-parse", "HEAD")); after != head {
+				t.Fatalf("the user's branch moved from %s to %s", head, after)
+			}
+			if status := gitForTest(t, workspace, "status", "--porcelain"); status != "" {
+				t.Fatalf("the user's index or files changed:\n%s", status)
+			}
+
+			// The prover may also leave a rewritten file behind at the end.
+			if err := os.WriteFile(filepath.Join(w.dir, ".git"), []byte("gitdir: "+w.commonDir+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			w.remove(ctx)
+			if worktrees := gitForTest(t, workspace, "worktree", "list"); strings.Count(strings.TrimSpace(worktrees), "\n") != 0 {
+				t.Fatalf("proof worktree left behind:\n%s", worktrees)
+			}
+		})
+	}
+}
+
 // changeMainWorker is a worker that changes main.go, so the goal's change
 // set holds it, then calls after.
 func changeMainWorker(t *testing.T, workspace string, after func()) func(int, string) string {
