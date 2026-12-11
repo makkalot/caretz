@@ -196,11 +196,17 @@ func stepGoal(ctx context.Context, session *agent.AgentSession, in goal.Input) (
 	}
 	session.AnnounceSessionTools(goalToolNames...)
 	result := Result{Message: goalStatusMessage(state, goalStateFile(session)), ExitCode: goalExitCode(state.Stage)}
-	if diff := goal.PlanDiff(before, state); diff != "" {
+	// A goal that has ended leads with its outcome, not the last replan.
+	if diff := goal.PlanDiff(before, state); diff != "" && !state.Stage.Terminal() {
 		result.Message = diff + "\n\n" + result.Message
 	}
 	// A goal that ends shows everything it decided without the user.
-	if report := goal.DecisionReport(state); report != "" && state.Stage.Terminal() {
+	report := goal.DecisionReport(state)
+	if state.Stage == goal.Done && state.Review != nil {
+		// The completion message lists the final review's findings already.
+		report = goal.CompletionReport(state)
+	}
+	if report != "" && state.Stage.Terminal() {
 		result.Message += "\n\n" + report
 	}
 	if _, stop := in.(goal.Stop); stop {

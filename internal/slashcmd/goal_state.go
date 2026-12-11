@@ -375,6 +375,9 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 				}
 				message += "\nReview notes:\n- " + strings.Join(notes, "\n- ")
 			}
+			if skipped := goalSkippedProofs(state.Review); skipped != "" {
+				message += "\n" + skipped
+			}
 		}
 		message += fmt.Sprintf("\nSpent: %s", goal.BudgetLine(state, goalLimits, time.Now()))
 	case goal.Stalled, goal.Stopped, goal.OverBudget:
@@ -404,6 +407,23 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 		message += "\nRecent:\n- " + strings.Join(recent, "\n- ")
 	}
 	return message
+}
+
+// goalSkippedProofs warns that findings were judged without a proof, since a
+// skipped proof cannot block and a real defect may hide behind it.
+func goalSkippedProofs(review *goal.Review) string {
+	var ids []string
+	reason := ""
+	for i, finding := range review.Findings {
+		if finding.Proof != nil && finding.Proof.Status == goal.ProofSkipped {
+			ids = append(ids, fmt.Sprintf("F%d", i+1))
+			reason = finding.Proof.Reason
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Warning: not proved, so not blocking: %s — %s", strings.Join(ids, ", "), goal.Preview(reason, 200))
 }
 
 // previewGoalPlan shows the exact commands the harness will run, so approval

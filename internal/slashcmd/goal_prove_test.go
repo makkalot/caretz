@@ -122,6 +122,9 @@ func TestGoalProverConfirmsFindingsInAWorktree(t *testing.T) {
 	if result.ExitCode != 0 || provider.proveCalls != 4 {
 		t.Fatalf("result = %+v, prover calls %d, calls %v, corrections %q", result, provider.proveCalls, provider.calls, provider.corrections)
 	}
+	if !strings.HasPrefix(result.Message, "Goal complete") || strings.Count(result.Message, "registered in internal/app instead") != 1 || !strings.Contains(result.Message, "F1 [blocker, proof confirmed, dismissed: registered in internal/app instead]") {
+		t.Fatalf("completion message should lead with the outcome and list each finding once:\n%s", result.Message)
+	}
 	for _, def := range provider.toolSets["prover"] {
 		proverTools = append(proverTools, def.Name)
 	}
@@ -171,6 +174,61 @@ func TestGoalProverConfirmsFindingsInAWorktree(t *testing.T) {
 	}
 	if markdown, err := os.ReadFile(goalStateFile(session)); err != nil || !strings.Contains(string(markdown), "judge on F1: dismiss") {
 		t.Fatalf("state.md = %q, %v", markdown, err)
+	}
+}
+
+// A workspace whose .gitignore leaves out .caretz, where caretz keeps its
+// sessions, still gets a copy, and caretz state stays out of it whether or
+// not it is ignored. git add fails when an exclude pathspec names an ignored
+// path, which once skipped every proof in such a workspace.
+func TestGoalProofCopyLeavesOutCaretzState(t *testing.T) {
+	for _, ignore := range []string{".caretz/\n", "build/\n"} {
+		t.Run(strings.TrimSpace(ignore), func(t *testing.T) {
+			session, workspace := newGoalGitSession(t, &goalMockProvider{})
+			defer closeGoalTestSession(t, session)
+			if err := os.WriteFile(filepath.Join(workspace, ".gitignore"), []byte(ignore), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(workspace, ".caretz", "sessions"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(workspace, ".caretz", "sessions", "context.jsonpl"), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			base := strings.TrimSpace(gitForTest(t, workspace, "rev-parse", "HEAD"))
+			worktree, err := newGoalProofWorktree(context.Background(), session, base)
+			if err != nil {
+				t.Fatalf("copy: %v", err)
+			}
+			defer worktree.remove(context.Background())
+			files := gitForTest(t, workspace, "ls-tree", "-r", "--name-only", worktree.snapshot)
+			if strings.Contains(files, ".caretz") || !strings.Contains(files, ".gitignore") {
+				t.Fatalf("snapshot files:\n%s", files)
+			}
+			writeInCopy(t, "copy of the workspace at "+worktree.dir+", holding", "proof.sh", "exit 1\n")
+			if _, changed, err := worktree.capture(context.Background()); err != nil || strings.Join(changed, ",") != "proof.sh" {
+				t.Fatalf("capture = %v, %v", changed, err)
+			}
+		})
+	}
+}
+
+// A finished goal warns about findings judged without a proof.
+func TestGoalDoneWarnsAboutSkippedProofs(t *testing.T) {
+	state := goal.State{Stage: goal.Done, Review: &goal.Review{Findings: []goal.Finding{
+		{Severity: "minor", File: "a.go", Problem: "style"},
+		{Severity: "major", File: "b.go", Problem: "lost write", Proof: &goal.Proof{Status: goal.ProofSkipped, Reason: "could not prepare a copy of the workspace: exit 1"}},
+	}}}
+	message := goalStatusMessage(state, "")
+	if !strings.HasPrefix(message, "Goal complete") || !strings.Contains(message, "Warning: not proved, so not blocking: F2 — could not prepare a copy of the workspace: exit 1") {
+		t.Fatalf("message:\n%s", message)
+	}
+}
+
+func TestWithoutGitHintsKeepsGitsMessage(t *testing.T) {
+	stderr := "The following paths are ignored by one of your .gitignore files:\n.caretz\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\n"
+	if got := lastNonemptyLine(withoutGitHints(stderr)); got != "The following paths are ignored by one of your .gitignore files: .caretz" {
+		t.Fatalf("got %q", got)
 	}
 }
 

@@ -212,6 +212,21 @@ func DecisionReport(state State) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// CompletionReport is the DecisionReport shown when a goal ends: the last
+// judgement keeps its summary but not its per-finding lines, which the
+// completion message already lists as review notes. /goal:report keeps them.
+func CompletionReport(state State) string {
+	decisions := append([]Decision(nil), state.Decisions...)
+	for i := len(decisions) - 1; i >= 0; i-- {
+		if decisions[i].Kind == DecisionJudge {
+			decisions[i].Details = nil
+			break
+		}
+	}
+	state.Decisions = decisions
+	return DecisionReport(state)
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one

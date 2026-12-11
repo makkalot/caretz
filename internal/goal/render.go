@@ -263,7 +263,11 @@ func ReviewNotes(review *Review, verdict *Verdict) []string {
 		}
 		switch {
 		case decision.Decision == "dismiss":
-			notes = append(notes, fmt.Sprintf("F%d [%s, dismissed: %s] %s: %s", i+1, finding.Severity, Preview(decision.Reason, 120), finding.Location(), Preview(finding.Problem, 160)))
+			what := finding.Severity
+			if status := finding.ProofStatus(); status != "" {
+				what += ", proof " + status
+			}
+			notes = append(notes, fmt.Sprintf("F%d [%s, dismissed: %s] %s: %s", i+1, what, Preview(decision.Reason, 120), finding.Location(), Preview(finding.Problem, 160)))
 		case finding.Severity == "minor":
 			notes = append(notes, fmt.Sprintf("F%d [minor] %s: %s", i+1, finding.Location(), Preview(finding.Problem, 160)))
 		case !finding.Blocking():

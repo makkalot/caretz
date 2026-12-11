@@ -26,6 +26,10 @@ const (
 	// goalProofPathspec leaves caretz state and caches out of the snapshot
 	// and the proof.
 	goalProofPathspec = "-- . ':(exclude).caretz'"
+	// goalProofAdd stages every file but caretz state. git add exits 1 when
+	// an exclude pathspec names an ignored path, so a .caretz the user's
+	// .gitignore already leaves out is not named.
+	goalProofAdd = "if " + goalGit + " check-ignore -q .caretz; then " + goalGit + " add -A -- .; else " + goalGit + " add -A " + goalProofPathspec + "; fi"
 )
 
 var goalCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -100,12 +104,14 @@ func newGoalProofWorktree(ctx context.Context, session *agent.AgentSession, base
 idx="$(git rev-parse --git-path caretz-goal-proof-index)"
 trap 'rm -f "$idx"' EXIT
 cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || rm -f "$idx"
-GIT_INDEX_FILE="$idx" git add -A %[3]s
+export GIT_INDEX_FILE="$idx"
+%[3]s
+unset GIT_INDEX_FILE
 tree="$(GIT_INDEX_FILE="$idx" git write-tree)"
 commit="$(git -c user.name=caretz -c user.email=caretz@localhost commit-tree "$tree" -p %[1]s -m 'caretz goal proof snapshot')"
 %[4]s worktree add --detach --quiet %[2]s "$commit"
 echo "$commit"
-git -C %[2]s rev-parse --absolute-git-dir`, shellQuote(base), shellQuote(w.dir), goalProofPathspec, goalGit)
+git -C %[2]s rev-parse --absolute-git-dir`, shellQuote(base), shellQuote(w.dir), goalProofAdd, goalGit)
 	out, err := goalRunScript(ctx, w.harness(), script)
 	if err != nil {
 		w.remove(context.WithoutCancel(ctx))
@@ -157,7 +163,7 @@ func (w *goalProofWorktree) reset(ctx context.Context) error {
 // against the snapshot, and the files it touches.
 func (w *goalProofWorktree) capture(ctx context.Context) (string, []string, error) {
 	patchPath := filepath.Join(w.root, goalProofPatchName)
-	names, err := w.git(ctx, fmt.Sprintf("%[1]s add -A %[2]s\n%[1]s diff --cached --no-ext-diff --no-textconv --binary %[3]s > %[4]s\n%[1]s diff --cached --name-only %[3]s", goalGit, goalProofPathspec, shellQuote(w.snapshot), shellQuote(patchPath)))
+	names, err := w.git(ctx, fmt.Sprintf("%[2]s\n%[1]s diff --cached --no-ext-diff --no-textconv --binary %[3]s > %[4]s\n%[1]s diff --cached --name-only %[3]s", goalGit, goalProofAdd, shellQuote(w.snapshot), shellQuote(patchPath)))
 	if err != nil {
 		return "", nil, err
 	}
@@ -413,9 +419,21 @@ func goalRunScript(ctx context.Context, registry *tools.Registry, script string)
 		return "", err
 	}
 	if result.ExitCode != 0 || result.TimedOut {
-		return "", fmt.Errorf("exit %d: %s", result.ExitCode, lastNonemptyLine(result.Stderr+"\n"+result.Stdout))
+		return "", fmt.Errorf("exit %d: %s", result.ExitCode, lastNonemptyLine(withoutGitHints(result.Stderr+"\n"+result.Stdout)))
 	}
 	return result.Stdout, nil
+}
+
+// withoutGitHints drops git's "hint:" advice and joins what is left into one
+// line, so an error shows git's message rather than its last hint.
+func withoutGitHints(output string) string {
+	var kept []string
+	for _, line := range strings.Split(output, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "hint:") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, " ")
 }
 
 func lastBytes(value string, limit int) string {

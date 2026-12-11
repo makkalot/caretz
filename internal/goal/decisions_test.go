@@ -207,6 +207,22 @@ func TestApproveOrRetryWithAutoSwitchesAGoalToUnattended(t *testing.T) {
 	}
 }
 
+// When a goal ends, the last judgement's findings are left to the completion
+// message's review notes; earlier judgements and /goal:report keep theirs.
+func TestCompletionReportLeavesTheLastJudgementsFindingsToTheNotes(t *testing.T) {
+	state := State{Decisions: []Decision{
+		{Pass: 1, Kind: DecisionJudge, Summary: "Judged the review: 1 accepted, 0 dismissed; goal not done", Details: []string{"F1 accepted: early"}},
+		{Pass: 2, Kind: DecisionJudge, Summary: "Judged the review: 0 accepted, 1 dismissed; goal done", Details: []string{"F1 dismissed: late"}},
+	}}
+	report := CompletionReport(state)
+	if !strings.Contains(report, "F1 accepted: early") || strings.Contains(report, "F1 dismissed: late") || !strings.Contains(report, "pass 2 · judge: Judged the review: 0 accepted, 1 dismissed; goal done") {
+		t.Fatalf("completion report:\n%s", report)
+	}
+	if !strings.Contains(DecisionReport(state), "F1 dismissed: late") || len(state.Decisions[1].Details) != 1 {
+		t.Fatalf("CompletionReport changed the state's decisions or the full report")
+	}
+}
+
 // Unattended, the judge accepting one finding and dismissing another is a
 // decision the user never saw; the report lists both, and /goal:why traces
 // the accepted finding back to its review.
