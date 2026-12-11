@@ -299,9 +299,15 @@ func TestGoalPlannerCreatesFullPlanBeforeApproval(t *testing.T) {
 	if provider.workerCalls != 0 || provider.planCalls != 1 || len(provider.calls) != 1 {
 		t.Fatalf("work started before approval: %v", provider.calls)
 	}
-	for _, def := range provider.toolSets["planner"] {
-		if def.Name == "Write" || def.Name == "Edit" {
-			t.Fatalf("planner has file mutation tool %s", def.Name)
+	planner := "," + toolNames(provider.toolSets["planner"]) + ","
+	for _, name := range []string{"Write", "Edit", "Bash"} {
+		if strings.Contains(planner, ","+name+",") {
+			t.Fatalf("planner can change the workspace with %s: %s", name, planner)
+		}
+	}
+	for _, name := range []string{"Read", "Git", "TryCheck"} {
+		if !strings.Contains(planner, ","+name+",") {
+			t.Fatalf("planner lacks %s: %s", name, planner)
 		}
 	}
 	// The planner does its own discovery from a workspace scan.
@@ -324,7 +330,7 @@ func TestGoalPlannerCreatesFullPlanBeforeApproval(t *testing.T) {
 	}
 }
 
-func TestGoalPlanningValidatesChecksWithoutRunningThem(t *testing.T) {
+func TestGoalPlanningRunsOnlyTheEvidence(t *testing.T) {
 	provider := &goalMockProvider{}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
@@ -334,17 +340,19 @@ func TestGoalPlanningValidatesChecksWithoutRunningThem(t *testing.T) {
 		return defaultGoalRunner(command)
 	}
 	runGoalCommand(t, session, GoalCommand{}, "verify report")
-	probes := 0
+	probes, evidence := 0, 0
 	for _, command := range executed {
-		if !isGoalProbe(command) {
-			t.Fatalf("planning executed a check: %q", command)
+		if command == "true" {
+			evidence++
+		} else if !isGoalProbe(command) {
+			t.Fatalf("planning executed a task check: %q", command)
 		}
 		if strings.HasPrefix(command, "bash -n -c ") {
 			probes++
 		}
 	}
-	if probes != 2 {
-		t.Fatalf("syntax probes = %d, want one per distinct check: %q", probes, executed)
+	if probes != 2 || evidence != 1 {
+		t.Fatalf("syntax probes = %d, evidence runs = %d, want one probe per distinct check and one evidence run: %q", probes, evidence, executed)
 	}
 }
 
@@ -1390,8 +1398,9 @@ func TestGoalSuspectPassIsShownToReviewer(t *testing.T) {
 	}
 }
 
-// A malformed evidence check ("go ." for "go build .") must not burn replans:
-// work cannot change approved evidence. The run pauses before any work, again
+// An evidence check that worked while planning but is malformed afterwards
+// ("go ." for "go build .") must not burn replans: work cannot change
+// approved evidence. The run pauses before any work, again
 // at verification if the user continues anyway, and an evidence revision with
 // every task done goes straight to verification.
 func TestGoalMalformedEvidencePausesAndEvidenceEditReverifies(t *testing.T) {
@@ -1403,9 +1412,14 @@ func TestGoalMalformedEvidencePausesAndEvidenceEditReverifies(t *testing.T) {
 	}}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
 	defer closeGoalTestSession(t, session)
+	tried := false
 	setGoalRunner(session, func(command string) (string, string, error) {
 		switch command {
 		case "'go' '.'":
+			if !tried {
+				tried = true
+				return "", "", nil
+			}
 			return "", "go .: unknown command\nRun 'go help' for usage.", fmt.Errorf("exit status 2")
 		case "'go' 'build' '.'":
 			return "", "", nil

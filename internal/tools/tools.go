@@ -363,6 +363,18 @@ func (r *Registry) RegisterTool(tool Tool) error {
 	return nil
 }
 
+// WithTool returns a clone of r with a harness tool for one child agent. It
+// replaces a custom tool of the same name in the clone only, so the child
+// gets the tool its prompt describes.
+func (r *Registry) WithTool(tool Tool) *Registry {
+	clone := r.clone()
+	if clone.customTools == nil {
+		clone.customTools = map[string]Tool{}
+	}
+	clone.customTools[tool.Definition.Name] = tool
+	return clone
+}
+
 func (r *Registry) WithSessionTool(tool Tool) (*Registry, error) {
 	if r == nil {
 		return nil, fmt.Errorf("registry is nil")
@@ -663,6 +675,14 @@ func (r *Registry) isPathWritableContext(ctx context.Context, filePath, cwd stri
 	return r.isPathWritable(filePath, cwd)
 }
 
+// hiddenPaths are the paths no tool may read, for r's workspace.
+func (r *Registry) hiddenPaths() []string {
+	if r.sandboxConfig != nil {
+		return r.sandboxConfig.ForWorkspace(r.WorkspaceDir).HiddenPaths
+	}
+	return r.HiddenPaths
+}
+
 func (r *Registry) isHiddenPath(path string) bool {
 	if r == nil {
 		return false
@@ -671,11 +691,7 @@ func (r *Registry) isHiddenPath(path string) bool {
 	if err != nil {
 		return false
 	}
-	hiddenPaths := r.HiddenPaths
-	if r.sandboxConfig != nil {
-		hiddenPaths = r.sandboxConfig.ForWorkspace(r.WorkspaceDir).HiddenPaths
-	}
-	for _, hidden := range hiddenPaths {
+	for _, hidden := range r.hiddenPaths() {
 		if sandbox.PathContains(hidden, path) {
 			return true
 		}

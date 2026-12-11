@@ -14,7 +14,9 @@ const (
 	CheckFailed     = "failed"
 	CheckInvalid    = "check_invalid"
 	CheckEnvBlocked = "env_blocked"
-	CheckTailSize   = 1500
+	// CheckTailSize is how much output of a check is kept. The planner has no
+	// shell to rerun a failing check, so this has to show why it failed.
+	CheckTailSize = 4000
 )
 
 // Check is a deterministic command the harness runs to grade a task or the

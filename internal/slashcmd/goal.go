@@ -461,8 +461,11 @@ func (r goalRoles) Judge(ctx context.Context, state goal.State, checks string, r
 }
 
 // goalInspectTools let the planner explore the workspace and the material
-// the goal links to. The reviewer only reads files; the judge has no tools.
-var goalInspectTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "Bash", "WebFetch", "WebSearch"}
+// the goal links to. It has no Bash: with a shell it debugs instead of
+// planning, and it could change the workspace before the plan is approved.
+// Git reads history and TryCheck runs the checks it proposes. The reviewer
+// only reads files; the judge has no tools.
+var goalInspectTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "WebFetch", "WebSearch", tools.GitToolName, goalTryCheckTool}
 
 // goalChildTools is the registry a goal role runs with. Isolated gives the
 // child its own session shell instead of sharing the parent's, for a

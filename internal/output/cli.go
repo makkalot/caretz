@@ -1198,6 +1198,20 @@ func summarizeToolArgs(toolName, args string) string {
 		return jsonString(fields, "query")
 	case "UpdateTasks":
 		return summarizeTaskUpdate(fields)
+	case "Git":
+		parts := []string{jsonString(fields, "action")}
+		for _, name := range []string{"revision", "from", "to", "path"} {
+			if value := jsonString(fields, name); value != "" {
+				parts = append(parts, value)
+			}
+		}
+		return strings.Join(parts, " ")
+	case "TryCheck":
+		command := jsonString(fields, "shell")
+		if argv, ok := fields["argv"].([]any); ok && command == "" {
+			command = strings.TrimSpace(fmt.Sprintln(argv...))
+		}
+		return jsonString(fields, "id") + " " + command
 	default:
 		return args
 	}

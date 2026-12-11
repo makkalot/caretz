@@ -18,7 +18,9 @@ func evidenceChangeSession(t *testing.T) *agent.AgentSession {
 	t.Helper()
 	provider := &goalMockProvider{plan: func(call int, prompt string) string {
 		switch {
-		case call == 1:
+		case call <= 2:
+			// The harness tries the failing evidence and shows its output
+			// once; the planner then confirms the same plan.
 			return `{"plan_summary":"Implement it, then verify.","goal_criteria":["Goal works"],"evidence":[{"id":"E1","check":{"argv":["verify"]},"covers":"legacy suite","status":"valid","expect":"fail"}],"ops":[{"op":"add","ref":"task","kind":"work","title":"task 1","next_action":"implement","validation":["works"],"check":{"shell":"true # task 1"}}]}`
 		case strings.Contains(prompt, "accepted the planner's evidence change"):
 			return `{"plan_summary":"Verify with the new suite.","evidence":[{"id":"E1","check":{"argv":["verify","--new"]},"covers":"new suite","status":"valid","expect":"pass"}],"ops":[{"op":"add","ref":"next","kind":"work","title":"task 2","next_action":"finish","validation":["works"],"check":{"shell":"true # task 2"}}]}`
@@ -32,9 +34,10 @@ func evidenceChangeSession(t *testing.T) *agent.AgentSession {
 	setGoalRunner(session, func(command string) (string, string, error) {
 		switch {
 		case command == "'verify'":
-			// It fails before the work and at the first verification.
+			// It fails while planning, before the work and at the first
+			// verification.
 			legacyRuns++
-			if legacyRuns <= 2 {
+			if legacyRuns <= 3 {
 				return "", "FAIL: legacy suite", fmt.Errorf("exit status 1")
 			}
 			return "ok", "", nil
@@ -103,7 +106,7 @@ func TestAutoGoalAcceptsEvidenceChangeAndReportsItToUserAndModel(t *testing.T) {
 		t.Fatalf("status lacks the summary: %q", status.Message)
 	}
 	for _, unattended := range []bool{false, true} {
-		prompt := goalPlanPrompt(goal.State{Unattended: unattended}, goal.EvidenceLocked, "replan", t.TempDir())
+		prompt := goalPlanPrompt(goal.State{Unattended: unattended}, goal.EvidenceLocked, "replan", t.TempDir(), "")
 		if strings.Contains(prompt, "No one is watching") != unattended {
 			t.Errorf("unattended %v: planner prompt rule wrong:\n%s", unattended, prompt)
 		}

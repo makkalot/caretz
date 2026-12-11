@@ -21,7 +21,7 @@ func TestFailureTailKeepsTheFailingTestTheEndWouldCut(t *testing.T) {
 --- FAIL: TestBackupStartAnswersStartedAndASecondStartIsExit7 (0.02s)
 `)
 	long := strings.Repeat(`{"error":{"code":"sync_failed","message":"Failed to resolve 'oauth2.googleapis.com'"}} `, 6)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 10; i++ {
 		out.WriteString("=== RUN   TestSyncGmail\n    sync_backup_e2e_test.go:246: answered 502 sync_failed: " + long + "\n--- PASS: TestSyncGmail (0.01s)\n")
 	}
 	out.WriteString("FAIL\nFAIL\tgithub.com/example/e2e\t19.027s\nFAIL\nmake: *** [e2e-cli] Error 1\nFAIL: make e2e-cli exited non-zero (run1)")

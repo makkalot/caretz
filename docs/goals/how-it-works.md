@@ -16,11 +16,14 @@ Plans have two kinds of tasks. A *check* task only writes verification, such as
 a test or script, and a *work* task changes the product. A work task is never
 graded by a check it wrote itself: its check either exists already or is
 written by an earlier check task. Every check is a command (an argv, or a
-shell line when a pipeline is essential) that passes when it exits 0. Planning
-only confirms that each check parses and its executable exists; it does not run
-checks. When a goal replans, the planner sends changes to the plan (add,
-revise or drop a task) rather than a new plan, so finished tasks can never be
-redone or lost.
+shell line when a pipeline is essential) that passes when it exits 0. When a
+goal replans, the planner sends changes to the plan (add, revise or drop a
+task) rather than a new plan, so finished tasks can never be redone or lost.
+
+The planner plans and leaves debugging to the workers: it reads files, the web
+and git history, but has no shell and cannot edit files. See
+[Evidence is tried while planning](#evidence-is-tried-while-planning) for the
+commands it can run.
 
 After approval, Caretz runs one task at a time and immediately runs that task's
 check:
@@ -37,6 +40,20 @@ check:
   invocation) goes back to the planner at once.
 - A check slower than two minutes needs `timeout_seconds`; a timeout counts as
   a failure.
+
+## Evidence Is Tried While Planning
+
+A check with a typo fails before the work just like a good one, and would only
+show up once the work is finished. So the plan you approve contains evidence
+that already ran: the planner tries each check that can run now, and Caretz
+runs any it skipped and sends a broken one back with its output. These runs
+happen before you approve the plan, in the same sandbox as every other check,
+so a check that writes files does so then.
+
+The planner gets three forms of each check, and ten minutes for all of them. A
+check that needs more than five minutes is left to the run before the work,
+and a check task's script is tried when that task finishes. Task checks are
+only confirmed to parse and to name an existing executable.
 
 ## Evidence Runs Before the Work
 
