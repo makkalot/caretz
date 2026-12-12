@@ -1467,7 +1467,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		}
 		memoryBot = s.peer.def.Name
 	}
-	if err := s.rt.installMemory(session, s.resourceRoot(cwd), memoryBot); err != nil {
+	if err := s.rt.installMemory(session, botMemoryScope(s.resourceRoot(cwd), memoryBot)); err != nil {
 		_ = session.Close()
 		return nil, err
 	}
@@ -1689,7 +1689,7 @@ func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, reg
 	if err != nil {
 		s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
 	}
-	memoryPrompt := s.rt.memoryPrompt(cwd, "")
+	memoryPrompt := s.rt.memoryPrompt(botMemoryScope(cwd, ""))
 	return skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
 		BasePrompt:        s.rt.SystemPromptBase,
 		Skills:            discoveredSkills,

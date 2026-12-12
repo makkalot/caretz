@@ -140,6 +140,9 @@ type SessionOptions struct {
 	WorkspaceDir string
 	FileSender   tools.FileSender
 	Model        *ModelOptions
+	// SystemPrompt, when set, replaces the client's system prompt for this
+	// session. The session's workspace is still added to it.
+	SystemPrompt string
 	// PermissionTimeout limits how long an interactive permission request may
 	// remain unanswered before it is denied. Values <= 0 wait until answered.
 	PermissionTimeout time.Duration
@@ -378,13 +381,17 @@ func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
 	}
 	c.mu.Unlock()
 
+	systemPrompt := c.systemPrompt
+	if strings.TrimSpace(opts.SystemPrompt) != "" {
+		systemPrompt = opts.SystemPrompt
+	}
 	inner, err := agent.NewAgentSession(adapter, sessionID, agent.SessionParams{
 		BaseDir:              c.stateDir,
 		WorkspaceDir:         absWorkspace,
 		Logger:               c.logger,
 		Provider:             provider,
 		ToolRegistry:         registry,
-		SystemPrompt:         systemPromptWithWorkspace(c.systemPrompt, absWorkspace),
+		SystemPrompt:         systemPromptWithWorkspace(systemPrompt, absWorkspace),
 		ContextWindow:        model.ContextWindow,
 		ReservedTokens:       model.ReservedTokens,
 		KeepRecentTokens:     model.KeepRecentTokens,

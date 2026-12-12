@@ -89,11 +89,14 @@ func (s *Store) Dir(scope memory.Scope) (string, error) {
 		}
 		dir = filepath.Join(dir, "projects", scope.Project)
 	}
-	if scope.Bot != "" {
-		if !isName(scope.Bot) {
-			return "", fmt.Errorf("invalid bot name %q", scope.Bot)
+	if owner := scope.Owner; !owner.IsZero() {
+		if owner.Kind != memory.OwnerBot && owner.Kind != memory.OwnerChannel {
+			return "", fmt.Errorf("unknown memory owner kind %q", owner.Kind)
 		}
-		dir = filepath.Join(dir, "peers", scope.Bot)
+		if !isName(owner.Name) {
+			return "", fmt.Errorf("invalid memory owner name %q", owner.Name)
+		}
+		dir = filepath.Join(dir, string(owner.Kind), owner.Name)
 	}
 	return dir, nil
 }

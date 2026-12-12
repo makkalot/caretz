@@ -21,6 +21,7 @@ type memoryCommandOptions struct {
 	Workspace  string `flag:"workspace" help:"Workspace whose memory to use (defaults to the current directory)" group:"Memory location"`
 	ConfigRoot string `flag:"config-root" help:"Use the memory kept in this config root; overrides CARETZ_CONFIG_ROOT" group:"Memory location"`
 	Peer       string `flag:"peer" help:"Use this peer bot's memory instead of the project's" group:"Memory location"`
+	Channel    string `flag:"channel" help:"Use this conversation channel's memory instead of the project's, such as telegram-42" group:"Memory location"`
 	User       bool   `flag:"user" help:"Only user memory: how you like to work" group:"Files"`
 	Project    bool   `flag:"project" help:"Only project memory: facts about the project" group:"Files"`
 }
@@ -54,6 +55,11 @@ func runMemoryCommand(ctx context.Context, action string, opts memoryCommandOpti
 		output.Errorf(stderr, "--user and --project cannot be combined")
 		return 2
 	}
+	peer, channel := strings.TrimSpace(opts.Peer), strings.TrimSpace(opts.Channel)
+	if peer != "" && channel != "" {
+		output.Errorf(stderr, "--peer and --channel cannot be combined")
+		return 2
+	}
 	if action == "edit" && !opts.User && !opts.Project {
 		output.Errorf(stderr, "memory edit needs --user or --project")
 		return 2
@@ -66,7 +72,11 @@ func runMemoryCommand(ctx context.Context, action string, opts memoryCommandOpti
 	if store == nil {
 		store = defaultStore
 	}
-	scope := memory.Scope(workspace, strings.TrimSpace(opts.Peer))
+	owner := libmemory.Bot(peer)
+	if channel != "" {
+		owner = libmemory.Channel(channel)
+	}
+	scope := memory.Scope(workspace, owner)
 	files, hasFiles := store.(libmemory.Files)
 	if action != "show" && !hasFiles {
 		output.Errorf(stderr, "this memory store keeps no files; use caretz memory show")

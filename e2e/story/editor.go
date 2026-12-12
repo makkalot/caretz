@@ -79,7 +79,7 @@ func (w *When) runEditor(prompt string, reply *EditorReply, flags []string) {
 	w.s.t.Helper()
 	client := w.s.Env.StartACP(w.s.expandAll(flags)...)
 	client.Call("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
-	session := client.Call("session/new", map[string]any{"cwd": w.s.Env.Workspace, "mcpServers": []any{}})
+	session := client.Call("session/new", map[string]any{"cwd": w.s.Env.WorkDir(), "mcpServers": []any{}})
 	sessionID, _ := session["sessionId"].(string)
 	promptID := client.Send("session/prompt", map[string]any{
 		"sessionId": sessionID,

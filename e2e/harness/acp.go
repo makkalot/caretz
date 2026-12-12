@@ -35,11 +35,11 @@ type ACPClient struct {
 func (e *Env) StartACP(args ...string) *ACPClient {
 	e.t.Helper()
 	full := append([]string{"acp"}, e.BaseArgs...)
-	full = append(full, "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full = append(full, e.locationArgs()...)
 	full = append(full, args...)
 	c := &ACPClient{e: e, args: full, exited: make(chan error, 1)}
 	c.cmd = exec.Command(binaryPath, full...)
-	c.cmd.Dir = e.Workspace
+	c.cmd.Dir = e.WorkDir()
 	c.cmd.Env = e.environ()
 	c.cmd.Stderr = &c.stderr
 	stdout, err := c.cmd.StdoutPipe()

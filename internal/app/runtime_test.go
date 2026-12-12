@@ -257,7 +257,7 @@ func TestBuildRuntimeWithCustomMemoryStore(t *testing.T) {
 		t.Fatal("a store without files must not hide the default memory folder")
 	}
 
-	integration, err := rt.memoryIntegration(rt.CWD, "reviewer")(nil)
+	integration, err := rt.memoryIntegration(botMemoryScope(rt.CWD, "reviewer"))(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,13 +265,13 @@ func TestBuildRuntimeWithCustomMemoryStore(t *testing.T) {
 	if _, err := tool.Handler(context.Background(), llm.ToolCall{Name: tool.Definition.Name, Arguments: `{"action":"add","target":"user","text":"Prefers short answers."}`}); err != nil {
 		t.Fatal(err)
 	}
-	want := libmemory.Scope{Project: memory.ProjectKey(rt.CWD), Bot: "reviewer", Workspace: rt.CWD}
+	want := libmemory.Scope{Project: memory.ProjectKey(rt.CWD), Owner: libmemory.Bot("reviewer"), Workspace: rt.CWD}
 	if len(store.ops) != 1 || store.ops[0].Text != "Prefers short answers." || store.scopes[len(store.scopes)-1] != want {
 		t.Fatalf("store got ops %+v scopes %+v, want scope %+v", store.ops, store.scopes, want)
 	}
 
 	rt.Incognito = true
-	if rt.memoryIntegration(rt.CWD, "") != nil {
+	if rt.memoryIntegration(botMemoryScope(rt.CWD, "")) != nil {
 		t.Fatal("incognito sessions must not get the Memory tool")
 	}
 }
@@ -289,7 +289,7 @@ func TestBuildRuntimeHidesDefaultMemoryFolder(t *testing.T) {
 	if !slices.Contains(rt.SandboxSettings.HiddenPaths, filepath.Join(rt.ConfigRoot, "memory")) {
 		t.Fatalf("memory folder not hidden: %v", rt.SandboxSettings.HiddenPaths)
 	}
-	if rt.memoryIntegration(rt.CWD, "") != nil {
+	if rt.memoryIntegration(botMemoryScope(rt.CWD, "")) != nil {
 		t.Fatal("memory is off by default, so there must be no Memory tool")
 	}
 }

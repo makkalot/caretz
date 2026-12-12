@@ -153,7 +153,7 @@ func preparePeerLaunch(rt *Runtime, name string) (*peerLaunch, error) {
 	}
 	launch := &peerLaunch{def: *def, runDir: runDir, lock: lock, mainDir: rt.CWD, workDir: rt.CWD}
 	// A bot keeps its own memory, apart from the project's and other bots'.
-	launch.memory = rt.memoryPrompt(rt.CWD, name)
+	launch.memory = rt.memoryPrompt(botMemoryScope(rt.CWD, name))
 	if spec := strings.TrimSpace(def.Workspace); spec != "" {
 		dir, err := botWorkspaceDir(rt.CWD, spec)
 		if err != nil {

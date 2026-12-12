@@ -20,10 +20,10 @@ import (
 	libmemory "github.com/makkalot/caretz/lib/memory"
 )
 
-// Scope returns the memory scope of a session in workspace, for the peer bot
-// called bot or, with bot empty, for the project itself.
-func Scope(workspace, bot string) libmemory.Scope {
-	return libmemory.Scope{Project: ProjectKey(workspace), Bot: bot, Workspace: workspace}
+// Scope returns the memory scope of a session in workspace, for owner inside
+// the project or, with the zero Owner, for the project itself.
+func Scope(workspace string, owner libmemory.Owner) libmemory.Scope {
+	return libmemory.Scope{Project: ProjectKey(workspace), Owner: owner, Workspace: workspace}
 }
 
 // ProjectKey names a workspace's project. Every worktree of a git

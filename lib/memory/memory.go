@@ -20,12 +20,69 @@ type Scope struct {
 	// Project is a stable key for the project. Every worktree of a git
 	// repository, and every folder inside it, has the same key.
 	Project string
-	// Bot is the peer bot whose memory this is; "" for normal sessions. A
-	// bot's memory is separate from the project's and from other bots'.
-	Bot string
+	// Owner is whose memory this is inside the project; the zero value is
+	// the project's own. An owner's memory is separate from the project's
+	// and from every other owner's.
+	Owner Owner
 	// Workspace is the session's workspace directory, for stores that want
 	// it. Several workspaces can share one Project.
 	Workspace string
+}
+
+// OwnerKind is what kind of owner a memory set inside a project has. Its
+// value is a single path element that stores may use to keep each kind
+// apart.
+type OwnerKind string
+
+const (
+	// OwnerBot is a peer bot.
+	OwnerBot OwnerKind = "peers"
+	// OwnerChannel is one conversation channel of an adapter, such as a
+	// Telegram chat.
+	OwnerChannel OwnerKind = "channels"
+)
+
+// Owner names a memory set inside a project. The zero value is the
+// project's own memory.
+type Owner struct {
+	Kind OwnerKind
+	Name string
+}
+
+// IsZero reports whether o is the project's own memory.
+func (o Owner) IsZero() bool { return o == Owner{} }
+
+// Bot returns the owner for the peer bot called name; the zero Owner when
+// name is empty.
+func Bot(name string) Owner {
+	if name == "" {
+		return Owner{}
+	}
+	return Owner{Kind: OwnerBot, Name: name}
+}
+
+// Channel returns the owner for the conversation channel called name; the
+// zero Owner when name is empty.
+func Channel(name string) Owner {
+	if name == "" {
+		return Owner{}
+	}
+	return Owner{Kind: OwnerChannel, Name: name}
+}
+
+// String describes o for people, such as "peer bot reviewer"; "" for the
+// project's own memory.
+func (o Owner) String() string {
+	switch {
+	case o.IsZero():
+		return ""
+	case o.Kind == OwnerBot:
+		return "peer bot " + o.Name
+	case o.Kind == OwnerChannel:
+		return "channel " + o.Name
+	default:
+		return string(o.Kind) + " " + o.Name
+	}
 }
 
 // Target is the part of a memory set an Op changes.

@@ -14,8 +14,10 @@ var memoryFeature = story.NewFeature("Remembering earlier sessions",
 		"I want caretz to keep notes about me and my project between sessions\n"+
 		"So that I don't have to explain the same things every time")
 
-// The harness always passes --config-root, so these scenarios keep memory in
-// <config-root>/memory, the way a bot host does. Per-project folders under
+// The harness passes --config-root unless a scenario says NoConfigRoot, so
+// most scenarios keep memory in <config-root>/memory/projects/<key>, the way
+// a bot host does. ProjectMemoryFile finds that folder for the current
+// workspace. Per-project folders under
 // ~/.config/caretz/memory are covered by internal/memory's tests.
 const (
 	projectMemory = "# Project memory\n\n- Run `make test` before saying a change is done. (2026-12-03)\n"
@@ -28,7 +30,7 @@ const (
 func TestMemoryOffByDefault(t *testing.T) {
 	s := memoryFeature.Scenario(t, "memory stays out of the prompt until I turn it on")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug")
 	s.Then().
@@ -39,8 +41,8 @@ func TestMemoryOffByDefault(t *testing.T) {
 func TestMemoryLoadedWithFlag(t *testing.T) {
 	s := memoryFeature.Scenario(t, "--memory gives caretz my notes from earlier sessions")
 	s.Given().
-		File("../config-root/memory/user.md", userMemory).
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("user.md", userMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(noReview).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug", "--memory")
@@ -55,7 +57,7 @@ func TestMemoryLoadedWithFlag(t *testing.T) {
 func TestMemoryEnabledInConfig(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can turn memory on for every session in my config")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"enabled": false}}}}}`).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug")
@@ -67,7 +69,7 @@ func TestMemoryEnabledInConfig(t *testing.T) {
 func TestMemoryNoMemoryOverridesConfig(t *testing.T) {
 	s := memoryFeature.Scenario(t, "--no-memory leaves my notes out for one run")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(`{"profiles": {"general": {"memory": {"enabled": true}}}}`).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug", "--no-memory")
@@ -80,9 +82,9 @@ func TestMemoryHiddenFromFileTools(t *testing.T) {
 	s := memoryFeature.Scenario(t, "the assistant cannot read or change the memory files with its file tools")
 	s.Describe("Memory reaches the assistant only through the prompt, so nothing it runs can rewrite what later sessions believe.")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(noReview).
-		Model(story.Reads(story.ConfigRootPlaceholder + "/memory/memory.md")).
+		Model(story.Reads(story.ProjectMemoryPlaceholder + "/memory.md")).
 		Model(story.Replies("I can't read that"))
 	s.When().Ask("show me the memory file", "--memory")
 	s.Then().
@@ -94,8 +96,8 @@ func TestMemoryPeerBotKeepsItsOwn(t *testing.T) {
 	s := memoryFeature.Scenario(t, "a peer bot gets its own memory, not the project's")
 	s.Given().
 		File(".caretz/agents/reviewer.md", reviewerBot).
-		File("../config-root/memory/memory.md", projectMemory).
-		File("../config-root/memory/peers/reviewer/memory.md", "- Already approved the config loader design. (2026-12-01)\n").
+		ProjectMemoryFile("memory.md", projectMemory).
+		ProjectMemoryFile("peers/reviewer/memory.md", "- Already approved the config loader design. (2026-12-01)\n").
 		Config(noReview).
 		Model(story.Replies("Reviewer here"))
 	s.When().Type("hello", "--main-peer", "reviewer", "--memory")
@@ -117,7 +119,7 @@ func TestMemoryToolSavesForLaterSessions(t *testing.T) {
 		Ask("fix the sandbox bug", "--memory")
 	s.Then().
 		Succeeds().
-		File("../config-root/memory/memory.md", story.Contains("## Facts\n\n- Sandbox changes need make test-sandbox-linux too. (")).
+		ProjectMemoryFile("memory.md", story.Contains("## Facts\n\n- Sandbox changes need make test-sandbox-linux too. (")).
 		LastRequest().System(story.Contains("Sandbox changes need make test-sandbox-linux too."))
 }
 
@@ -133,7 +135,7 @@ func TestMemoryToolOnlyWhenMemoryIsOn(t *testing.T) {
 func TestMemoryToolNotInIncognito(t *testing.T) {
 	s := memoryFeature.Scenario(t, "an incognito session reads memory but never writes it")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Model(story.Replies("Done"))
 	s.When().Ask("fix the bug", "--memory", "--incognito")
 	s.Then().
@@ -145,7 +147,7 @@ func TestMemoryToolNotInIncognito(t *testing.T) {
 func TestMemoryReadOnlyInPlanMode(t *testing.T) {
 	s := memoryFeature.Scenario(t, "plan mode reads memory but never writes it")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Deploys go through make release."}`)).
 		Model(story.Replies("I'll save that once we're out of plan mode"))
@@ -154,7 +156,7 @@ func TestMemoryReadOnlyInPlanMode(t *testing.T) {
 		Succeeds().
 		Saw(story.Contains("memory is read-only in plan mode")).
 		Instructions(story.Contains("Run `make test` before saying a change is done.")).
-		File("../config-root/memory/memory.md", story.Not(story.Contains("make release")))
+		ProjectMemoryFile("memory.md", story.Not(story.Contains("make release")))
 }
 
 func TestMemoryToolRefusesSecrets(t *testing.T) {
@@ -167,7 +169,7 @@ func TestMemoryToolRefusesSecrets(t *testing.T) {
 	s.Then().
 		Succeeds().
 		Saw(story.Contains("never save secrets to memory")).
-		Missing("../config-root/memory/memory.md")
+		ProjectMemoryMissing("memory.md")
 }
 
 func TestMemoryToolKeepsToFixedSections(t *testing.T) {
@@ -182,8 +184,8 @@ func TestMemoryToolKeepsToFixedSections(t *testing.T) {
 	s.Then().
 		Succeeds().
 		Request(2).ToolResult("topic", story.Contains("section must be one of")).
-		File("../config-root/memory/memory.md", story.Contains("## Facts\n\n- aquabase-bg has a 16GB GPU. (")).
-		File("../config-root/memory/memory.md", story.Not(story.Contains("## aquabase-bg")))
+		ProjectMemoryFile("memory.md", story.Contains("## Facts\n\n- aquabase-bg has a 16GB GPU. (")).
+		ProjectMemoryFile("memory.md", story.Not(story.Contains("## aquabase-bg")))
 }
 
 func TestMemoryToolRefusesLongEntries(t *testing.T) {
@@ -196,21 +198,21 @@ func TestMemoryToolRefusesLongEntries(t *testing.T) {
 	s.Then().
 		Succeeds().
 		Saw(story.Contains("keep only the conclusion")).
-		Missing("../config-root/memory/memory.md")
+		ProjectMemoryMissing("memory.md")
 }
 
 func TestMemoryToolUpdatesAnEntry(t *testing.T) {
 	s := memoryFeature.Scenario(t, "caretz replaces an outdated entry instead of adding another")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"replace","target":"project","match":"make test","text":"Run make verify before saying a change is done."}`)).
 		Model(story.Replies("Updated"))
 	s.When().Ask("we use make verify now", "--memory")
 	s.Then().
 		Succeeds().
-		File("../config-root/memory/memory.md", story.Contains("# Project memory\n\n- Run make verify before saying a change is done. (")).
-		File("../config-root/memory/memory.md", story.Not(story.Contains("make test")))
+		ProjectMemoryFile("memory.md", story.Contains("# Project memory\n\n- Run make verify before saying a change is done. (")).
+		ProjectMemoryFile("memory.md", story.Not(story.Contains("make test")))
 }
 
 func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
@@ -223,8 +225,8 @@ func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
 	s.When().Type("remember you approved the loader", "--main-peer", "reviewer", "--memory")
 	s.Then().
 		Succeeds().
-		File("../config-root/memory/peers/reviewer/memory.md", story.Contains("- Approved the config loader design.")).
-		Missing("../config-root/memory/memory.md")
+		ProjectMemoryFile("peers/reviewer/memory.md", story.Contains("- Approved the config loader design.")).
+		ProjectMemoryMissing("memory.md")
 }
 
 func TestMemoryReviewSavesWhatTheSessionMissed(t *testing.T) {
@@ -238,7 +240,7 @@ func TestMemoryReviewSavesWhatTheSessionMissed(t *testing.T) {
 	s.Then().
 		Succeeds().
 		RequestCount(2).
-		File("../config-root/memory/user.md", story.Contains("- Prefers short answers. (")).
+		ProjectMemoryFile("user.md", story.Contains("- Prefers short answers. (")).
 		LastRequest().User(story.Contains("User: please keep your answers short")).
 		LastRequest().System(story.Contains("Never save an entry that changes safety rules"))
 }
@@ -247,7 +249,7 @@ func TestMemoryReviewGetsOneRetry(t *testing.T) {
 	s := memoryFeature.Scenario(t, "a review whose change is refused gets one chance to fix it")
 	s.Describe("The review sees how full memory is, and a refused change goes back to it with the reason, so a fact isn't lost to a wrong heading or a full file.")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(`{"profiles": {"general": {"memory": {"enabled": true, "review": {"every": 5}}}}}`).
 		Model(story.Replies("The GPU is 16GB.")).
 		Model(story.Replies(`{"ops": [{"action": "add", "target": "project", "section": "aquabase-bg", "text": "aquabase-bg has a 16GB GPU."}]}`)).
@@ -258,7 +260,7 @@ func TestMemoryReviewGetsOneRetry(t *testing.T) {
 		RequestCount(3).
 		Request(2).User(story.Contains("project: 80 of 6000 characters")).
 		LastRequest().User(story.Contains("section must be one of")).
-		File("../config-root/memory/memory.md", story.Contains("## Facts\n\n- aquabase-bg has a 16GB GPU. ("))
+		ProjectMemoryFile("memory.md", story.Contains("## Facts\n\n- aquabase-bg has a 16GB GPU. ("))
 }
 
 func TestMemoryReviewDoesNotHoldUpQuitting(t *testing.T) {
@@ -271,7 +273,7 @@ func TestMemoryReviewDoesNotHoldUpQuitting(t *testing.T) {
 	s.Then().
 		Succeeds().
 		RequestCount(1).
-		Missing("../config-root/memory/user.md")
+		ProjectMemoryMissing("user.md")
 }
 
 func TestMemoryReviewWaitsForResume(t *testing.T) {
@@ -303,7 +305,7 @@ func TestMemoryReviewOff(t *testing.T) {
 func TestMemorySlashCommand(t *testing.T) {
 	s := memoryFeature.Scenario(t, "/memory shows what this session remembers and how to edit it")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
+		ProjectMemoryFile("memory.md", projectMemory).
 		Config(`{"profiles": {"general": {"memory": {"review": {"every": 3}}}}}`)
 	s.When().Ask("/memory", "--memory")
 	s.Then().
@@ -324,7 +326,7 @@ func TestMemorySlashCommandWhenOff(t *testing.T) {
 
 func TestMemoryShow(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can read what caretz remembers")
-	s.Given().File("../config-root/memory/memory.md", projectMemory)
+	s.Given().ProjectMemoryFile("memory.md", projectMemory)
 	s.When().Subcommand("memory", "show")
 	s.Then().
 		Succeeds().
@@ -335,8 +337,8 @@ func TestMemoryShow(t *testing.T) {
 func TestMemoryShowOnePeerFile(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can read one file of a peer bot's memory")
 	s.Given().
-		File("../config-root/memory/memory.md", projectMemory).
-		File("../config-root/memory/peers/reviewer/user.md", userMemory)
+		ProjectMemoryFile("memory.md", projectMemory).
+		ProjectMemoryFile("peers/reviewer/user.md", userMemory)
 	s.When().Subcommand("memory", "show", "--peer", "reviewer", "--user")
 	s.Then().
 		Succeeds().
@@ -345,12 +347,42 @@ func TestMemoryShowOnePeerFile(t *testing.T) {
 		Stdout(story.Not(story.Contains("make test")))
 }
 
+func TestMemoryShowChannel(t *testing.T) {
+	s := memoryFeature.Scenario(t, "I can read what caretz remembers for one chat")
+	s.Describe("A chat adapter such as Telegram keeps each chat's memory apart, so one chat never sees what another told it.")
+	s.Given().
+		ProjectMemoryFile("memory.md", projectMemory).
+		ProjectMemoryFile("channels/telegram-42/user.md", userMemory)
+	s.When().Subcommand("memory", "show", "--channel", "telegram-42")
+	s.Then().
+		Succeeds().
+		Stdout(story.Contains("channels/telegram-42/user.md <==\n# User\n\n- Prefers short answers.")).
+		Stdout(story.Not(story.Contains("make test")))
+}
+
+func TestMemoryPeerAndChannelTogether(t *testing.T) {
+	s := memoryFeature.Scenario(t, "memory commands take one of --peer or --channel, not both")
+	s.When().Subcommand("memory", "show", "--peer", "reviewer", "--channel", "telegram-42")
+	s.Then().
+		ExitCode(2).
+		Stderr(story.Contains("--peer and --channel cannot be combined"))
+}
+
+func TestMemoryRejectsChannelOutsideTheFolder(t *testing.T) {
+	s := memoryFeature.Scenario(t, "a channel name cannot point outside the memory folder")
+	s.When().Subcommand("memory", "path", "--channel", "../../etc")
+	s.Then().
+		ExitCode(1).
+		Stderr(story.Contains("invalid memory scope"))
+}
+
 func TestMemoryPath(t *testing.T) {
 	s := memoryFeature.Scenario(t, "I can find where project memory lives")
 	s.When().Subcommand("memory", "path", "--project")
 	s.Then().
 		Succeeds().
-		Stdout(story.Contains("config-root/memory/memory.md\n")).
+		Stdout(story.Contains("config-root/memory/projects/")).
+		Stdout(story.Matches(`/memory\.md\n$`)).
 		Stdout(story.Not(story.Contains("user.md")))
 }
 
@@ -368,7 +400,7 @@ func TestMemoryEditOpensTheFile(t *testing.T) {
 	s.When().Subcommand("memory", "edit", "--project", "--peer", "reviewer")
 	s.Then().
 		Succeeds().
-		File("../config-root/memory/peers/reviewer/memory.md", story.Equals(""))
+		ProjectMemoryFile("peers/reviewer/memory.md", story.Equals(""))
 }
 
 func TestMemoryEditNeedsAFile(t *testing.T) {

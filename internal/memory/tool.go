@@ -87,8 +87,8 @@ func (i *integration) Report(ctx context.Context) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("Memory")
-	if i.scope.Bot != "" {
-		fmt.Fprintf(&b, " of peer bot %s", i.scope.Bot)
+	if owner := i.scope.Owner.String(); owner != "" {
+		fmt.Fprintf(&b, " of %s", owner)
 	}
 	if i.reviewer != nil {
 		waiting := 0
@@ -126,8 +126,11 @@ func (i *integration) Report(ctx context.Context) (string, error) {
 		}
 		if hasFiles {
 			edit := "caretz memory edit " + file.flag
-			if i.scope.Bot != "" {
-				edit += " --peer " + i.scope.Bot
+			switch i.scope.Owner.Kind {
+			case libmemory.OwnerBot:
+				edit += " --peer " + i.scope.Owner.Name
+			case libmemory.OwnerChannel:
+				edit += " --channel " + i.scope.Owner.Name
 			}
 			fmt.Fprintf(&b, "Edit: %s\n", edit)
 		}

@@ -59,6 +59,12 @@ type Env struct {
 	Home       string
 	Workspace  string
 	ConfigRoot string
+	// Dir, when set, is the folder caretz runs in and is given as its
+	// workspace in place of Workspace, such as a subfolder or a git worktree.
+	Dir string
+	// NoConfigRoot leaves out -config-root, so caretz uses its default
+	// config folder under HOME, as a developer's own machine does.
+	NoConfigRoot bool
 	// BaseArgs are prepended to every Run, typically the model endpoint flags.
 	BaseArgs []string
 	// ExtraEnv entries (KEY=VALUE) are added to the process environment.
@@ -93,6 +99,23 @@ func New(t testing.TB, baseURL, model string) *Env {
 	return e
 }
 
+// WorkDir is the folder caretz runs in: Dir when set, else Workspace.
+func (e *Env) WorkDir() string {
+	if e.Dir != "" {
+		return e.Dir
+	}
+	return e.Workspace
+}
+
+// locationArgs are the workspace and config-root flags every run gets.
+func (e *Env) locationArgs() []string {
+	args := []string{"-workspace", e.WorkDir()}
+	if !e.NoConfigRoot {
+		args = append(args, "-config-root", e.ConfigRoot)
+	}
+	return args
+}
+
 // Result is the outcome of one caretz run.
 type Result struct {
 	t        testing.TB
@@ -110,7 +133,7 @@ func (e *Env) Run(args ...string) *Result {
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()
 
-	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full := append(append([]string{}, e.BaseArgs...), e.locationArgs()...)
 	return e.run(ctx, append(full, args...), "")
 }
 
@@ -121,7 +144,7 @@ func (e *Env) RunWithInput(input string, args ...string) *Result {
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()
 
-	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full := append(append([]string{}, e.BaseArgs...), e.locationArgs()...)
 	return e.run(ctx, append(full, args...), input)
 }
 
@@ -131,7 +154,7 @@ func (e *Env) RunSubcommand(args ...string) *Result {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()
-	full := append(append([]string{}, args...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full := append(append([]string{}, args...), e.locationArgs()...)
 	return e.run(ctx, full, "")
 }
 
@@ -140,7 +163,7 @@ func (e *Env) RunSubcommand(args ...string) *Result {
 func (e *Env) run(ctx context.Context, full []string, stdin string) *Result {
 	e.t.Helper()
 	cmd := exec.CommandContext(ctx, binaryPath, full...)
-	cmd.Dir = e.Workspace
+	cmd.Dir = e.WorkDir()
 	cmd.Env = e.environ()
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
@@ -169,10 +192,10 @@ func (e *Env) run(ctx context.Context, full []string, stdin string) *Result {
 // The test fails if caretz exits first or done never holds.
 func (e *Env) RunUntil(done func() bool, args ...string) *Result {
 	e.t.Helper()
-	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full := append(append([]string{}, e.BaseArgs...), e.locationArgs()...)
 	full = append(full, args...)
 	cmd := exec.Command(binaryPath, full...)
-	cmd.Dir = e.Workspace
+	cmd.Dir = e.WorkDir()
 	cmd.Env = e.environ()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -227,10 +250,10 @@ func (e *Env) RunUntil(done func() bool, args ...string) *Result {
 // The test fails if caretz exits on its own first.
 func (e *Env) RunUntilKilled(trigger <-chan struct{}, args ...string) *Result {
 	e.t.Helper()
-	full := append(append([]string{}, e.BaseArgs...), "-workspace", e.Workspace, "-config-root", e.ConfigRoot)
+	full := append(append([]string{}, e.BaseArgs...), e.locationArgs()...)
 	full = append(full, args...)
 	cmd := exec.Command(binaryPath, full...)
-	cmd.Dir = e.Workspace
+	cmd.Dir = e.WorkDir()
 	cmd.Env = e.environ()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
