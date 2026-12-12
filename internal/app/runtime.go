@@ -54,9 +54,8 @@ type Runtime struct {
 	ToolRegistry       *tools.Registry
 	SandboxSettings    sandboxRuntimeSettings
 	SystemPromptBase   string
-	SystemPrompt       string
-	// SystemPromptOptions is what SystemPrompt was built from. A session
-	// with memory of its own rebuilds the prompt with that memory instead.
+	// SystemPromptOptions is what the client's system prompt is built from.
+	// A session with memory of its own rebuilds it with that memory instead.
 	SystemPromptOptions skills.SystemPromptOptions
 	Incognito           bool
 	PlanMode            bool
@@ -208,7 +207,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 		return nil, err
 	}
 	memoryChannel := strings.TrimSpace(opts.MemoryChannel)
-	if memoryChannel != "" && (!filepath.IsLocal(memoryChannel) || strings.ContainsAny(memoryChannel, `/\`)) {
+	if memoryChannel != "" && !libmemory.ValidName(memoryChannel) {
 		return nil, fmt.Errorf("invalid memory channel %q: must be a single path element", opts.MemoryChannel)
 	}
 	// A channel's memory belongs to the runtime's project: every chat of one
@@ -221,7 +220,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 	// The client's prompt carries the project's memory; a channel with
 	// memory of its own gets the same prompt with that memory instead.
 	var systemPrompt string
-	if memoryChannel != "" && rt.SystemPrompt != "" {
+	if memoryChannel != "" {
 		promptOptions := rt.SystemPromptOptions
 		promptOptions.Memory = rt.memoryPrompt(memoryScope)
 		systemPrompt = skills.BuildSystemPromptWithOptions(promptOptions)
@@ -762,7 +761,6 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		ToolRegistry:        registry,
 		SandboxSettings:     sandboxSettings,
 		SystemPromptBase:    customSystemPrompt,
-		SystemPrompt:        systemPrompt,
 		SystemPromptOptions: systemPromptOptions,
 		Incognito:           baseFlags.Incognito,
 		PlanMode:            baseFlags.PlanMode,
@@ -811,6 +809,12 @@ func loadMemoryPrompt(ctx context.Context, enabled bool, store libmemory.Store, 
 // bot called bot or, with bot empty, for the project itself.
 func botMemoryScope(workspace, bot string) libmemory.Scope {
 	return memory.Scope(workspace, libmemory.Bot(bot))
+}
+
+// SystemPrompt is the client's system prompt, built from
+// SystemPromptOptions.
+func (rt *Runtime) SystemPrompt() string {
+	return skills.BuildSystemPromptWithOptions(rt.SystemPromptOptions)
 }
 
 // memoryPrompt renders scope's memory for a session's system prompt;

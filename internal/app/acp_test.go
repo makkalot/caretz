@@ -1230,7 +1230,6 @@ func newTestACPRuntime(t *testing.T, cwd string, provider llm.Provider) *Runtime
 		Logger:       log.New(),
 		Provider:     provider,
 		ToolRegistry: registry,
-		SystemPrompt: "test prompt",
 		Settings: runtimeSettings{
 			Model:            "mock",
 			BaseURL:          "http://127.0.0.1:8080/v1",

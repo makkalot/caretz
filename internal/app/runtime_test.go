@@ -164,13 +164,13 @@ func TestBuildRuntimeCustomSystemPromptAndToolFlags(t *testing.T) {
 		"Grep:",
 		"Ls:",
 	} {
-		if !strings.Contains(rt.SystemPrompt, want) {
-			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt)
+		if !strings.Contains(rt.SystemPrompt(), want) {
+			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt())
 		}
 	}
 	for _, unwanted := range []string{skills.BaseSystemPrompt, "Write:", "Bash:", "CallSubagent:"} {
-		if strings.Contains(rt.SystemPrompt, unwanted) {
-			t.Fatalf("SystemPrompt should not contain %q:\n%s", unwanted, rt.SystemPrompt)
+		if strings.Contains(rt.SystemPrompt(), unwanted) {
+			t.Fatalf("SystemPrompt should not contain %q:\n%s", unwanted, rt.SystemPrompt())
 		}
 	}
 	defs := rt.ToolRegistry.ToolDefinitions()
@@ -197,8 +197,8 @@ func TestBuildRuntimeDarwinPromptExplainsSandboxTemporaryDirectory(t *testing.T)
 	if code != 0 {
 		t.Fatalf("BuildRuntime() exit code = %d, want 0; stderr = %q", code, stderr.String())
 	}
-	if !strings.Contains(rt.SystemPrompt, "literal /tmp is not writable inside the sandbox; use $TMPDIR") {
-		t.Fatalf("SystemPrompt missing macOS temporary-directory guidance:\n%s", rt.SystemPrompt)
+	if !strings.Contains(rt.SystemPrompt(), "literal /tmp is not writable inside the sandbox; use $TMPDIR") {
+		t.Fatalf("SystemPrompt missing macOS temporary-directory guidance:\n%s", rt.SystemPrompt())
 	}
 }
 
@@ -215,8 +215,8 @@ func TestBuildRuntimePromptExplainsSOCKSTCPAndSSH(t *testing.T) {
 		t.Fatalf("BuildRuntime() exit code = %d, want 0; stderr = %q", code, stderr.String())
 	}
 	for _, want := range []string{"tcp://HOST:PORT", "CARETZ_SOCKS_PROXY", "CARETZ_SSH_PROXY_COMMAND", "Git-over-SSH"} {
-		if !strings.Contains(rt.SystemPrompt, want) {
-			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt)
+		if !strings.Contains(rt.SystemPrompt(), want) {
+			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt())
 		}
 	}
 }
@@ -250,8 +250,8 @@ func TestBuildRuntimeWithCustomMemoryStore(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d; stderr = %q", code, stderr.String())
 	}
-	if !strings.Contains(rt.SystemPrompt, "<project_memory>\n- Deploys go through the release bot. (2026-12-03)\n</project_memory>") {
-		t.Fatalf("system prompt lacks the store's memory:\n%s", rt.SystemPrompt)
+	if !strings.Contains(rt.SystemPrompt(), "<project_memory>\n- Deploys go through the release bot. (2026-12-03)\n</project_memory>") {
+		t.Fatalf("system prompt lacks the store's memory:\n%s", rt.SystemPrompt())
 	}
 	if slices.Contains(rt.SandboxSettings.HiddenPaths, filepath.Join(rt.ConfigRoot, "memory")) {
 		t.Fatal("a store without files must not hide the default memory folder")
@@ -311,8 +311,8 @@ func TestBuildRuntimeWithSystemPromptSuffix(t *testing.T) {
 		t.Fatalf("SystemPromptBase = %q", rt.SystemPromptBase)
 	}
 	for _, want := range []string{"operator prompt\n\nTelegram chat guidance", "## Available Tools", "Working directory:"} {
-		if !strings.Contains(rt.SystemPrompt, want) {
-			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt)
+		if !strings.Contains(rt.SystemPrompt(), want) {
+			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt())
 		}
 	}
 }
@@ -418,22 +418,22 @@ func TestBuildRuntimeProfilePrompts(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("general BuildRuntime() code = %d, stderr = %s", code, stderr.String())
 	}
-	if !strings.Contains(general.SystemPrompt, skills.GeneralSystemPrompt) || strings.Contains(general.SystemPrompt, skills.BaseSystemPrompt) {
-		t.Fatalf("general prompt = %q", general.SystemPrompt)
+	if !strings.Contains(general.SystemPrompt(), skills.GeneralSystemPrompt) || strings.Contains(general.SystemPrompt(), skills.BaseSystemPrompt) {
+		t.Fatalf("general prompt = %q", general.SystemPrompt())
 	}
 	if !general.SandboxSettings.SessionExec {
 		t.Fatalf("general sandbox = %+v, want session execution by default", general.SandboxSettings)
 	}
-	if !strings.Contains(general.SystemPrompt, "## TL;DR") {
-		t.Fatalf("general prompt missing TL;DR guidance: %q", general.SystemPrompt)
+	if !strings.Contains(general.SystemPrompt(), "## TL;DR") {
+		t.Fatalf("general prompt missing TL;DR guidance: %q", general.SystemPrompt())
 	}
 	stderr.Reset()
 	coding, code := BuildRuntime(context.Background(), append(args, "--profile", "coding"), &stderr)
 	if code != 0 {
 		t.Fatalf("coding BuildRuntime() code = %d, stderr = %s", code, stderr.String())
 	}
-	if !strings.Contains(coding.SystemPrompt, skills.BaseSystemPrompt) {
-		t.Fatalf("coding prompt = %q", coding.SystemPrompt)
+	if !strings.Contains(coding.SystemPrompt(), skills.BaseSystemPrompt) {
+		t.Fatalf("coding prompt = %q", coding.SystemPrompt())
 	}
 	if !coding.SandboxSettings.SessionExec || len(coding.SandboxSettings.NetworkAllowlist) == 0 {
 		t.Fatalf("coding sandbox = %+v, want session execution and development network defaults", coding.SandboxSettings)
@@ -443,12 +443,12 @@ func TestBuildRuntimeProfilePrompts(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("compact BuildRuntime() code = %d, stderr = %s", code, stderr.String())
 	}
-	if !strings.Contains(compact.SystemPrompt, skills.CompactSystemPrompt) || strings.Contains(compact.SystemPrompt, skills.GeneralSystemPrompt) {
-		t.Fatalf("compact prompt = %q", compact.SystemPrompt)
+	if !strings.Contains(compact.SystemPrompt(), skills.CompactSystemPrompt) || strings.Contains(compact.SystemPrompt(), skills.GeneralSystemPrompt) {
+		t.Fatalf("compact prompt = %q", compact.SystemPrompt())
 	}
 	for _, want := range []string{"Omit unnecessary details", "## TL;DR", "main answer"} {
-		if !strings.Contains(compact.SystemPrompt, want) {
-			t.Fatalf("compact prompt missing %q: %q", want, compact.SystemPrompt)
+		if !strings.Contains(compact.SystemPrompt(), want) {
+			t.Fatalf("compact prompt missing %q: %q", want, compact.SystemPrompt())
 		}
 	}
 	if got := fmt.Sprint(toolDefinitionNamesMain(compact.ToolRegistry.ToolDefinitions())); got != "[Bash]" {
@@ -512,8 +512,8 @@ func TestBuildRuntimeWithOptionsRegistersCustomToolsBeforeSystemPrompt(t *testin
 	if !hasToolDefinitionMain(rt.ToolRegistry.ToolDefinitions(), "DeployPreview") {
 		t.Fatal("ToolRegistry missing custom tool")
 	}
-	if !strings.Contains(rt.SystemPrompt, "DeployPreview:") {
-		t.Fatalf("SystemPrompt missing custom tool:\n%s", rt.SystemPrompt)
+	if !strings.Contains(rt.SystemPrompt(), "DeployPreview:") {
+		t.Fatalf("SystemPrompt missing custom tool:\n%s", rt.SystemPrompt())
 	}
 }
 
@@ -688,11 +688,11 @@ func TestBuildRuntimeSandboxDisabledUpdatesBashPrompt(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("BuildRuntime() exit code = %d, want 0; stderr = %q", code, stderr.String())
 	}
-	if !strings.Contains(rt.SystemPrompt, "**Bash** runs without CARETZ's internal sandbox") {
-		t.Fatalf("SystemPrompt missing unsandboxed Bash wording:\n%s", rt.SystemPrompt)
+	if !strings.Contains(rt.SystemPrompt(), "**Bash** runs without CARETZ's internal sandbox") {
+		t.Fatalf("SystemPrompt missing unsandboxed Bash wording:\n%s", rt.SystemPrompt())
 	}
-	if strings.Contains(rt.SystemPrompt, "**Bash** runs in a sandbox") {
-		t.Fatalf("SystemPrompt still says Bash is sandboxed:\n%s", rt.SystemPrompt)
+	if strings.Contains(rt.SystemPrompt(), "**Bash** runs in a sandbox") {
+		t.Fatalf("SystemPrompt still says Bash is sandboxed:\n%s", rt.SystemPrompt())
 	}
 	defs := rt.ToolRegistry.ToolDefinitions()
 	if len(defs) != 1 || defs[0].Name != "Bash" {
@@ -727,12 +727,12 @@ func TestBuildRuntimeCustomSystemPromptFile(t *testing.T) {
 		"file system prompt",
 		"## Available Tools",
 	} {
-		if !strings.Contains(rt.SystemPrompt, want) {
-			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt)
+		if !strings.Contains(rt.SystemPrompt(), want) {
+			t.Fatalf("SystemPrompt missing %q:\n%s", want, rt.SystemPrompt())
 		}
 	}
-	if strings.Contains(rt.SystemPrompt, skills.BaseSystemPrompt) {
-		t.Fatalf("SystemPrompt should not include default base prompt when custom prompt file is supplied:\n%s", rt.SystemPrompt)
+	if strings.Contains(rt.SystemPrompt(), skills.BaseSystemPrompt) {
+		t.Fatalf("SystemPrompt should not include default base prompt when custom prompt file is supplied:\n%s", rt.SystemPrompt())
 	}
 }
 
@@ -786,8 +786,8 @@ func TestBuildRuntimeOpsProfile(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("ops BuildRuntime() code = %d, stderr = %s", code, stderr.String())
 	}
-	if !strings.Contains(ops.SystemPrompt, skills.OpsSystemPrompt) {
-		t.Fatalf("ops prompt = %q", ops.SystemPrompt)
+	if !strings.Contains(ops.SystemPrompt(), skills.OpsSystemPrompt) {
+		t.Fatalf("ops prompt = %q", ops.SystemPrompt())
 	}
 	if !ops.SandboxSettings.AskSandboxOff || !ops.SandboxSettings.AllowSystemBus || !ops.SandboxSettings.AllowGPU || ops.SandboxSettings.SessionExec || ops.SandboxSettings.AllowDocker || !ops.SandboxSettings.UnrestrictedNetwork {
 		t.Fatalf("ops sandbox = %+v", ops.SandboxSettings)

@@ -13,6 +13,8 @@ package memory
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 )
 
 // Scope names one memory set. Stores choose how to keep it.
@@ -29,18 +31,23 @@ type Scope struct {
 	Workspace string
 }
 
-// OwnerKind is what kind of owner a memory set inside a project has. Its
-// value is a single path element that stores may use to keep each kind
-// apart.
+// OwnerKind is what kind of owner a memory set inside a project has.
 type OwnerKind string
 
 const (
 	// OwnerBot is a peer bot.
-	OwnerBot OwnerKind = "peers"
+	OwnerBot OwnerKind = "bot"
 	// OwnerChannel is one conversation channel of an adapter, such as a
 	// Telegram chat.
-	OwnerChannel OwnerKind = "channels"
+	OwnerChannel OwnerKind = "channel"
 )
+
+// ValidName reports whether name may be a project key or an owner name: a
+// single path element, so a store can use it as a key or a folder name
+// without it reaching outside where it is placed.
+func ValidName(name string) bool {
+	return filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`)
+}
 
 // Owner names a memory set inside a project. The zero value is the
 // project's own memory.
