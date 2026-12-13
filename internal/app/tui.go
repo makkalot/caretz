@@ -49,6 +49,8 @@ type startupResources struct {
 	Skills        []string
 	Agents        []string
 	Peers         []string
+	// RestoredSandbox lists the sandbox flags a resumed session turned back on.
+	RestoredSandbox []string
 }
 
 // validateScheduleModels resolves the schedules block's model and fallback
@@ -1064,6 +1066,7 @@ func printStartupResources(resources startupResources) {
 		items []string
 	}{
 		{title: "Model rule", items: modelRule},
+		{title: "Sandbox restored from session", items: resources.RestoredSandbox},
 		{title: "Context", items: resources.Context},
 		{title: "Skills", items: resources.Skills},
 		{title: "Agents", items: resources.Agents},

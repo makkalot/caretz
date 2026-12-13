@@ -62,6 +62,23 @@ func TestSandboxReadOnlyFolder(t *testing.T) {
 		File("../docs/guide.md", story.Equals("Use tabs."))
 }
 
+func TestSandboxFoldersKeptWhenContinuing(t *testing.T) {
+	s := sandbox.Scenario(t, "a folder I shared stays shared when I continue the session")
+	s.Describe("Sandbox flags are saved with the session; typing one again on -s replaces the saved value.")
+	s.Given().
+		File("../docs/guide.md", "Use tabs.").
+		Model(story.Replies("I'll follow the guide")).
+		Model(story.RunsCommand("cat ../docs/guide.md")).
+		Model(story.Replies("The guide says to use tabs"))
+	s.When().
+		Ask("remember the style guide", "--read-root", "../docs").
+		Continue("read the style guide")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("restored sandbox flags from this session: --read-root=")).
+		Saw(story.Contains("Use tabs."))
+}
+
 func TestSandboxPassTokenByName(t *testing.T) {
 	s := sandbox.Scenario(t, "I can pass a token from my shell to caretz's commands")
 	s.Given().

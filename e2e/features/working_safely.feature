@@ -59,6 +59,25 @@ Feature: Working safely
     And what the assistant saw from the command contains "Use tabs."
     And the file "../docs/guide.md" is "Use tabs."
 
+  # Test: TestSandboxFoldersKeptWhenContinuing (e2e/sandbox_test.go)
+  Scenario: a folder I shared stays shared when I continue the session
+    Sandbox flags are saved with the session; typing one again on -s replaces the saved value.
+    Given a file "../docs/guide.md" containing:
+      """
+      Use tabs.
+      """
+    And the assistant replies "I'll follow the guide"
+    And the assistant runs:
+      """
+      cat ../docs/guide.md
+      """
+    And the assistant replies "The guide says to use tabs"
+    When I ask caretz "remember the style guide" with --read-root ../docs
+    And I continue that session with "read the style guide"
+    Then caretz finishes successfully
+    And caretz's error output contains "restored sandbox flags from this session: --read-root="
+    And what the assistant saw from the command contains "Use tabs."
+
   # Test: TestSandboxPassTokenByName (e2e/sandbox_test.go)
   Scenario: I can pass a token from my shell to caretz's commands
     Given my shell has DEPLOY_TOKEN set to "s3cret"

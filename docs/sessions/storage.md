@@ -60,14 +60,26 @@ explorers and external applications can consume the same event stream.
 .caretz/sessions/cli/7f31a221/
   events.jsonpl     # user-facing and application audit events
   context.jsonpl    # messages and tools used to rebuild model context
-  runtime.json      # model, reasoning, and profile settings restored with this session
+  runtime.json      # model, reasoning, profile, and sandbox flags restored with this session
 ```
 
 The explorer merges the two event logs into one timeline. `runtime.json` keeps
 each session on the model and runtime profile it was using, even if another
 session changes the workspace defaults. Explicit `--model`/`OPENAI_API_MODEL`
 and `--profile`/`CARETZ_PROFILE` selections still override the saved choices
-when reopening a session. Normal event writes append to both logs.
+when reopening a session.
+
+It also keeps the sandbox flags you typed: `--allow-docker`, `--allow-loopback`,
+`--unrestricted-network`, `--ask-sandbox-off`, `--session-exec`, `--read-root`,
+`--writable-root`, `--network-allow`, and `--sandbox-env-file`, with paths
+stored absolute. A flag typed again with `-s` replaces its saved value; a list
+flag such as `--read-root` replaces the saved list rather than adding to it.
+`--sandbox-env` is not saved, because `NAME=value` entries can hold secrets.
+On resume, caretz names the flags it restored: the TUI lists them under
+"Sandbox restored from session", and prompt mode prints a
+`restored sandbox flags from this session: ...` line on stderr.
+
+Normal event writes append to both logs.
 [Repair](recovery.md) is the deliberate exception.
 
 Go applications can subscribe to these events as they happen; see

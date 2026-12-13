@@ -113,7 +113,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return 1
 		}
 	}
-	if err := restoreSessionProfile(&baseFlags, selectedAdapter, flagSessionID); err != nil {
+	restoredSandbox, err := restoreSessionProfile(&baseFlags, selectedAdapter, flagSessionID)
+	if err != nil {
 		output.Errorf(stderr, "%v", err)
 		return 1
 	}
@@ -269,6 +270,15 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if !builtinTUI && !quietPrompt {
 		rt.printModelNotices(stderr)
 	}
+	// Restored sandbox flags widen what commands may do, so even quiet runs
+	// say so. The built-in TUI lists them in its startup sections instead.
+	if len(restoredSandbox) > 0 {
+		if builtinTUI {
+			rt.StartupResources.RestoredSandbox = restoredSandbox
+		} else {
+			_, _ = fmt.Fprintln(stderr, sandboxRestoreNotice(restoredSandbox))
+		}
+	}
 	logger.Info("%s", modelSummary(runtimeConfig, modelSource(rt.ExplicitModelSource, restoredSession, runtimeConfig)))
 	logger.Info("session %s adapter=%s workspace=%s", sessionID, adapterType, cwd)
 	if prompt == "" && adapterSet && adapterType != "tui" {
@@ -369,7 +379,12 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 	}
 	if !baseFlags.Incognito {
-		if err := saveSessionRuntime(sessionRuntimeFile, sessionRuntimeStateFromSettings(runtimeConfig, fileConfig.Profile)); err != nil {
+		state := sessionRuntimeStateFromSettings(runtimeConfig, fileConfig.Profile)
+		if state.Sandbox, err = sessionSandboxGrantsFromFlags(baseFlags); err != nil {
+			output.Errorf(stderr, "%v", err)
+			return 1
+		}
+		if err := saveSessionRuntime(sessionRuntimeFile, state); err != nil {
 			output.Errorf(stderr, "%v", err)
 			return 1
 		}
@@ -595,19 +610,23 @@ func waitForBackgroundSubagents(ctx context.Context, session *agent.AgentSession
 	return 0
 }
 
-func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string) error {
+// restoreSessionProfile applies the profile and sandbox flags saved with the
+// session. It returns the sandbox flags it restored, as arguments.
+func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string) ([]string, error) {
 	if flags == nil || strings.TrimSpace(sessionID) == "" || flags.Incognito {
-		return nil
+		return nil, nil
 	}
 	_, configRoot, err := flagRoots(flags)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	state, found, err := loadSessionRuntime(sessionRuntimePath(filepath.Join(configRoot, "sessions"), adapterType, sessionID))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var restored []string
 	if found {
+		restored = applySessionSandboxGrants(flags, state.Sandbox)
 		flags.resumeModel = state.ModelRef
 		if flags.resumeModel == "" {
 			flags.resumeModel = state.Model
@@ -617,7 +636,7 @@ func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string)
 		flags.Profile = state.Profile
 		flags.Changed["profile"] = true
 	}
-	return nil
+	return restored, nil
 }
 
 // applyPeerProfile selects the bot definition's profile unless --profile was
