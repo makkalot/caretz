@@ -466,12 +466,13 @@ func (r goalRoles) Judge(ctx context.Context, state goal.State, checks string, r
 	return judgeGoal(ctx, r.session, state, checks, review)
 }
 
-// goalInspectTools let the planner explore the workspace and the material
-// the goal links to. It has no Bash: with a shell it debugs instead of
-// planning, and it could change the workspace before the plan is approved.
-// Git reads history and TryCheck runs the checks it proposes. The reviewer
-// only reads files; the judge has no tools.
-var goalInspectTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "WebFetch", "WebSearch", tools.GitToolName, goalTryCheckTool}
+// goalInspectTools let the planner orient itself in the workspace and the
+// material the goal links to. It has no shell, and nothing that runs
+// commands: with one it debugs instead of planning, and it could change the
+// workspace before the plan is approved. Git reads history, and Investigate
+// hands anything that needs running or digging to an investigator. The
+// reviewer only reads files; the judge has no tools.
+var goalInspectTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "WebFetch", "WebSearch", tools.GitToolName, goalInvestigateTool}
 
 // goalChildTools is the registry a goal role runs with. Isolated gives the
 // child its own session shell instead of sharing the parent's, for a
@@ -500,7 +501,35 @@ func newGoalChild(ctx context.Context, session *agent.AgentSession, kind, label 
 		_ = child.Close()
 		return nil, err
 	}
+	announceGoalChild(ctx, child, name, label, role)
 	return child, nil
+}
+
+// announceGoalChild says which model a goal role runs on, since one goal
+// runs many roles, each on its own model.
+func announceGoalChild(ctx context.Context, child *agent.AgentSession, name, label string, role goal.RoleModel) {
+	EmitProgress(ctx, fmt.Sprintf("%s ▶ %s · model %s", name, goal.Preview(label, 80), goalChildModel(ctx, child, role)))
+}
+
+// goalChildModel names the model child runs on: the provider's model, and
+// the ref and reasoning the goal chose when they say more.
+func goalChildModel(ctx context.Context, child *agent.AgentSession, role goal.RoleModel) string {
+	model := ""
+	if provider, err := child.ModelProvider(ctx, "", ""); err == nil && provider != nil {
+		model = strings.TrimSpace(provider.GetModel())
+	}
+	switch {
+	case model == "":
+		model = role.Label()
+	case role.Model == "":
+		model += " (session model)"
+	case role.Model != model && !strings.HasSuffix(role.Model, "/"+model):
+		model = role.Model + " → " + model
+	}
+	if role.Reasoning != "" {
+		model += ", reasoning " + role.Reasoning
+	}
+	return model
 }
 
 func finishGoalChild(session, child *agent.AgentSession, name string, callErr error) (*tasks.Stats, error) {
@@ -683,6 +712,7 @@ func runGoalWorker(ctx context.Context, session *agent.AgentSession, state goal.
 		_ = child.Close()
 		return goal.Handoff{}, err
 	}
+	announceGoalChild(ctx, child, "goal-worker", task.Title, state.Models.Worker)
 	var handoff goalWorkerHandoff
 	_, callErr := child.RunStructured(ctx, goalWorkerPrompt(state, task, protected), &handoff)
 	invalid := callErr != nil && strings.Contains(callErr.Error(), "structured output invalid after")

@@ -448,6 +448,8 @@ const (
 	EntryLog       EntryKind = "log"
 	EntryFeedback  EntryKind = "feedback"
 	EntryDiscovery EntryKind = "discovery"
+	// EntryInvestigation is a planner question and an investigator's answer.
+	EntryInvestigation EntryKind = "investigation"
 )
 
 // Entry is one line of the goal journal. Prompts and views render the slice

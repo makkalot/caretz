@@ -20,10 +20,28 @@ shell line when a pipeline is essential) that passes when it exits 0. When a
 goal replans, the planner sends changes to the plan (add, revise or drop a
 task) rather than a new plan, so finished tasks can never be redone or lost.
 
-The planner plans and leaves debugging to the workers: it reads files, the web
-and git history, but has no shell and cannot edit files. See
-[Evidence is tried while planning](#evidence-is-tried-while-planning) for the
-commands it can run.
+The planner plans and leaves debugging to others: it reads files, the web and
+git history, but has no shell and cannot edit files. When it needs something
+run or dug into, such as which Python the tests use or why a command fails
+today, it asks an investigator one question:
+
+```text
+[goal-planner] ▶ Investigate: Which python do the tests run on, and is flask installed for it?
+… goal-investigator ▶ Investigate: Which python do the tests run on, and is flask installed for it? · model qwen3-coder
+[goal-investigator] ▶ Bash: python3 --version
+```
+
+An investigator runs on the worker's model with read-only tools and a shell,
+in a read-only sandbox: it can run commands in your real environment, but
+writes fail, apart from a temp directory. It reports its answer with sources
+and the commands it ran. The planner sees only that report, so its own context
+stays on planning, and each question and answer is kept in the goal, so a
+later replan doesn't ask again. Investigations count toward the goal's budget
+and have no limit of their own.
+
+Every role announces the model it runs on when it starts (`goal-planner ▶ Plan
+remaining tasks · model …`), since one goal runs the planner, investigators,
+workers, reviewer, prover and judge, often on different models.
 
 After approval, Caretz runs one task at a time and immediately runs that task's
 check:
@@ -45,10 +63,11 @@ check:
 
 A check with a typo fails before the work just like a good one, and would only
 show up once the work is finished. So the plan you approve contains evidence
-that already ran: the planner tries each check that can run now, and Caretz
-runs any it skipped and sends a broken one back with its output. These runs
-happen before you approve the plan, in the same sandbox as every other check,
-so a check that writes files does so then.
+that already ran: before Caretz accepts a plan, it runs each new evidence
+check and sends a broken one back to the planner with its output. These runs
+happen before you approve the plan, in a read-only sandbox, so nothing changes
+your workspace yet. A check that fails only because it writes files, such as
+a build into `bin/`, is left to the run before the work.
 
 The planner gets three forms of each check, and ten minutes for all of them. A
 check that needs more than five minutes is left to the run before the work,

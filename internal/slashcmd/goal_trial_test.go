@@ -11,7 +11,6 @@ import (
 	"github.com/makkalot/caretz/internal/goal"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/tools"
-	"github.com/makkalot/caretz/lib/llm"
 )
 
 // trialRegistry runs checks with run and records the commands and timeouts.
@@ -25,10 +24,6 @@ func trialRegistry(t *testing.T, run func(command string) (string, error)) (regi
 		return output, "", err
 	}}
 	return registry, commands, timeouts
-}
-
-func tryCheck(trials *goalTrials, id, shell string) (string, error) {
-	return trials.tool().Handler(context.Background(), goalToolCall(goalTryCheckTool, map[string]any{"id": id, "shell": shell}))
 }
 
 func evidencePlan(expect, shell string) goal.Proposal {
@@ -72,18 +67,71 @@ func TestGoalPlannerFixesBrokenEvidenceBeforeApproval(t *testing.T) {
 	}
 }
 
-func TestEvidenceTriedWithTryCheckIsAcceptedWithoutAnotherRun(t *testing.T) {
-	registry, commands, _ := trialRegistry(t, func(string) (string, error) { return "totals missing", errors.New("exit status 1") })
+// Evidence runs before the user approves the plan, so it must not change
+// the workspace. The planner sees a failure once and is not asked again.
+func TestEvidenceTrialsRunReadOnlyAndOnce(t *testing.T) {
+	var readOnly []bool
+	registry := &tools.Registry{WorkspaceDir: t.TempDir(), RunSandboxedOptions: func(_ context.Context, _, _ string, opts sandbox.RunOptions) (string, string, error) {
+		readOnly = append(readOnly, opts.ReadOnly)
+		return "totals missing", "", errors.New("exit status 1")
+	}}
 	trials := newGoalTrials(registry)
-	output, err := tryCheck(trials, "e1", "verify")
-	if err != nil || !strings.Contains(output, "E1 `shell: verify`: failed") || !strings.Contains(output, "totals missing") || !strings.Contains(output, "left for E1: 2") {
-		t.Fatalf("TryCheck = %q, %v", output, err)
+	plan := evidencePlan(goal.ExpectFail, "verify")
+	err := goal.ValidateTrials(context.Background(), trials, goal.State{}, plan, goal.EvidenceProposal)
+	if err == nil || !strings.Contains(err.Error(), "totals missing") {
+		t.Fatalf("first validation = %v, want the failure shown", err)
 	}
-	if err := goal.ValidateTrials(context.Background(), trials, goal.State{}, evidencePlan(goal.ExpectFail, "verify"), goal.EvidenceProposal); err != nil {
-		t.Fatalf("tried evidence rejected: %v", err)
+	if err := goal.ValidateTrials(context.Background(), trials, goal.State{}, plan, goal.EvidenceProposal); err != nil {
+		t.Fatalf("seen failure rejected again: %v", err)
+	}
+	if len(readOnly) != 1 || !readOnly[0] {
+		t.Fatalf("runs read-only = %v, want one read-only run", readOnly)
+	}
+}
+
+// A check that writes, such as a build into the workspace, fails in the
+// read-only trial for no fault of its own. The run before the first task,
+// which may write, grades it instead.
+func TestEvidenceThatOnlyNeedsWritesIsLeftToTheBaseline(t *testing.T) {
+	registry, commands, _ := trialRegistry(t, func(string) (string, error) {
+		return "mkdir: bin: Read-only file system", errors.New("exit status 1")
+	})
+	trials := newGoalTrials(registry)
+	if err := goal.ValidateTrials(context.Background(), trials, goal.State{}, evidencePlan(goal.ExpectPass, "make build"), goal.EvidenceProposal); err != nil {
+		t.Fatalf("writing evidence rejected: %v", err)
 	}
 	if len(*commands) != 1 {
-		t.Fatalf("commands = %q, want one run", *commands)
+		t.Fatalf("commands = %q", *commands)
+	}
+}
+
+func TestTrialNeededWritesOnlyForWorkspaceWrites(t *testing.T) {
+	workspace, root := t.TempDir(), t.TempDir()
+	trials := newGoalTrials(&tools.Registry{WorkspaceDir: workspace, WritableRoots: []string{root}})
+	failed := goal.CheckOutcome{Status: goal.CheckEnvBlocked}
+	denied := func(denials ...sandbox.Denial) tools.VerificationResult {
+		return tools.VerificationResult{ExitCode: 1, Denials: denials}
+	}
+	tests := []struct {
+		name    string
+		outcome goal.CheckOutcome
+		result  tools.VerificationResult
+		want    bool
+	}{
+		{"workspace write", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: workspace + "/bin/app"}), true},
+		{"writable root", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: root + "/cache"}), true},
+		{"outside the workspace", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: "/etc/hosts"}), false},
+		{"read-only mount", failed, denied(sandbox.Denial{Kind: sandbox.DenialOS, Target: "mkdir: bin: Read-only file system"}), true},
+		{"other os refusal", failed, denied(sandbox.SudoDenial), false},
+		{"network", failed, denied(sandbox.Denial{Kind: sandbox.DenialNetwork, Target: "pypi.org:443"}), false},
+		{"mixed", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: workspace + "/x"}, sandbox.Denial{Kind: sandbox.DenialNetwork, Target: "pypi.org:443"}), false},
+		{"passed", goal.CheckOutcome{Status: goal.CheckPassed}, tools.VerificationResult{Stderr: "Read-only file system"}, false},
+		{"plain failure", goal.CheckOutcome{Status: goal.CheckFailed}, tools.VerificationResult{ExitCode: 1, Stdout: "FAIL"}, false},
+	}
+	for _, test := range tests {
+		if got := trials.neededWrites(test.outcome, test.result); got != test.want {
+			t.Errorf("%s: neededWrites = %v, want %v", test.name, got, test.want)
+		}
 	}
 }
 
@@ -137,32 +185,26 @@ func TestValidateTrialsComparesWithExpectOnlyBeforeTheWork(t *testing.T) {
 	}
 }
 
-func TestTryCheckIsCappedPerIDAndOverall(t *testing.T) {
+// Each evidence ID gets a few forms over the planner's corrections, so a
+// check that keeps breaking goes to a check task instead.
+func TestEvidenceFormsAreCappedPerID(t *testing.T) {
 	registry, commands, _ := trialRegistry(t, func(string) (string, error) { return "ok", nil })
 	trials := newGoalTrials(registry)
+	ctx := context.Background()
 	for i := range goalTriesPerID {
-		if _, err := tryCheck(trials, "E1", fmt.Sprintf("verify %d", i)); err != nil {
-			t.Fatal(err)
+		if err := goal.ValidateTrials(ctx, trials, goal.State{}, evidencePlan(goal.ExpectPass, fmt.Sprintf("verify %d", i)), goal.EvidenceProposal); err != nil {
+			t.Fatalf("form %d: %v", i, err)
 		}
 	}
-	if _, err := tryCheck(trials, " e1 ", "verify more"); err == nil || !strings.Contains(err.Error(), "already tried in 3 forms") {
-		t.Fatalf("fourth form: %v", err)
-	}
 	// A form that was tried is still usable, an untried one is not.
-	ctx := context.Background()
 	if err := goal.ValidateTrials(ctx, trials, goal.State{}, evidencePlan(goal.ExpectPass, "verify 0"), goal.EvidenceProposal); err != nil {
 		t.Fatalf("tried form rejected: %v", err)
 	}
-	if err := goal.ValidateTrials(ctx, trials, goal.State{}, evidencePlan(goal.ExpectPass, "verify more"), goal.EvidenceProposal); err == nil || !strings.Contains(err.Error(), "use one you tried") {
+	if err := goal.ValidateTrials(ctx, trials, goal.State{}, evidencePlan(goal.ExpectPass, "verify more"), goal.EvidenceProposal); err == nil || !strings.Contains(err.Error(), "already tried in 3 forms") {
 		t.Fatalf("untried form over the cap: %v", err)
 	}
-	// Inventing IDs does not get around the overall cap.
-	var err error
-	for i := 0; err == nil && i < 2*goalTryCalls; i++ {
-		_, err = tryCheck(trials, fmt.Sprintf("X%d", i), fmt.Sprintf("explore %d", i))
-	}
-	if err == nil || !strings.Contains(err.Error(), "TryCheck calls of this plan are used") || len(*commands) >= goalTryCalls {
-		t.Fatalf("overall cap: %v after %d commands", err, len(*commands))
+	if len(*commands) != goalTriesPerID {
+		t.Fatalf("commands = %q", *commands)
 	}
 }
 
@@ -181,26 +223,10 @@ func TestSlowEvidenceIsLeftToTheBaseline(t *testing.T) {
 	if len(*timeouts) != 1 || (*timeouts)[0] != int(goalTrialTimeout/time.Second) {
 		t.Fatalf("timeouts = %v", *timeouts)
 	}
+	// With no planning time left, new evidence is not run at all.
 	trials.left = 0
-	output, err := tryCheck(trials, "E2", "anything")
-	if err != nil || !strings.Contains(output, "too slow to finish while planning") || len(*commands) != 1 {
-		t.Fatalf("TryCheck without time left = %q, %v, commands %q", output, err, *commands)
-	}
-}
-
-func TestTryCheckNeedsAnIDAndACheck(t *testing.T) {
-	registry, commands, _ := trialRegistry(t, func(string) (string, error) { return "", nil })
-	trials := newGoalTrials(registry)
-	for _, call := range []llm.ToolCall{
-		goalToolCall(goalTryCheckTool, map[string]any{"shell": "true"}),
-		goalToolCall(goalTryCheckTool, map[string]any{"id": "E1"}),
-	} {
-		if _, err := trials.tool().Handler(context.Background(), call); err == nil {
-			t.Errorf("TryCheck(%s) was accepted", call.Arguments)
-		}
-	}
-	if len(*commands) != 0 {
-		t.Fatalf("commands = %q", *commands)
+	if err := goal.ValidateTrials(context.Background(), trials, goal.State{}, evidencePlan(goal.ExpectPass, "anything"), goal.EvidenceProposal); err != nil || len(*commands) != 1 {
+		t.Fatalf("evidence without time left = %v, commands %q", err, *commands)
 	}
 }
 

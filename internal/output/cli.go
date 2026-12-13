@@ -1206,12 +1206,8 @@ func summarizeToolArgs(toolName, args string) string {
 			}
 		}
 		return strings.Join(parts, " ")
-	case "TryCheck":
-		command := jsonString(fields, "shell")
-		if argv, ok := fields["argv"].([]any); ok && command == "" {
-			command = strings.TrimSpace(fmt.Sprintln(argv...))
-		}
-		return jsonString(fields, "id") + " " + command
+	case "Investigate":
+		return jsonString(fields, "question")
 	default:
 		return args
 	}

@@ -305,7 +305,7 @@ func TestGoalPlannerCreatesFullPlanBeforeApproval(t *testing.T) {
 			t.Fatalf("planner can change the workspace with %s: %s", name, planner)
 		}
 	}
-	for _, name := range []string{"Read", "Git", "TryCheck"} {
+	for _, name := range []string{"Read", "Git", "Investigate"} {
 		if !strings.Contains(planner, ","+name+",") {
 			t.Fatalf("planner lacks %s: %s", name, planner)
 		}

@@ -338,6 +338,8 @@ func (s *State) apply(event eventing.GoalEvent) error {
 		if err != nil {
 			return err
 		}
+		s.noteInvestigations(data.Investigations)
+		s.TokensUsed += data.Tokens
 		s.Question, s.TamperedEvidence, s.Blocked, s.PendingEvidence = data.Question, data.Tampered, data.Blocked, data.EvidenceChange
 		s.QuestionFrom, s.QuestionTask = data.AskedBy, data.TaskID
 		if data.Failures != nil {
@@ -453,6 +455,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 // applyPlan replaces the unfinished tasks: active tasks missing from the
 // plan are superseded; done and superseded tasks stay as history.
 func (s *State) applyPlan(data PlanData) error {
+	s.noteInvestigations(data.Investigations)
 	for _, answer := range data.Defaults {
 		s.note(EntryDiscovery, "", "default answer: "+answer)
 		s.decide(DecisionDefault, "Answered a planner question with its default: "+answer)

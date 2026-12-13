@@ -850,8 +850,7 @@ func TestPlannerToolsAreSummarizedAsCommands(t *testing.T) {
 	for _, tc := range []struct{ tool, args, want string }{
 		{"Git", `{"action":"log","path":"internal/goal","limit":5}`, "log internal/goal"},
 		{"Git", `{"action":"diff","from":"main","to":"HEAD"}`, "diff main HEAD"},
-		{"TryCheck", `{"id":"E1","argv":["go","test","./..."]}`, "E1 go test ./..."},
-		{"TryCheck", `{"id":"E2","shell":"make lint | tail"}`, "E2 make lint | tail"},
+		{"Investigate", `{"question":"Which python do the tests use?"}`, "Which python do the tests use?"},
 	} {
 		if got := summarizeToolArgs(tc.tool, tc.args); got != tc.want {
 			t.Errorf("summarizeToolArgs(%s, %s) = %q, want %q", tc.tool, tc.args, got, tc.want)

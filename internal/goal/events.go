@@ -38,6 +38,8 @@ type PlanData struct {
 	// Skipped is the question an unattended goal did not stop to ask
 	// before this replan.
 	Skipped string `json:"skipped,omitempty"`
+	// Investigations are what the planner asked and learned while planning.
+	Investigations []Investigation `json:"investigations,omitempty"`
 }
 
 type PlanBody struct {
@@ -125,6 +127,10 @@ type PausedData struct {
 	Blocked []Failure `json:"blocked,omitempty"`
 	// EvidenceChange is the planner's proposal the user decides on.
 	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
+	// Tokens and Investigations are what the planner spent and learned when
+	// it asks instead of returning a plan.
+	Tokens         int64           `json:"tokens,omitempty"`
+	Investigations []Investigation `json:"investigations,omitempty"`
 }
 
 type AnsweredData struct {

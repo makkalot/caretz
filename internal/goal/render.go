@@ -13,6 +13,8 @@ const (
 	ViewLog         = 80
 	ViewFeedback    = 20
 	ViewDiscoveries = 40
+	// ViewInvestigations also caps the answers a planner prompt shows.
+	ViewInvestigations = 20
 )
 
 // RenderMarkdown renders state.md, the human-readable view of the goal.
@@ -98,7 +100,7 @@ func RenderMarkdown(state State, limits Limits, now time.Time) string {
 		title string
 		kind  EntryKind
 		limit int
-	}{{"Feedback", EntryFeedback, ViewFeedback}, {"Discoveries", EntryDiscovery, ViewDiscoveries}, {"Log", EntryLog, ViewLog}} {
+	}{{"Feedback", EntryFeedback, ViewFeedback}, {"Discoveries", EntryDiscovery, ViewDiscoveries}, {"Investigations", EntryInvestigation, ViewInvestigations}, {"Log", EntryLog, ViewLog}} {
 		fmt.Fprintf(&b, "\n# %s\n", section.title)
 		for _, line := range state.Entries(section.kind, section.limit) {
 			fmt.Fprintf(&b, "- %s\n", line)

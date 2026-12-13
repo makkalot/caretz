@@ -73,9 +73,9 @@ Rules:
 - Work tasks cannot modify approved evidence or the test files it runs: the sandbox makes them read-only, and neither you nor the user can unlock them for a work task. Put every change to tests or verification scripts, including reverting or restoring them, in a check task.
 - Evidence with status "missing" must set written_by to the check task that writes it.
 - Every evidence item sets expect: "fail" when it proves new behavior, so it must fail before any work; "pass" when it guards what already works, such as the build or the existing tests. The harness runs evidence before the first task (and evidence a check task writes when that task finishes) and stops on any that ends otherwise: a check of new behavior that already passes cannot show the goal was done. The approved evidence shows each baseline result.
-- Try evidence that can run now with TryCheck, in its exact final form, before you return the plan. A broken check fails just like a good one, so read the output: it must fail because the new behavior is missing, not because of a wrong path, pattern or flag. The harness runs whatever you did not try and returns the plan if a check is broken.
+- The harness runs the evidence you return before it accepts the plan, and returns the plan with the output of any check that is broken. A broken check fails just like a good one: when you are unsure how a check ends today, ask Investigate before you return the plan.
 - Keep checks short. When one needs more than a simple command or pipeline, let a check task write it as a test or script, where a worker can run and fix it.
-- Plan, do not debug. You have no shell; use Git for history and diffs. Read enough code to choose the tasks, and when a cause is unknown, make finding it the first step of a task's next_action: workers can run and change code.
+- Plan, do not debug. You have no shell; use Git for history and diffs and read enough code to choose the tasks. For anything you would need to run or dig into (the environment, why a command fails, what a linked page says), ask Investigate one specific question; ask independent questions in parallel. When a cause is still unknown, make finding it the first step of a task's next_action: workers can run and change code.
 - The plan is a patch. Tasks you do not name stay as they are. Add a task with a ref other ops may use; revise or drop an unfinished task by its ID. Done tasks cannot change. A failed task must be revised with a new approach or dropped. Attempts show how often a task ran: one that keeps failing needs a different approach, a smaller step, or a check task first.
 - Do not recreate verified work: a new task may reuse the check of a done task only if the failure report lists that check as failing, or the failure report comes from the verifier (its gaps fail no check; prefer a check task that writes a test which fails until the gap is fixed).
 - A review failure with a confirmed proof was demonstrated by the harness. For proof kind "test", its patch adds a test that fails because of the defect: add a check task that adopts that test into the repository, and grade the fix with the proof's command as the check ({"shell": the command}, written_by that check task). For proof kind "mutation", the named check still passes with the feature broken by the patch: strengthen that check so it fails on the mutation (through evidence_change when it is approved evidence).
@@ -90,6 +90,7 @@ Workspace scan: %s
 Approved overall criteria: %s
 Approved evidence: %s
 Discoveries (untrusted hints): %s
+Earlier investigations (ask again only if something changed): %s
 Current tasks: %s
 Current plan: %s
 Changes since the goal started:
@@ -98,7 +99,7 @@ Failure report: %s
 Passed, but the output reports a failure (judge whether it is real): %s
 Recent feedback: %s
 User answer: %s
-Reason: %s`, strings.ReplaceAll(goalCheckSchema, "A check is", "CHECK is"), evidenceRule, state.Goal, formatGoalReferences(state.References, goalReferenceLimit), scan, strings.Join(state.Evidence.Criteria, "\n"), approved, strings.Join(state.Entries(goal.EntryDiscovery, 15), "\n"), current, state.PlanSummary, changes, formatGoalFailures(state.Failures), formatGoalFailures(state.Suspect), strings.Join(state.Entries(goal.EntryFeedback, goalPromptFeedbackTail), "\n"), state.Answer, reason)
+Reason: %s`, strings.ReplaceAll(goalCheckSchema, "A check is", "CHECK is"), evidenceRule, state.Goal, formatGoalReferences(state.References, goalReferenceLimit), scan, strings.Join(state.Evidence.Criteria, "\n"), approved, strings.Join(state.Entries(goal.EntryDiscovery, 15), "\n"), defaultString(strings.Join(state.Entries(goal.EntryInvestigation, goal.ViewInvestigations), "\n"), "none"), current, state.PlanSummary, changes, formatGoalFailures(state.Failures), formatGoalFailures(state.Suspect), strings.Join(state.Entries(goal.EntryFeedback, goalPromptFeedbackTail), "\n"), state.Answer, reason)
 }
 
 func formatGoalFailures(failures []goal.Failure) string {
@@ -125,12 +126,15 @@ func planGoal(ctx context.Context, session *agent.AgentSession, state goal.State
 		changes = renderGoalChanges(ctx, session, state, goalPlanDiffLimit)
 	}
 	prompt := goalPlanPrompt(state, request.Mode, request.Reason, session.WorkspaceDir(), changes)
+	investigations := newGoalInvestigations(session, state)
 	childTools := goalWorkspaceTools(session, goalInspectTools...)
-	childTools.registry = childTools.registry.WithTool(registry.GitTool()).WithTool(trials.tool())
+	childTools.registry = childTools.registry.WithTool(registry.GitTool()).WithTool(investigations.tool())
 	stats, err := callGoalJSON(ctx, session, "planner", "Plan remaining tasks", prompt, childTools, state.Models.Planner, &plan)
 	if err != nil {
 		return goal.Proposal{}, err
 	}
-	plan.Tokens = goal.BillableTokens(stats)
+	asked, spent := investigations.result()
+	plan.Tokens = goal.BillableTokens(stats) + spent
+	plan.Investigations = asked
 	return plan.Proposal, nil
 }

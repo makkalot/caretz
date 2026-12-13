@@ -2,8 +2,8 @@ package slashcmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -11,16 +11,12 @@ import (
 	"github.com/makkalot/caretz/internal/goal"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/tools"
-	"github.com/makkalot/caretz/lib/llm"
 )
 
 const (
-	goalTryCheckTool = "TryCheck"
-	// goalTriesPerID is how many different forms of one check planning runs.
-	// Without a cap, shell checks would make TryCheck a general shell.
+	// goalTriesPerID is how many different forms of one evidence check
+	// planning runs, over all the planner's corrections.
 	goalTriesPerID = 3
-	// goalTryCalls caps TryCheck over all IDs of one planning step.
-	goalTryCalls = 15
 	// goalTrialTimeout bounds one trial and goalTrialBudget all trials of a
 	// planning step. A check that needs longer is left to the run before the
 	// first task.
@@ -29,22 +25,21 @@ const (
 	goalTrialTailSize = 6000
 )
 
-// goalTrials runs the checks a planner considers, with the sandbox and
-// grading the harness later uses, and remembers every result of one planning
-// step. The planner reaches it through TryCheck; plan validation runs the
-// evidence the planner did not try.
+// goalTrials runs the evidence of a proposed plan, with the grading the
+// harness later uses, and remembers every result of one planning step. It
+// runs in a read-only sandbox: nothing changes the workspace before the user
+// approves the plan.
 type goalTrials struct {
 	registry *tools.Registry
 
 	mu      sync.Mutex
 	left    time.Duration
-	calls   int
 	tries   map[string]int
 	results map[string]*goal.Trial
 }
 
 func newGoalTrials(registry *tools.Registry) *goalTrials {
-	return &goalTrials{registry: registry, left: goalTrialBudget, tries: map[string]int{}, results: map[string]*goal.Trial{}}
+	return &goalTrials{registry: registry.WithReadOnlyWorkspace(), left: goalTrialBudget, tries: map[string]int{}, results: map[string]*goal.Trial{}}
 }
 
 // TryEvidence implements goal.EvidenceTrier.
@@ -94,67 +89,59 @@ func (t *goalTrials) run(ctx context.Context, id string, check goal.Check) (*goa
 	if err != nil {
 		return nil, err
 	}
-	trial := &goal.Trial{Outcome: classifyGoalCheckResult(check, result), Untested: cut && result.TimedOut}
+	outcome := classifyGoalCheckResult(check, result)
+	// A check that only failed because it writes is not wrong: the run
+	// before the first task, which may write, grades it.
+	trial := &goal.Trial{Outcome: outcome, Untested: (cut && result.TimedOut) || t.neededWrites(outcome, result)}
 	trial.Outcome.Tail = goal.FailureTail(strings.TrimSpace(result.Stdout+"\n"+result.Stderr), goalTrialTailSize)
 	t.results[key] = trial
 	return trial, nil
 }
 
+// neededWrites reports whether a failing trial was refused only writes that
+// a normal run of the check may make: in the workspace or a writable root.
+func (t *goalTrials) neededWrites(outcome goal.CheckOutcome, result tools.VerificationResult) bool {
+	if outcome.Status == goal.CheckPassed {
+		return false
+	}
+	denials := relevantGoalDenials(result.Denials)
+	if len(denials) == 0 {
+		// Linux reports a write to a read-only mount only in the output.
+		return strings.Contains(result.Stdout+"\n"+result.Stderr, "Read-only file system")
+	}
+	roots := append([]string{t.registry.WorkspaceDir}, t.registry.WritableRoots...)
+	for _, denial := range denials {
+		switch {
+		case denial.Kind == sandbox.DenialFilesystem && goalWithinAny(denial.Target, roots):
+		// A refusal that names no path, such as "mkdir: bin: Read-only file
+		// system", is a write the read-only mount refused.
+		case denial.Kind == sandbox.DenialOS && strings.Contains(strings.ToLower(denial.Target), "read-only file system"):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// goalWithinAny reports whether path is under one of roots, also through a
+// root's resolved form: the sandbox reports /private/var for /var on macOS.
+func goalWithinAny(path string, roots []string) bool {
+	within := func(root string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		if within(root) {
+			return true
+		}
+		if resolved, err := filepath.EvalSymlinks(root); err == nil && within(resolved) {
+			return true
+		}
+	}
+	return false
+}
+
 func goalTrialID(id string) string { return strings.ToUpper(strings.TrimSpace(id)) }
-
-// tool is the planner's TryCheck.
-func (t *goalTrials) tool() tools.Tool {
-	return tools.Tool{Definition: llm.ToolDefinition{
-		Name: goalTryCheckTool,
-		Description: fmt.Sprintf("Run one check you plan to use, exactly as the harness will, and return its graded status and output. Use it on evidence that can run now, to see that it fails for the right reason (the new behavior is missing, not a typo or wrong path) or passes as a guard. "+
-			"It is not a shell: do not explore, build or debug with it. Each ID gets %d different forms; repeating the same check returns the same result.", goalTriesPerID),
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"id":              map[string]any{"type": "string", "description": "The evidence ID or task ref the check is for, such as E1."},
-				"argv":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The executable and its arguments."},
-				"shell":           map[string]any{"type": "string", "description": "A shell line instead of argv, only when a pipeline or redirection is essential."},
-				"timeout_seconds": map[string]any{"type": "integer", "description": "As in the check; omit for two minutes."},
-			},
-			"required":             []string{"id"},
-			"additionalProperties": false,
-		},
-	}, Handler: t.tryCheck}
-}
-
-func (t *goalTrials) tryCheck(ctx context.Context, call llm.ToolCall) (string, error) {
-	var input struct {
-		ID             string   `json:"id"`
-		Argv           []string `json:"argv"`
-		Shell          string   `json:"shell"`
-		TimeoutSeconds int      `json:"timeout_seconds"`
-	}
-	if err := json.Unmarshal([]byte(call.Arguments), &input); err != nil {
-		return "", err
-	}
-	id := goalTrialID(input.ID)
-	if id == "" {
-		return "", fmt.Errorf("id is required: the evidence ID or task ref the check is for")
-	}
-	check := goal.Check{Argv: input.Argv, Shell: input.Shell, TimeoutSeconds: input.TimeoutSeconds}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.calls >= goalTryCalls {
-		return "", fmt.Errorf("all %d TryCheck calls of this plan are used; return the plan with what you know", goalTryCalls)
-	}
-	t.calls++
-	trial, err := t.run(ctx, id, check)
-	if err != nil {
-		return "", err
-	}
-	trial.Seen = true
-	if trial.Untested {
-		return fmt.Sprintf("%s `%s`: too slow to finish while planning. You may still use it; the harness runs it before the first task.", id, check.Label()), nil
-	}
-	outcome := trial.Outcome
-	text := fmt.Sprintf("%s `%s`: %s — %s\nOther forms left for %s: %d.", id, check.Label(), outcome.Status, outcome.Reason, id, max(0, goalTriesPerID-t.tries[id]))
-	if outcome.Tail != "" {
-		text += "\nOutput:\n" + outcome.Tail
-	}
-	return text, nil
-}

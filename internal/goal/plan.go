@@ -20,8 +20,11 @@ type Proposal struct {
 	// EvidenceChange asks the user to change evidence the planner may not
 	// change itself; it replaces the plan until the user decides.
 	EvidenceChange *EvidenceChange `json:"evidence_change,omitempty"`
-	// Tokens is what the planner spent; it is charged to the budget.
+	// Tokens is what the planner and its investigators spent; it is charged
+	// to the budget.
 	Tokens int64 `json:"-"`
+	// Investigations are the questions the planner had investigated.
+	Investigations []Investigation `json:"-"`
 }
 
 // Plan operations. The harness owns task identity: "add" introduces a task
@@ -210,7 +213,7 @@ func ApplyPatch(state State, ops []PlanOp) (PatchResult, error) {
 // PlanFromProposal turns a validated proposal into the payload of a plan
 // event: it resolves questions, applies the patch and rewrites evidence.
 func PlanFromProposal(state State, proposal Proposal, mode EvidenceMode) (PlanData, error) {
-	data := PlanData{Tokens: proposal.Tokens}
+	data := PlanData{Tokens: proposal.Tokens, Investigations: proposal.Investigations}
 	if proposal.EvidenceChange != nil && mode == EvidenceLocked {
 		data.EvidenceChange = proposal.EvidenceChange
 		return data, nil

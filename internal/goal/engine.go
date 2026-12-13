@@ -374,7 +374,9 @@ func (e *Engine) planForApproval(ctx context.Context, requests []pending, reason
 	// A question with no plan to attach it to, or with --yes, waits for an
 	// answer instead of approval.
 	if data.Plan == nil && (e.state.AutoApprove || len(e.state.ActiveTaskIDs()) == 0) {
-		return e.state, e.pause(AskerPlanner, data.Question, nil, nil)
+		asked := data
+		asked.EvidenceChange = nil
+		return e.state, e.pauseForPlanner(asked, data.Question)
 	}
 	summary := "Plan question"
 	if data.Plan != nil {
@@ -851,9 +853,9 @@ func (e *Engine) replan(ctx context.Context) error {
 			if changes, _ := e.state.AutoEvidenceChanges(); e.state.Unattended && changes >= MaxAutoEvidenceChanges {
 				question += fmt.Sprintf("\nThis goal already accepted %d evidence changes without you, so it asks about this one.", changes)
 			}
-			return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: AskerPlanner, EvidenceChange: change})
+			return e.pauseForPlanner(data, question)
 		}
-		return e.pause(AskerPlanner, data.Question, nil, nil)
+		return e.pauseForPlanner(data, data.Question)
 	}
 	data.Skipped = skipped
 	if err := e.emit(EventReplanned, fmt.Sprintf("Revised plan v%d", e.state.PlanVersion+1), "", data); err != nil {
@@ -933,6 +935,12 @@ func (e *Engine) escalate(failures []Failure) error {
 // AskerHarness; a worker's question goes through pauseForWorker).
 func (e *Engine) pause(asker, question string, tampered []string, failures []Failure) error {
 	return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: asker, Tampered: tampered, Failures: failures})
+}
+
+// pauseForPlanner asks the user the planner's question, or its evidence
+// change, keeping what the planner spent and learned.
+func (e *Engine) pauseForPlanner(data PlanData, question string) error {
+	return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: AskerPlanner, EvidenceChange: data.EvidenceChange, Tokens: data.Tokens, Investigations: data.Investigations})
 }
 
 // pauseForWorker asks the user what the worker of task needs.
