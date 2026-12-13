@@ -64,6 +64,11 @@ type Runtime struct {
 type AdapterSessionOptions struct {
 	WorkspaceDir string
 	FileSender   tools.FileSender
+	// MemoryChannel gives the session the memory of this conversation
+	// channel, such as one chat, apart from the project's and other
+	// channels'; "" uses the project's. It must be a single path element,
+	// such as "telegram-42".
+	MemoryChannel string
 }
 
 type Logger = libruntime.Logger
@@ -145,8 +150,9 @@ func (r *Runtime) NewAdapterSession(adapterType, channelID string, opts AdapterS
 		return nil, fmt.Errorf("runtime is nil")
 	}
 	return r.inner.NewAdapterSession(adapterType, channelID, caretzapp.AdapterSessionOptions{
-		WorkspaceDir: opts.WorkspaceDir,
-		FileSender:   opts.FileSender,
+		WorkspaceDir:  opts.WorkspaceDir,
+		FileSender:    opts.FileSender,
+		MemoryChannel: opts.MemoryChannel,
 	})
 }
 

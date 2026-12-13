@@ -84,24 +84,29 @@ func New(opts Options) *Store {
 func (s *Store) Dir(scope memory.Scope) (string, error) {
 	dir := s.opts.Root
 	if s.opts.PerProject {
-		if !isName(scope.Project) {
+		if !memory.ValidName(scope.Project) {
 			return "", fmt.Errorf("invalid memory project key %q", scope.Project)
 		}
 		dir = filepath.Join(dir, "projects", scope.Project)
 	}
-	if scope.Bot != "" {
-		if !isName(scope.Bot) {
-			return "", fmt.Errorf("invalid bot name %q", scope.Bot)
+	if owner := scope.Owner; !owner.IsZero() {
+		folder, ok := ownerFolders[owner.Kind]
+		if !ok {
+			return "", fmt.Errorf("unknown memory owner kind %q", owner.Kind)
 		}
-		dir = filepath.Join(dir, "peers", scope.Bot)
+		if !memory.ValidName(owner.Name) {
+			return "", fmt.Errorf("invalid memory owner name %q", owner.Name)
+		}
+		dir = filepath.Join(dir, folder, owner.Name)
 	}
 	return dir, nil
 }
 
-// isName reports whether name is a single path element that stays where it
-// is joined.
-func isName(name string) bool {
-	return filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`)
+// ownerFolders is the folder, inside a memory set, that holds each kind of
+// owner's memory.
+var ownerFolders = map[memory.OwnerKind]string{
+	memory.OwnerBot:     "peers",
+	memory.OwnerChannel: "channels",
 }
 
 // Paths implements memory.Files. It returns "" for both when scope is invalid.

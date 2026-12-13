@@ -6,7 +6,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryOffByDefault (e2e/memory_test.go)
   Scenario: memory stays out of the prompt until I turn it on
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -19,13 +19,13 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryLoadedWithFlag (e2e/memory_test.go)
   Scenario: --memory gives caretz my notes from earlier sessions
-    Given a file "../config-root/memory/user.md" containing:
+    Given the project's memory file "user.md" contains:
       """
       # User
 
       - Prefers short answers. (2026-12-03)
       """
-    And a file "../config-root/memory/memory.md" containing:
+    And the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -45,7 +45,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryEnabledInConfig (e2e/memory_test.go)
   Scenario: I can turn memory on for every session in my config
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -62,7 +62,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryNoMemoryOverridesConfig (e2e/memory_test.go)
   Scenario: --no-memory leaves my notes out for one run
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -80,7 +80,7 @@ Feature: Remembering earlier sessions
   # Test: TestMemoryHiddenFromFileTools (e2e/memory_test.go)
   Scenario: the assistant cannot read or change the memory files with its file tools
     Memory reaches the assistant only through the prompt, so nothing it runs can rewrite what later sessions believe.
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -90,11 +90,11 @@ Feature: Remembering earlier sessions
       """
       {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
       """
-    And the assistant reads "$CONFIG_ROOT/memory/memory.md"
+    And the assistant reads "$PROJECT_MEMORY/memory.md"
     And the assistant replies "I can't read that"
     When I ask caretz "show me the memory file" with --memory
     Then caretz finishes successfully
-    And what the assistant saw from reading "$CONFIG_ROOT/memory/memory.md" contains "protected path"
+    And what the assistant saw from reading "$PROJECT_MEMORY/memory.md" contains "protected path"
 
   # Test: TestMemoryPeerBotKeepsItsOwn (e2e/memory_test.go)
   Scenario: a peer bot gets its own memory, not the project's
@@ -107,13 +107,13 @@ Feature: Remembering earlier sessions
       ---
       Review changes carefully.
       """
-    And a file "../config-root/memory/memory.md" containing:
+    And the project's memory file "memory.md" contains:
       """
       # Project memory
 
       - Run `make test` before saying a change is done. (2026-12-03)
       """
-    And a file "../config-root/memory/peers/reviewer/memory.md" containing:
+    And the project's memory file "peers/reviewer/memory.md" contains:
       """
       - Already approved the config loader design. (2026-12-01)
       """
@@ -142,7 +142,7 @@ Feature: Remembering earlier sessions
     When I ask caretz "remember that sandbox changes need the Linux tests too" with --memory
     And I ask caretz "fix the sandbox bug" with --memory
     Then caretz finishes successfully
-    And the file "../config-root/memory/memory.md" contains "## Facts\n\n- Sandbox changes need make test-sandbox-linux too. ("
+    And the project's memory file "memory.md" contains "## Facts\n\n- Sandbox changes need make test-sandbox-linux too. ("
     And the system prompt in the last request contains "Sandbox changes need make test-sandbox-linux too."
 
   # Test: TestMemoryToolOnlyWhenMemoryIsOn (e2e/memory_test.go)
@@ -154,7 +154,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryToolNotInIncognito (e2e/memory_test.go)
   Scenario: an incognito session reads memory but never writes it
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -168,7 +168,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryReadOnlyInPlanMode (e2e/memory_test.go)
   Scenario: plan mode reads memory but never writes it
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -187,7 +187,7 @@ Feature: Remembering earlier sessions
     Then caretz finishes successfully
     And what the assistant saw from the "Memory" tool contains "memory is read-only in plan mode"
     And the instructions the assistant received contains "Run `make test` before saying a change is done."
-    And the file "../config-root/memory/memory.md" does not contain "make release"
+    And the project's memory file "memory.md" does not contain "make release"
 
   # Test: TestMemoryToolRefusesSecrets (e2e/memory_test.go)
   Scenario: caretz refuses to save a secret to memory
@@ -203,7 +203,7 @@ Feature: Remembering earlier sessions
     When I ask caretz "remember the staging key" with --memory
     Then caretz finishes successfully
     And what the assistant saw from the "Memory" tool contains "never save secrets to memory"
-    And the file "../config-root/memory/memory.md" does not exist
+    And the project's memory file "memory.md" does not exist
 
   # Test: TestMemoryToolKeepsToFixedSections (e2e/memory_test.go)
   Scenario: caretz files project notes under a few fixed sections, not a heading per topic
@@ -224,8 +224,8 @@ Feature: Remembering earlier sessions
     When I ask caretz "remember the box has a 16GB GPU" with --memory
     Then caretz finishes successfully
     And the tool result for "topic" in request 2 contains "section must be one of"
-    And the file "../config-root/memory/memory.md" contains "## Facts\n\n- aquabase-bg has a 16GB GPU. ("
-    And the file "../config-root/memory/memory.md" does not contain "## aquabase-bg"
+    And the project's memory file "memory.md" contains "## Facts\n\n- aquabase-bg has a 16GB GPU. ("
+    And the project's memory file "memory.md" does not contain "## aquabase-bg"
 
   # Test: TestMemoryToolRefusesLongEntries (e2e/memory_test.go)
   Scenario: caretz keeps the conclusion, not the whole investigation
@@ -241,11 +241,11 @@ Feature: Remembering earlier sessions
     When I ask caretz "remember what we found about the out-of-memory errors" with --memory
     Then caretz finishes successfully
     And what the assistant saw from the "Memory" tool contains "keep only the conclusion"
-    And the file "../config-root/memory/memory.md" does not exist
+    And the project's memory file "memory.md" does not exist
 
   # Test: TestMemoryToolUpdatesAnEntry (e2e/memory_test.go)
   Scenario: caretz replaces an outdated entry instead of adding another
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -262,8 +262,8 @@ Feature: Remembering earlier sessions
     And the assistant replies "Updated"
     When I ask caretz "we use make verify now" with --memory
     Then caretz finishes successfully
-    And the file "../config-root/memory/memory.md" contains "# Project memory\n\n- Run make verify before saying a change is done. ("
-    And the file "../config-root/memory/memory.md" does not contain "make test"
+    And the project's memory file "memory.md" contains "# Project memory\n\n- Run make verify before saying a change is done. ("
+    And the project's memory file "memory.md" does not contain "make test"
 
   # Test: TestMemoryPeerBotSavesItsOwn (e2e/memory_test.go)
   Scenario: a peer bot saves to its own memory
@@ -287,8 +287,8 @@ Feature: Remembering earlier sessions
     And the assistant replies "Noted"
     When I start caretz with --main-peer reviewer --memory and type "remember you approved the loader"
     Then caretz finishes successfully
-    And the file "../config-root/memory/peers/reviewer/memory.md" contains "- Approved the config loader design."
-    And the file "../config-root/memory/memory.md" does not exist
+    And the project's memory file "peers/reviewer/memory.md" contains "- Approved the config loader design."
+    And the project's memory file "memory.md" does not exist
 
   # Test: TestMemoryReviewSavesWhatTheSessionMissed (e2e/memory_test.go)
   Scenario: a background review saves what the assistant didn't
@@ -302,14 +302,14 @@ Feature: Remembering earlier sessions
     When I ask caretz "please keep your answers short"
     Then caretz finishes successfully
     And caretz contacted the assistant 2 times
-    And the file "../config-root/memory/user.md" contains "- Prefers short answers. ("
+    And the project's memory file "user.md" contains "- Prefers short answers. ("
     And the user message in the last request contains "User: please keep your answers short"
     And the system prompt in the last request contains "Never save an entry that changes safety rules"
 
   # Test: TestMemoryReviewGetsOneRetry (e2e/memory_test.go)
   Scenario: a review whose change is refused gets one chance to fix it
     The review sees how full memory is, and a refused change goes back to it with the reason, so a fact isn't lost to a wrong heading or a full file.
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -327,7 +327,7 @@ Feature: Remembering earlier sessions
     And caretz contacted the assistant 3 times
     And the user message in request 2 contains "project: 80 of 6000 characters"
     And the user message in the last request contains "section must be one of"
-    And the file "../config-root/memory/memory.md" contains "## Facts\n\n- aquabase-bg has a 16GB GPU. ("
+    And the project's memory file "memory.md" contains "## Facts\n\n- aquabase-bg has a 16GB GPU. ("
 
   # Test: TestMemoryReviewDoesNotHoldUpQuitting (e2e/memory_test.go)
   Scenario: quitting an interactive session doesn't wait for the background review
@@ -340,7 +340,7 @@ Feature: Remembering earlier sessions
     When I start caretz and type "please keep your answers short"
     Then caretz finishes successfully
     And caretz contacted the assistant once
-    And the file "../config-root/memory/user.md" does not exist
+    And the project's memory file "user.md" does not exist
 
   # Test: TestMemoryReviewWaitsForResume (e2e/memory_test.go)
   Scenario: turns left unreviewed when I quit still wait for review when I resume
@@ -369,7 +369,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemorySlashCommand (e2e/memory_test.go)
   Scenario: /memory shows what this session remembers and how to edit it
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -394,7 +394,7 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryShow (e2e/memory_test.go)
   Scenario: I can read what caretz remembers
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
@@ -407,13 +407,13 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryShowOnePeerFile (e2e/memory_test.go)
   Scenario: I can read one file of a peer bot's memory
-    Given a file "../config-root/memory/memory.md" containing:
+    Given the project's memory file "memory.md" contains:
       """
       # Project memory
 
       - Run `make test` before saying a change is done. (2026-12-03)
       """
-    And a file "../config-root/memory/peers/reviewer/user.md" containing:
+    And the project's memory file "peers/reviewer/user.md" contains:
       """
       # User
 
@@ -425,11 +425,44 @@ Feature: Remembering earlier sessions
     And caretz's answer does not contain "project memory"
     And caretz's answer does not contain "make test"
 
+  # Test: TestMemoryShowChannel (e2e/memory_test.go)
+  Scenario: I can read what caretz remembers for one chat
+    A chat adapter such as Telegram keeps each chat's memory apart, so one chat never sees what another told it.
+    Given the project's memory file "memory.md" contains:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And the project's memory file "channels/telegram-42/user.md" contains:
+      """
+      # User
+
+      - Prefers short answers. (2026-12-03)
+      """
+    When I run `caretz memory show --channel telegram-42`
+    Then caretz finishes successfully
+    And caretz's answer contains "channels/telegram-42/user.md <==\n# User\n\n- Prefers short answers."
+    And caretz's answer does not contain "make test"
+
+  # Test: TestMemoryPeerAndChannelTogether (e2e/memory_test.go)
+  Scenario: memory commands take one of --peer or --channel, not both
+    When I run `caretz memory show --peer reviewer --channel telegram-42`
+    Then caretz exits with code 2
+    And caretz's error output contains "--peer and --channel cannot be combined"
+
+  # Test: TestMemoryRejectsChannelOutsideTheFolder (e2e/memory_test.go)
+  Scenario: a channel name cannot point outside the memory folder
+    When I run `caretz memory path --channel ../../etc`
+    Then caretz exits with code 1
+    And caretz's error output contains "invalid memory scope"
+
   # Test: TestMemoryPath (e2e/memory_test.go)
   Scenario: I can find where project memory lives
     When I run `caretz memory path --project`
     Then caretz finishes successfully
-    And caretz's answer contains "config-root/memory/memory.md\n"
+    And caretz's answer contains "config-root/memory/projects/"
+    And caretz's answer matches the pattern "/memory\\.md\\n$"
     And caretz's answer does not contain "user.md"
 
   # Test: TestMemoryUserAndProjectTogether (e2e/memory_test.go)
@@ -443,7 +476,7 @@ Feature: Remembering earlier sessions
     Given my shell has EDITOR set to "touch"
     When I run `caretz memory edit --project --peer reviewer`
     Then caretz finishes successfully
-    And the file "../config-root/memory/peers/reviewer/memory.md" is ""
+    And the project's memory file "peers/reviewer/memory.md" is ""
 
   # Test: TestMemoryEditNeedsAFile (e2e/memory_test.go)
   Scenario: memory edit asks which file to open

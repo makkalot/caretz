@@ -64,7 +64,7 @@ func TestProjectKeySharedByWorktreesAndSubfolders(t *testing.T) {
 	if !strings.Contains(want, "-caretz-") {
 		t.Fatalf("key %q should read as the project path", want)
 	}
-	if scope := Scope(wt, "reviewer"); scope.Project != want || scope.Bot != "reviewer" || scope.Workspace != wt {
+	if scope := Scope(wt, libmemory.Bot("reviewer")); scope.Project != want || scope.Owner != libmemory.Bot("reviewer") || scope.Workspace != wt {
 		t.Fatalf("scope = %+v", scope)
 	}
 }
@@ -204,7 +204,7 @@ func memoryTool(t *testing.T, store libmemory.Store, scope libmemory.Scope) func
 
 func TestReportNotesChangesSinceTheSessionStarted(t *testing.T) {
 	store := &memStore{recall: libmemory.Recall{Project: "- Use make test. (2026-12-01)"}}
-	integration, err := NewIntegration(store, libmemory.Scope{Project: "p", Bot: "reviewer"}, IntegrationOptions{})(nil)
+	integration, err := NewIntegration(store, libmemory.Scope{Project: "p", Owner: libmemory.Bot("reviewer")}, IntegrationOptions{})(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,9 +226,22 @@ func TestReportNotesChangesSinceTheSessionStarted(t *testing.T) {
 	}
 }
 
+func TestReportNamesTheChannel(t *testing.T) {
+	integration, err := NewIntegration(&memStore{}, libmemory.Scope{Project: "p", Owner: libmemory.Channel("telegram-7")}, IntegrationOptions{})(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := integration.(interface {
+		Report(context.Context) (string, error)
+	}).Report(context.Background())
+	if err != nil || !strings.HasPrefix(report, "Memory of channel telegram-7 ") {
+		t.Fatalf("report = %q, %v", report, err)
+	}
+}
+
 func TestToolSendsOpsToTheStore(t *testing.T) {
 	store := &fakeStore{}
-	scope := libmemory.Scope{Project: "p-1", Bot: "reviewer"}
+	scope := libmemory.Scope{Project: "p-1", Owner: libmemory.Bot("reviewer")}
 	call := memoryTool(t, store, scope)
 
 	out, err := call(`{"action":"add","target":"project","text":"Use make test.","section":"Facts"}`)

@@ -54,13 +54,15 @@ type Runtime struct {
 	ToolRegistry       *tools.Registry
 	SandboxSettings    sandboxRuntimeSettings
 	SystemPromptBase   string
-	SystemPrompt       string
-	Incognito          bool
-	PlanMode           bool
-	DisableTasks       bool
-	DisableCurrentDate bool
-	MemoryEnabled      bool
-	MemoryStore        libmemory.Store
+	// SystemPromptOptions is what the client's system prompt is built from.
+	// A session with memory of its own rebuilds it with that memory instead.
+	SystemPromptOptions skills.SystemPromptOptions
+	Incognito           bool
+	PlanMode            bool
+	DisableTasks        bool
+	DisableCurrentDate  bool
+	MemoryEnabled       bool
+	MemoryStore         libmemory.Store
 	// MemoryReviewOnClose has closing a session wait for the memory review
 	// and review the turns left. One-shot runs set it; the TUI and ACP close
 	// at once and leave those turns for when the session is resumed.
@@ -172,6 +174,10 @@ type runtimeCommandOptions struct {
 type AdapterSessionOptions struct {
 	WorkspaceDir string
 	FileSender   tools.FileSender
+	// MemoryChannel gives the session the memory of this conversation
+	// channel, apart from the project's and other channels'; "" uses the
+	// project's. It must be a single path element, such as "telegram-42".
+	MemoryChannel string
 }
 
 func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts AdapterSessionOptions) (*caretz.Session, error) {
@@ -200,10 +206,30 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 	if err := checkModelEndpoint(rt.FileConfig, policy, settings, rt.EndpointOverride, rt.EndpointOverrideSource); err != nil {
 		return nil, err
 	}
+	memoryChannel := strings.TrimSpace(opts.MemoryChannel)
+	if memoryChannel != "" && !libmemory.ValidName(memoryChannel) {
+		return nil, fmt.Errorf("invalid memory channel %q: must be a single path element", opts.MemoryChannel)
+	}
+	// A channel's memory belongs to the runtime's project: every chat of one
+	// deployment shares a project key and is kept apart by its channel.
+	memoryWorkspace := workspace
+	if memoryChannel != "" {
+		memoryWorkspace = rt.CWD
+	}
+	memoryScope := memory.Scope(memoryWorkspace, libmemory.Channel(memoryChannel))
+	// The client's prompt carries the project's memory; a channel with
+	// memory of its own gets the same prompt with that memory instead.
+	var systemPrompt string
+	if memoryChannel != "" {
+		promptOptions := rt.SystemPromptOptions
+		promptOptions.Memory = rt.memoryPrompt(memoryScope)
+		systemPrompt = skills.BuildSystemPromptWithOptions(promptOptions)
+	}
 	session, err := rt.Client.NewSession(channelID, caretz.SessionOptions{
 		Adapter:           adapterType,
 		WorkspaceDir:      workspace,
 		FileSender:        opts.FileSender,
+		SystemPrompt:      systemPrompt,
 		PermissionTimeout: rt.PermissionTimeout,
 		Model: &caretz.ModelOptions{
 			APIKey: settings.APIKey, BaseURL: settings.BaseURL, Model: settings.Model,
@@ -262,7 +288,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 		_ = session.Close()
 		return nil, fmt.Errorf("failed to restore schedules: %w", err)
 	}
-	if err := rt.installMemory(session.AgentSession(), workspace, ""); err != nil {
+	if err := rt.installMemory(session.AgentSession(), memoryScope); err != nil {
 		_ = session.Close()
 		return nil, err
 	}
@@ -596,7 +622,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if strings.TrimSpace(agentInstructions) != "" {
 		startupResources.Context = append(startupResources.Context, "AGENTS.md")
 	}
-	memoryPrompt, err := loadMemoryPrompt(ctx, memoryEnabled, memoryStore, memory.Scope(cwd, ""))
+	memoryPrompt, err := loadMemoryPrompt(ctx, memoryEnabled, memoryStore, memory.Scope(cwd, libmemory.Owner{}))
 	if err != nil {
 		output.Warnf(stderr, "memory could not be loaded: %v", err)
 	}
@@ -624,14 +650,15 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		startupResources.Peers = append(startupResources.Peers, configuredPeer.Name)
 	}
 
-	systemPrompt := skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
+	systemPromptOptions := skills.SystemPromptOptions{
 		BasePrompt:        customSystemPrompt,
 		Skills:            discoveredSkills,
 		CWD:               cwd,
 		AgentInstructions: agentInstructions,
 		Memory:            memoryPrompt,
 		Tools:             registry.ToolDefinitions(),
-	})
+	}
+	systemPrompt := skills.BuildSystemPromptWithOptions(systemPromptOptions)
 	logger.Info("%s", startupSummary(startupSummaryInput{
 		Profile:            fileConfig.Profile,
 		SandboxDisabled:    sandboxSettings.Disabled,
@@ -716,36 +743,36 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 
 	return &Runtime{
-		Ctx:                ctx,
-		CWD:                cwd,
-		ConfigRoot:         configRoot,
-		ProjectConfigPath:  projectConfigPath,
-		SessionsDir:        filepath.Join(configRoot, "sessions"),
-		HomeConfigPath:     homeConfigPath,
-		HomeSkillsDir:      homeSkillsDir,
-		HomeAgentsDir:      homeAgentsDir,
-		ConfigRootSupplied: configRootSupplied,
-		SkillDirs:          skillDirs,
-		AgentsDirs:         agentsDirs,
-		FileConfig:         fileConfig,
-		Settings:           runtimeConfig,
-		Logger:             logger,
-		Provider:           provider,
-		ToolRegistry:       registry,
-		SandboxSettings:    sandboxSettings,
-		SystemPromptBase:   customSystemPrompt,
-		SystemPrompt:       systemPrompt,
-		Incognito:          baseFlags.Incognito,
-		PlanMode:           baseFlags.PlanMode,
-		DisableTasks:       disableTasks,
-		DisableCurrentDate: disableCurrentDate,
-		MemoryEnabled:      memoryEnabled,
-		MemoryStore:        memoryStore,
-		LoopGuard:          loopGuard,
-		StartupResources:   startupResources,
-		Profile:            profile,
-		Client:             client,
-		PermissionTimeout:  baseFlags.PermissionTimeout,
+		Ctx:                 ctx,
+		CWD:                 cwd,
+		ConfigRoot:          configRoot,
+		ProjectConfigPath:   projectConfigPath,
+		SessionsDir:         filepath.Join(configRoot, "sessions"),
+		HomeConfigPath:      homeConfigPath,
+		HomeSkillsDir:       homeSkillsDir,
+		HomeAgentsDir:       homeAgentsDir,
+		ConfigRootSupplied:  configRootSupplied,
+		SkillDirs:           skillDirs,
+		AgentsDirs:          agentsDirs,
+		FileConfig:          fileConfig,
+		Settings:            runtimeConfig,
+		Logger:              logger,
+		Provider:            provider,
+		ToolRegistry:        registry,
+		SandboxSettings:     sandboxSettings,
+		SystemPromptBase:    customSystemPrompt,
+		SystemPromptOptions: systemPromptOptions,
+		Incognito:           baseFlags.Incognito,
+		PlanMode:            baseFlags.PlanMode,
+		DisableTasks:        disableTasks,
+		DisableCurrentDate:  disableCurrentDate,
+		MemoryEnabled:       memoryEnabled,
+		MemoryStore:         memoryStore,
+		LoopGuard:           loopGuard,
+		StartupResources:    startupResources,
+		Profile:             profile,
+		Client:              client,
+		PermissionTimeout:   baseFlags.PermissionTimeout,
 
 		NoticeWriter:           stderr,
 		RequestedSettings:      requestedSettings,
@@ -757,15 +784,16 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}, 0
 }
 
-// defaultMemoryStore keeps memory in Markdown files: one set per project
-// under ~/.config/caretz/memory, or a single set in <config-root>/memory when
-// the config root was given explicitly, since such a root already belongs to
-// one deployment.
+// defaultMemoryStore keeps memory in Markdown files, one set per project,
+// under <config-root>/memory when the config root was given explicitly and
+// under ~/.config/caretz/memory otherwise. The config root only moves the
+// folder: two workspaces never share memory because they share a config root.
 func defaultMemoryStore(homeConfigPath, configRoot string, configRootSupplied bool) *files.Store {
+	root := filepath.Join(filepath.Dir(homeConfigPath), "memory")
 	if configRootSupplied {
-		return files.New(files.Options{Root: filepath.Join(configRoot, "memory")})
+		root = filepath.Join(configRoot, "memory")
 	}
-	return files.New(files.Options{Root: filepath.Join(filepath.Dir(homeConfigPath), "memory"), PerProject: true})
+	return files.New(files.Options{Root: root, PerProject: true})
 }
 
 // loadMemoryPrompt renders scope's memory for the system prompt; "" when
@@ -777,10 +805,22 @@ func loadMemoryPrompt(ctx context.Context, enabled bool, store libmemory.Store, 
 	return memory.LoadPrompt(ctx, store, scope)
 }
 
-// memoryPrompt renders the memory of a session in workspace, for the peer
-// bot called bot or the project; failures are logged and leave it out.
-func (rt *Runtime) memoryPrompt(workspace, bot string) string {
-	prompt, err := loadMemoryPrompt(rt.Ctx, rt.MemoryEnabled, rt.MemoryStore, memory.Scope(workspace, bot))
+// botMemoryScope is the memory scope of a session in workspace for the peer
+// bot called bot or, with bot empty, for the project itself.
+func botMemoryScope(workspace, bot string) libmemory.Scope {
+	return memory.Scope(workspace, libmemory.Bot(bot))
+}
+
+// SystemPrompt is the client's system prompt, built from
+// SystemPromptOptions.
+func (rt *Runtime) SystemPrompt() string {
+	return skills.BuildSystemPromptWithOptions(rt.SystemPromptOptions)
+}
+
+// memoryPrompt renders scope's memory for a session's system prompt;
+// failures are logged and leave it out.
+func (rt *Runtime) memoryPrompt(scope libmemory.Scope) string {
+	prompt, err := loadMemoryPrompt(rt.Ctx, rt.MemoryEnabled, rt.MemoryStore, scope)
 	if err != nil {
 		rt.Logger.Warn("memory could not be loaded: %v", err)
 	}
@@ -811,11 +851,10 @@ func memoryReviewConfig(cfg config.Memory) *memory.ReviewConfig {
 	return out
 }
 
-// memoryIntegration gives a session in workspace the Memory tool and the
-// background review, writing to the peer bot's memory or, with bot empty,
-// the project's. It returns nil when memory is off, and in incognito, which
-// writes nothing to disk.
-func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory {
+// memoryIntegration gives a session the Memory tool and the background
+// review, writing to scope. It returns nil when memory is off, and in
+// incognito, which writes nothing to disk.
+func (rt *Runtime) memoryIntegration(scope libmemory.Scope) sessiontools.Factory {
 	if !rt.MemoryEnabled || rt.Incognito || rt.MemoryStore == nil {
 		return nil
 	}
@@ -823,7 +862,7 @@ func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory
 	if review != nil {
 		review.ReviewOnClose = rt.MemoryReviewOnClose
 	}
-	return memory.NewIntegration(rt.MemoryStore, memory.Scope(workspace, bot), memory.IntegrationOptions{
+	return memory.NewIntegration(rt.MemoryStore, scope, memory.IntegrationOptions{
 		Review: review,
 		Logf:   rt.Logger.Warn,
 	})
@@ -832,8 +871,8 @@ func (rt *Runtime) memoryIntegration(workspace, bot string) sessiontools.Factory
 // installMemory installs memory on session when it is on. The review's
 // models are checked first, so an unknown or blocked model fails at startup
 // instead of at the first review.
-func (rt *Runtime) installMemory(session *agent.AgentSession, workspace, bot string) error {
-	factory := rt.memoryIntegration(workspace, bot)
+func (rt *Runtime) installMemory(session *agent.AgentSession, scope libmemory.Scope) error {
+	factory := rt.memoryIntegration(scope)
 	if factory == nil {
 		return nil
 	}

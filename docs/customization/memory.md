@@ -164,20 +164,39 @@ caretz memory path
 ```
 
 `edit` opens the file in `$VISUAL` or `$EDITOR`. `show` and `path` take
-`--user` or `--project` to pick one file, and `--peer NAME` to pick a
-[peer bot's](../peers.md) memory.
+`--user` or `--project` to pick one file, `--peer NAME` to pick a
+[peer bot's](../peers.md) memory, and `--channel NAME` to pick one chat's.
 
 ## Where It Lives
 
 Memory is kept outside the workspace, in
-`~/.config/caretz/memory/projects/<project>/`. Every worktree of a git
-repository, and every folder inside it, shares the project's memory. The
-assistant's file tools and sandboxed commands can't read or change these
-folders.
+`~/.config/caretz/memory/projects/<project>/`. The assistant's file tools and
+sandboxed commands can't read or change these folders.
+
+Which project a workspace belongs to:
+
+- Inside a git repository, the project is the nearest repository's main
+  checkout. Every folder inside it, every linked worktree, and every folder
+  inside a worktree share its memory.
+- A repository nested inside another, or a submodule, is a project of its
+  own.
+- Outside git, the workspace folder is the project, and each of its subfolders
+  is a project of its own.
+- The project is found by its path, after following symbolic links. A
+  repository moved to another folder starts with empty memory; move its
+  folder along, which `caretz memory path` finds.
 
 - A peer bot keeps its own memory in a `peers/<name>/` folder of the project's,
   and doesn't see the project's files.
+- A chat adapter can give each chat its own memory, in a `channels/<name>/`
+  folder, by setting `MemoryChannel` when it opens the chat's session (see
+  `cli.AdapterSessionOptions`). That chat then sees only its own memory, not
+  the project's or other chats'.
 - With `--config-root` or `CARETZ_CONFIG_ROOT`, as a bot host uses, memory
-  lives in `<config-root>/memory/` instead.
+  lives in `<config-root>/memory/projects/<project>/` instead. A config root
+  only moves the folder: two projects that share one still keep separate
+  memory. Memory written before this change sits directly in
+  `<config-root>/memory/`; move those files into the folder that
+  `caretz memory path --config-root <root>` shows for the workspace.
 - A program built on caretz can keep memory somewhere else entirely; see
   [your own memory store](../extending-cli/memory-store.md).

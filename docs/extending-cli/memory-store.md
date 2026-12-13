@@ -58,9 +58,11 @@ credential, runs over 400 characters, or names a section other than `Facts`,
 store decides the format, the size limits, and how concurrent writers stay
 safe.
 
-- `Scope.Project` is the same for every worktree of a repository. `Scope.Bot`
-  names a [peer bot](../peers.md), whose memory must stay apart from the
-  project's.
+- `Scope.Project` is the same for every worktree of a repository.
+  `Scope.Owner` names whose memory it is inside the project: the zero value
+  for the project's own, `memory.Bot(name)` for a [peer bot](../peers.md), or
+  `memory.Channel(name)` for one chat of an adapter. Each owner's memory must
+  stay apart from the project's and from every other owner's.
 - Return an error wrapping `memory.ErrRejected` when a change can't be made as
   given: no entry or several entries match `Op.Match`, or memory would grow
   past a limit. The model sees the message and can retry, so say what to do

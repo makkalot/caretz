@@ -84,6 +84,7 @@ const ConfigRootPlaceholder = "$CONFIG_ROOT"
 // expandRuns replaces ConfigRootPlaceholder with the config root and each
 // ResumesRun placeholder with the child session ID of that agent's latest run.
 func (s *Story) expandRuns(arguments string) string {
+	arguments = strings.ReplaceAll(arguments, ProjectMemoryPlaceholder, filepath.ToSlash(s.projectMemoryDir()))
 	arguments = strings.ReplaceAll(arguments, ConfigRootPlaceholder, filepath.ToSlash(s.Env.ConfigRoot))
 	if !strings.Contains(arguments, "$RUN(") {
 		return arguments
@@ -400,9 +401,11 @@ func (s *Story) expandAll(args []string) []string {
 	return out
 }
 
-// Env sets an environment variable for every later run.
+// Env sets an environment variable for every later run. ConfigRootPlaceholder
+// in value stands for the scenario's config root.
 func (g *Given) Env(key, value string) *Given {
 	g.s.record(phaseGiven, fmt.Sprintf("my shell has %s set to %q", key, value), nil)
+	value = strings.ReplaceAll(value, ConfigRootPlaceholder, g.s.Env.ConfigRoot)
 	g.s.Env.ExtraEnv = append(g.s.Env.ExtraEnv, key+"="+value)
 	return g
 }

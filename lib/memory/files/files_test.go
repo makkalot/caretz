@@ -145,24 +145,60 @@ func TestScopesAreSeparate(t *testing.T) {
 	root := t.TempDir()
 	store := New(Options{Root: root, PerProject: true})
 	project := memory.Scope{Project: "p-1"}
-	bot := memory.Scope{Project: "p-1", Bot: "reviewer"}
+	bot := memory.Scope{Project: "p-1", Owner: memory.Bot("reviewer")}
 	if dir, _ := store.Dir(bot); dir != filepath.Join(root, "projects", "p-1", "peers", "reviewer") {
 		t.Fatalf("bot dir = %q", dir)
 	}
+	channel := memory.Scope{Project: "p-1", Owner: memory.Channel("telegram--10042")}
+	if dir, _ := store.Dir(channel); dir != filepath.Join(root, "projects", "p-1", "channels", "telegram--10042") {
+		t.Fatalf("channel dir = %q", dir)
+	}
 	apply(t, store, bot, memory.Op{Action: memory.ActionAdd, Target: memory.TargetProject, Text: "Approved the loader."})
-	recall, err := store.Recall(ctx, project)
-	if err != nil || recall.Project != "" {
-		t.Fatalf("project recall = %+v, %v; a bot's memory must stay its own", recall, err)
+	apply(t, store, channel, memory.Op{Action: memory.ActionAdd, Target: memory.TargetUser, Text: "Prefers replies in German."})
+	for _, other := range []memory.Scope{project, bot} {
+		recall, err := store.Recall(ctx, other)
+		if err != nil || recall.User != "" {
+			t.Fatalf("%+v user recall = %+v, %v; a channel's memory must stay its own", other, recall, err)
+		}
+	}
+	for _, other := range []memory.Scope{project, channel} {
+		recall, err := store.Recall(ctx, other)
+		if err != nil || recall.Project != "" {
+			t.Fatalf("%+v project recall = %+v, %v; a bot's memory must stay its own", other, recall, err)
+		}
 	}
 
-	for _, bad := range []memory.Scope{{Project: ""}, {Project: "../x"}, {Project: "p", Bot: "../../x"}, {Project: "p", Bot: "a/b"}} {
+	for _, bad := range []memory.Scope{
+		{Project: ""}, {Project: "../x"},
+		{Project: "p", Owner: memory.Bot("../../x")}, {Project: "p", Owner: memory.Bot("a/b")},
+		{Project: "p", Owner: memory.Channel("..")}, {Project: "p", Owner: memory.Channel(`a\b`)},
+		{Project: "p", Owner: memory.Owner{Kind: "../x", Name: "y"}}, {Project: "p", Owner: memory.Owner{Kind: memory.OwnerBot}},
+	} {
 		if _, err := store.Dir(bad); err == nil {
 			t.Fatalf("Dir(%+v) should be refused", bad)
 		}
 	}
+}
+
+// A config root belongs to one deployment and keeps a single project set,
+// but its bots and channels still keep their own.
+func TestSingleSetKeepsOwnersApart(t *testing.T) {
+	root := t.TempDir()
 	single := New(Options{Root: root})
 	if dir, _ := single.Dir(memory.Scope{Project: "anything"}); dir != root {
 		t.Fatalf("single-set dir = %q", dir)
+	}
+	chatA := memory.Scope{Project: "anything", Owner: memory.Channel("telegram-1")}
+	chatB := memory.Scope{Project: "anything", Owner: memory.Channel("telegram-2")}
+	if dir, _ := single.Dir(chatA); dir != filepath.Join(root, "channels", "telegram-1") {
+		t.Fatalf("channel dir = %q", dir)
+	}
+	apply(t, single, chatA, memory.Op{Action: memory.ActionAdd, Target: memory.TargetProject, Text: "Plans a trip to Lisbon."})
+	for _, other := range []memory.Scope{{Project: "anything"}, chatB} {
+		recall, err := single.Recall(ctx, other)
+		if err != nil || recall.Project != "" {
+			t.Fatalf("%+v recall = %+v, %v; one chat's memory leaked", other, recall, err)
+		}
 	}
 }
 
