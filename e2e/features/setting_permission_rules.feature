@@ -133,6 +133,28 @@ Feature: Setting permission rules
     And the file "build.log" exists
     And the tool result for "rm" in the last request contains "no one can approve it"
 
+  # Test: TestPermissionsDontAskDeniesWithoutAsking (e2e/permissions_test.go)
+  Scenario: defaultMode dontAsk denies what an ask rule would ask about
+    dontAsk only narrows: the call doesn't run, and the assistant is told why rather than that I refused.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"ask": ["Bash(rm *)"], "defaultMode": "dontAsk"}}}}
+      """
+    And a file "build.log" containing:
+      """
+      old output
+      """
+    And the assistant runs:
+      """
+      rm build.log
+      """
+    And the assistant replies "dontAsk is on, so I left the log."
+    When I ask caretz "clean up the log"
+    Then caretz finishes successfully
+    And the file "build.log" exists
+    And caretz's error output does not contain "dontAsk"
+    And the tool result for "rm" in the last request contains "defaultMode dontAsk denies anything that needs approval"
+
   # Test: TestPermissionsBareDenyRemovesATool (e2e/permissions_test.go)
   Scenario: a bare deny rule takes a tool away
     Given my caretz config is:

@@ -61,14 +61,13 @@ func (e Env) logf(format string, args ...any) {
 const MaxOutputChars = 10000
 
 const (
-	defaultTimeout       = 600 * time.Second
-	promptSubmitTimeout  = 30 * time.Second
-	maxStopContinuations = 8
+	defaultTimeout      = 600 * time.Second
+	promptSubmitTimeout = 30 * time.Second
 )
 
-// MaxStopContinuations is how many Stop blocks in a row a turn honors before
-// it ends anyway.
-func MaxStopContinuations() int { return maxStopContinuations }
+// MaxStopContinuations is how many Stop blocks in a row, with no tool call
+// between them, a turn honors before it ends anyway.
+const MaxStopContinuations = 8
 
 // caretzInfo is the caretz field of a hook's input, so a script can tell
 // which client runs it. toolName is the caretz tool name, if any.

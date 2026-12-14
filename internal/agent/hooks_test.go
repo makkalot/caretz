@@ -251,8 +251,8 @@ func TestHookAskRuleRequestsApproval(t *testing.T) {
 		if _, err := session.CallUntilStopWithPermissions(ctx, "read notes", nil); err != nil {
 			t.Fatalf("dontAsk should deny at once, not wait for an answer: %v", err)
 		}
-		if result := toolResult(t, provider.lastRequest(), "read-notes"); strings.Contains(result, "the notes") {
-			t.Fatalf("tool result = %q, want a denial", result)
+		if result := toolResult(t, provider.lastRequest(), "read-notes"); strings.Contains(result, "the notes") || !strings.Contains(result, "defaultMode dontAsk") || strings.Contains(result, "user denied") {
+			t.Fatalf("tool result = %q, want a denial naming dontAsk, not the user", result)
 		}
 	})
 }
@@ -363,7 +363,7 @@ func TestHookStopBlockContinuesUntilCap(t *testing.T) {
 	if response.Content != "done" {
 		t.Fatalf("response = %q", response.Content)
 	}
-	limit := hooks.MaxStopContinuations()
+	limit := hooks.MaxStopContinuations
 	if got := len(provider.requests); got != limit+1 {
 		t.Fatalf("LLM requests = %d, want %d (first answer plus one per honored block)", got, limit+1)
 	}
@@ -420,7 +420,7 @@ func TestHookStopCapRestartsAfterToolCalls(t *testing.T) {
 	if _, err := session.Call(context.Background(), "finish"); err != nil {
 		t.Fatal(err)
 	}
-	limit := hooks.MaxStopContinuations()
+	limit := hooks.MaxStopContinuations
 	calls := runner.calls("tests")
 	if len(calls) != limit+1 {
 		t.Fatalf("Stop hook ran %d times, want %d: one block before the tool call, then a full run of %d", len(calls), limit+1, limit)

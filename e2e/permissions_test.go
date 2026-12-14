@@ -104,6 +104,22 @@ func TestPermissionsAskRuleIsDeniedWithoutSomeoneToAsk(t *testing.T) {
 		LastRequest().ToolResult("rm", story.Contains("no one can approve it"))
 }
 
+func TestPermissionsDontAskDeniesWithoutAsking(t *testing.T) {
+	s := permissionRules.Scenario(t, "defaultMode dontAsk denies what an ask rule would ask about")
+	s.Describe("dontAsk only narrows: the call doesn't run, and the assistant is told why rather than that I refused.")
+	s.Given().
+		Config(`{"profiles": {"general": {"permissions": {"ask": ["Bash(rm *)"], "defaultMode": "dontAsk"}}}}`).
+		File("build.log", "old output\n").
+		Model(story.RunsCommand("rm build.log").ID("rm")).
+		Model(story.Replies("dontAsk is on, so I left the log."))
+	s.When().Ask("clean up the log")
+	s.Then().
+		Succeeds().
+		Exists("build.log").
+		Stderr(story.Not(story.Contains("dontAsk"))).
+		LastRequest().ToolResult("rm", story.Contains("defaultMode dontAsk denies anything that needs approval"))
+}
+
 func TestPermissionsBareDenyRemovesATool(t *testing.T) {
 	s := permissionRules.Scenario(t, "a bare deny rule takes a tool away")
 	s.Given().
