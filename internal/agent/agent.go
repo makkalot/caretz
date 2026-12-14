@@ -1304,7 +1304,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 					break
 				}
 				if !allowed && a.hooksDontAsk() {
-					err = fmt.Errorf("permission denied: %s (defaultMode dontAsk denies anything that needs approval; work without it or report what you need)", permissionErr.Target)
+					err = fmt.Errorf("permission denied: %s (%s)", permissionErr.Target, dontAskDenial)
 					break
 				}
 				if !allowed {

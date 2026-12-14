@@ -49,85 +49,102 @@ func splitTopLevel(command string, depth int, nested *[]string) []string {
 	}
 	runes := []rune(command)
 	for i := 0; i < len(runes); i++ {
-		c := runes[i]
+		// end is the last rune of the token starting at i, which is kept
+		// whole: a quoted string or a substitution, else the rune itself.
+		end := i
 		switch {
-		case c == '\\' && i+1 < len(runes):
-			current.WriteRune(c)
-			current.WriteRune(runes[i+1])
-			i++
-		case c == '\'':
-			end := lastIndex(runes, indexRune(runes, i+1, '\''))
-			current.WriteString(string(runes[i : end+1]))
-			i = end
-		case c == '"':
-			end := i + 1
-			for ; end < len(runes) && runes[end] != '"'; end++ {
-				if runes[end] == '\\' && end+1 < len(runes) {
-					end++
-					continue
-				}
-				if runes[end] == '$' && end+1 < len(runes) && runes[end+1] == '(' {
-					close := matchParen(runes, end+1)
-					splitNested(inner(runes, end+2, close))
-					end = lastIndex(runes, close)
-					continue
-				}
-				if runes[end] == '`' {
-					close := indexRune(runes, end+1, '`')
-					splitNested(inner(runes, end+1, close))
-					end = lastIndex(runes, close)
-				}
-			}
-			end = lastIndex(runes, end)
-			current.WriteString(string(runes[i : end+1]))
-			i = end
-		case c == '$' && i+1 < len(runes) && runes[i+1] == '(':
-			close := matchParen(runes, i+1)
-			splitNested(inner(runes, i+2, close))
-			close = lastIndex(runes, close)
-			current.WriteString(string(runes[i : close+1]))
-			i = close
-		case c == '`':
-			close := indexRune(runes, i+1, '`')
-			splitNested(inner(runes, i+1, close))
-			close = lastIndex(runes, close)
-			current.WriteString(string(runes[i : close+1]))
-			i = close
-		case c == '\n' || c == ';':
-			flush()
-		case c == '&':
-			if i+1 < len(runes) && runes[i+1] == '&' {
-				i++
-			} else if i > 0 && (runes[i-1] == '>' || runes[i-1] == '<') {
-				// A redirection such as 2>&1 or >&2, not a separator.
-				current.WriteRune(c)
-				continue
-			} else if i+1 < len(runes) && runes[i+1] == '>' {
-				// &> file redirects both streams.
-				current.WriteRune(c)
-				continue
-			}
-			flush()
-		case c == '|':
-			if i+1 < len(runes) && (runes[i+1] == '|' || runes[i+1] == '&') {
-				i++
-			}
-			flush()
-		case c == '(' || c == ')' || c == '{' || c == '}':
-			// Subshells and groups: their contents are commands of their own.
-			if c == '{' || c == '}' {
-				if !wordBoundary(runes, i) {
-					current.WriteRune(c)
-					continue
-				}
-			}
-			flush()
+		case runes[i] == '\\' && i+1 < len(runes):
+			end = i + 1
+		case runes[i] == '\'':
+			end = lastIndex(runes, indexRune(runes, i+1, '\''))
+		case runes[i] == '"':
+			end = doubleQuoteEnd(runes, i, splitNested)
+		case substitutionStart(runes, i):
+			end = substitutionEnd(runes, i, splitNested)
 		default:
-			current.WriteRune(c)
+			if width := separatorWidth(runes, i); width > 0 {
+				flush()
+				i += width - 1
+				continue
+			}
 		}
+		current.WriteString(string(runes[i : end+1]))
+		i = end
 	}
 	flush()
 	return parts
+}
+
+// substitutionStart reports whether a $(...) or `...` substitution starts at
+// i.
+func substitutionStart(runes []rune, i int) bool {
+	return runes[i] == '`' || runes[i] == '$' && i+1 < len(runes) && runes[i+1] == '('
+}
+
+// substitutionEnd passes the contents of the substitution starting at i to
+// splitNested and returns the index of its last rune; an unterminated one
+// runs to the end.
+func substitutionEnd(runes []rune, i int, splitNested func(string)) int {
+	if runes[i] == '`' {
+		close := indexRune(runes, i+1, '`')
+		splitNested(inner(runes, i+1, close))
+		return lastIndex(runes, close)
+	}
+	close := matchParen(runes, i+1)
+	splitNested(inner(runes, i+2, close))
+	return lastIndex(runes, close)
+}
+
+// doubleQuoteEnd returns the index of the quote closing the one at open, and
+// passes the contents of any substitution inside to splitNested, since the
+// shell runs those even within double quotes.
+func doubleQuoteEnd(runes []rune, open int, splitNested func(string)) int {
+	end := open + 1
+	for ; end < len(runes) && runes[end] != '"'; end++ {
+		switch {
+		case runes[end] == '\\' && end+1 < len(runes):
+			end++
+		case substitutionStart(runes, end):
+			end = substitutionEnd(runes, end, splitNested)
+		}
+	}
+	return lastIndex(runes, end)
+}
+
+// separatorWidth returns how many runes the command separator at i spans,
+// or 0 when there is none: \n ; & && | || |&, and the parentheses and
+// braces of subshells and groups, whose contents are commands of their own.
+func separatorWidth(runes []rune, i int) int {
+	next := func(want ...rune) bool {
+		return i+1 < len(runes) && strings.ContainsRune(string(want), runes[i+1])
+	}
+	switch runes[i] {
+	case '\n', ';', '(', ')':
+		return 1
+	case '&':
+		switch {
+		case next('&'):
+			return 2
+		case i > 0 && (runes[i-1] == '>' || runes[i-1] == '<'):
+			// A redirection such as 2>&1 or >&2, not a separator.
+			return 0
+		case next('>'):
+			// &> file redirects both streams.
+			return 0
+		}
+		return 1
+	case '|':
+		if next('|', '&') {
+			return 2
+		}
+		return 1
+	case '{', '}':
+		// Only a brace standing alone; ${VAR} and a{b,c} are words.
+		if wordBoundary(runes, i) {
+			return 1
+		}
+	}
+	return 0
 }
 
 // splitFlat splits command in one linear pass on every separator and

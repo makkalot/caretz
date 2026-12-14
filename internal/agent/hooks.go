@@ -144,6 +144,9 @@ func (a *AgentSession) AddAgentHooks(path string, agentHooks json.RawMessage) {
 	}
 }
 
+// dontAskDenial tells the model why a call that needed approval didn't run.
+const dontAskDenial = "defaultMode dontAsk denies anything that needs approval; work without it or report what you need"
+
 // hooksDontAsk reports whether the session's settings set defaultMode
 // dontAsk.
 func (a *AgentLoop) hooksDontAsk() bool {
@@ -241,6 +244,9 @@ func (a *AgentLoop) preToolUse(ctx context.Context, tc llm.ToolCall) (llm.ToolCa
 		reason := result.Reason
 		if reason == "" {
 			reason = "a PreToolUse hook asks for approval"
+		}
+		if a.hooksDontAsk() {
+			return tc, result.AdditionalContext, fmt.Errorf("not run: %s; %s", reason, dontAskDenial)
 		}
 		denial := &tools.PermissionError{Capability: PermissionCapabilityRule, Target: target, Reason: reason, Command: hookCommand(tc)}
 		allowed, err := tools.RequestPermission(ctx, tc, denial)
@@ -352,7 +358,7 @@ func (s *stopState) progressed() { s.inARow = 0 }
 // the turn going, returns the user note with its reason. Summaries never fire
 // Stop hooks.
 func (a *AgentLoop) stopHookFeedback(ctx context.Context, summary bool, answer string, state *stopState) (llm.Message, bool) {
-	if summary || state.inARow >= hooks.MaxStopContinuations() {
+	if summary || state.inARow >= hooks.MaxStopContinuations {
 		return llm.Message{}, false
 	}
 	block, reason := a.stopHook(ctx, answer, state.active)
