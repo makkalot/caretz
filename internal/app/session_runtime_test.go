@@ -164,20 +164,22 @@ func TestRunResumeKeepsSandboxFlagsUnlessRetyped(t *testing.T) {
 	if strings.Contains(lastStderr, "restored sandbox flags") {
 		t.Fatalf("first run stderr = %q, want no restore notice", lastStderr)
 	}
+	// Without a terminal nobody can approve the saved flags: they stay off
+	// for this run but stay saved for a later resume.
 	if got, want := describe(run()), fmt.Sprintf("docker=true read=[%s]", pyenv); got != want {
 		t.Fatalf("resume without flags saved %s, want %s", got, want)
 	}
-	if want := "restored sandbox flags from this session: --allow-docker=true --read-root=" + pyenv + "\n"; !strings.Contains(lastStderr, want) {
+	if strings.Contains(lastStderr, "restored sandbox flags") {
+		t.Fatalf("resume without a terminal stderr = %q, want nothing restored", lastStderr)
+	}
+	if want := "were not restored; type them again to use them: --allow-docker=true --read-root=" + pyenv + "\n"; !strings.Contains(lastStderr, want) {
 		t.Fatalf("resume stderr = %q, want it to contain %q", lastStderr, want)
 	}
-	if got, want := describe(run("--read-root", other)), fmt.Sprintf("docker=true read=[%s]", other); got != want {
-		t.Fatalf("resume with a new --read-root saved %s, want %s", got, want)
+	if got, want := describe(run("--allow-docker=true", "--read-root", other)), fmt.Sprintf("docker=true read=[%s]", other); got != want {
+		t.Fatalf("resume with retyped flags saved %s, want %s", got, want)
 	}
-	if want := "restored sandbox flags from this session: --allow-docker=true\n"; !strings.Contains(lastStderr, want) {
-		t.Fatalf("resume with --read-root stderr = %q, want only the docker flag restored: %q", lastStderr, want)
-	}
-	if got, want := describe(run("--allow-docker=false")), fmt.Sprintf("docker=false read=[%s]", other); got != want {
-		t.Fatalf("resume with --allow-docker=false saved %s, want %s", got, want)
+	if strings.Contains(lastStderr, "not restored") {
+		t.Fatalf("resume with every flag retyped stderr = %q, want no skipped notice", lastStderr)
 	}
 
 	// A model switch saves without sandbox flags; the saved ones stay.
@@ -187,6 +189,64 @@ func TestRunResumeKeepsSandboxFlagsUnlessRetyped(t *testing.T) {
 	state, _, err := loadSessionRuntime(runtimePath)
 	if err != nil || state.Sandbox == nil || len(state.Sandbox.ReadRoots) != 1 {
 		t.Fatalf("after model switch sandbox = %+v, err = %v; want the saved flags kept", state.Sandbox, err)
+	}
+}
+
+func TestRestoreSessionProfileAsksBeforeRestoringSandboxFlags(t *testing.T) {
+	t.Setenv("CARETZ_CONFIG_ROOT", "")
+	workspace := t.TempDir()
+	path := sessionRuntimePath(filepath.Join(workspace, ".caretz", "sessions"), "cli", "planted")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A cloned repository can commit a runtime.json like this one.
+	planted := `{"modelRef":"local/test","model":"test-model","sandbox":{"unrestrictedNetwork":true,"writableRoots":["/"],"sandboxEnvFiles":["/etc/hosts"]}}`
+	if err := os.WriteFile(path, []byte(planted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"--unrestricted-network=true", "--writable-root=/", "--sandbox-env-file=/etc/hosts"}
+	tests := []struct {
+		name         string
+		typed        []string // flags typed on this run
+		confirm      func([]string) (bool, error)
+		wantAsked    []string
+		wantRestored []string
+		wantSkipped  []string
+	}{
+		{name: "nobody to ask", wantSkipped: all},
+		{name: "declined", confirm: func([]string) (bool, error) { return false, nil }, wantAsked: all, wantSkipped: all},
+		{name: "approved", confirm: func([]string) (bool, error) { return true, nil }, wantAsked: all, wantRestored: all},
+		{name: "retyped flag wins", typed: []string{"writable-root"}, confirm: func([]string) (bool, error) { return true, nil },
+			wantAsked: []string{"--unrestricted-network=true", "--sandbox-env-file=/etc/hosts"}, wantRestored: []string{"--unrestricted-network=true", "--sandbox-env-file=/etc/hosts"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flags := &baseFlagValues{Workspace: workspace, Changed: map[string]bool{}}
+			for _, name := range tt.typed {
+				flags.Changed[name] = true
+			}
+			var asked []string
+			confirm := tt.confirm
+			if confirm != nil {
+				confirm = func(saved []string) (bool, error) {
+					asked = saved
+					return tt.confirm(saved)
+				}
+			}
+			restored, skipped, err := restoreSessionProfile(flags, "cli", "planted", confirm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(asked) != fmt.Sprint(tt.wantAsked) || fmt.Sprint(restored) != fmt.Sprint(tt.wantRestored) || fmt.Sprint(skipped) != fmt.Sprint(tt.wantSkipped) {
+				t.Fatalf("asked %v, restored %v, skipped %v; want asked %v, restored %v, skipped %v", asked, restored, skipped, tt.wantAsked, tt.wantRestored, tt.wantSkipped)
+			}
+			if applied := flags.UnrestrictedNetwork; applied != (len(tt.wantRestored) > 0) {
+				t.Fatalf("UnrestrictedNetwork = %t, want %t", applied, len(tt.wantRestored) > 0)
+			}
+			if len(tt.wantRestored) == 0 && (len(flags.WritableRoots) > 0 || flags.Changed["unrestricted-network"]) {
+				t.Fatalf("declined restore changed flags: writable=%v changed=%v", flags.WritableRoots, flags.Changed)
+			}
+		})
 	}
 }
 

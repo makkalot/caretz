@@ -75,9 +75,12 @@ It also keeps the sandbox flags you typed: `--allow-docker`, `--allow-loopback`,
 stored absolute. A flag typed again with `-s` replaces its saved value; a list
 flag such as `--read-root` replaces the saved list rather than adding to it.
 `--sandbox-env` is not saved, because `NAME=value` entries can hold secrets.
-On resume, caretz names the flags it restored: the TUI lists them under
-"Sandbox restored from session", and prompt mode prints a
-`restored sandbox flags from this session: ...` line on stderr.
+`runtime.json` usually sits in the workspace, where a cloned repository could
+plant one, so on resume caretz shows the saved flags and asks before turning
+them back on. The TUI then lists them under "Sandbox restored from session",
+and prompt mode prints a `restored sandbox flags from this session: ...` line
+on stderr. Without a terminal nobody can approve, so the saved flags stay off
+for that run and caretz prints them for you to type again; they stay saved.
 
 Normal event writes append to both logs.
 [Repair](recovery.md) is the deliberate exception.

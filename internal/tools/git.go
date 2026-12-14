@@ -29,6 +29,10 @@ var gitRevisionPattern = regexp.MustCompile(`^[A-Za-z0-9_@][A-Za-z0-9_./@{}~^+-]
 
 var gitCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
+// IsCommitID reports whether s is a full SHA-1 or SHA-256 commit ID, the form
+// git rev-parse prints.
+func IsCommitID(s string) bool { return gitCommitPattern.MatchString(s) }
+
 // gitDiffFlags keep git from running programs the repository configures.
 var gitDiffFlags = []string{"--no-ext-diff", "--no-textconv"}
 
@@ -196,7 +200,7 @@ func (g gitReader) commit(ctx context.Context, field, revision string) (string, 
 		return "", fmt.Errorf("%s %q is not a commit here: %w", field, revision, err)
 	}
 	commit := strings.TrimSpace(output)
-	if !gitCommitPattern.MatchString(commit) {
+	if !IsCommitID(commit) {
 		return "", fmt.Errorf("%s %q did not resolve to a commit", field, revision)
 	}
 	return commit, nil

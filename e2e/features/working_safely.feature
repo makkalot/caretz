@@ -60,8 +60,27 @@ Feature: Working safely
     And the file "../docs/guide.md" is "Use tabs."
 
   # Test: TestSandboxFoldersKeptWhenContinuing (e2e/sandbox_test.go)
-  Scenario: a folder I shared stays shared when I continue the session
-    Sandbox flags are saved with the session; typing one again on -s replaces the saved value.
+  Scenario: a folder I shared is not shared again until I approve it
+    Sandbox flags are saved with the session, but a cloned repository can plant a saved session, so -s asks before restoring them. Without a terminal nobody can approve, so they stay off and caretz lists them to type again.
+    Given a file "../docs/guide.md" containing:
+      """
+      Use tabs.
+      """
+    And the assistant replies "I'll follow the guide"
+    And the assistant runs:
+      """
+      cat ../docs/guide.md
+      """
+    And the assistant replies "The guide is out of reach"
+    When I ask caretz "remember the style guide" with --read-root ../docs
+    And I continue that session with "read the style guide"
+    Then caretz finishes successfully
+    And caretz's error output contains "were not restored; type them again to use them: --read-root="
+    And caretz's error output does not contain "restored sandbox flags from this session"
+    And what the assistant saw from the command does not contain "Use tabs."
+
+  # Test: TestSandboxFoldersSharedAgainWhenRetyped (e2e/sandbox_test.go)
+  Scenario: a folder I share again when I continue is shared
     Given a file "../docs/guide.md" containing:
       """
       Use tabs.
@@ -73,9 +92,9 @@ Feature: Working safely
       """
     And the assistant replies "The guide says to use tabs"
     When I ask caretz "remember the style guide" with --read-root ../docs
-    And I continue that session with "read the style guide"
+    And I continue that session with "read the style guide" with --read-root ../docs
     Then caretz finishes successfully
-    And caretz's error output contains "restored sandbox flags from this session: --read-root="
+    And caretz's error output does not contain "not restored"
     And what the assistant saw from the command contains "Use tabs."
 
   # Test: TestSandboxPassTokenByName (e2e/sandbox_test.go)

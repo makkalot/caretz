@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/makkalot/caretz/internal/agent"
@@ -31,8 +30,6 @@ const (
 	// .gitignore already leaves out is not named.
 	goalProofAdd = "if " + goalGit + " check-ignore -q .caretz; then " + goalGit + " add -A -- .; else " + goalGit + " add -A " + goalProofPathspec + "; fi"
 )
-
-var goalCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // goalProverTools work in the prover's worktree, never the workspace.
 var goalProverTools = []string{"Read", "Grep", "Find", "Ls", "Edit", "Write", "Bash"}
@@ -118,7 +115,7 @@ git -C %[2]s rev-parse --absolute-git-dir`, shellQuote(base), shellQuote(w.dir),
 		return nil, err
 	}
 	w.snapshot, w.gitDir, _ = strings.Cut(strings.TrimSpace(out), "\n")
-	if !goalCommitPattern.MatchString(w.snapshot) {
+	if !tools.IsCommitID(w.snapshot) {
 		w.remove(context.WithoutCancel(ctx))
 		return nil, fmt.Errorf("snapshot commit is %q, not a commit ID", goal.Preview(w.snapshot, 80))
 	}

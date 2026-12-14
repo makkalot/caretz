@@ -3,11 +3,15 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/makkalot/caretz/internal/ansi"
 	"github.com/makkalot/caretz/internal/config"
+	"github.com/makkalot/caretz/internal/output"
 )
 
 const sessionRuntimeFilename = "runtime.json"
@@ -172,6 +176,42 @@ func sandboxRestoreNotice(restored []string) string {
 		return ""
 	}
 	return "restored sandbox flags from this session: " + strings.Join(restored, " ")
+}
+
+// sandboxSkippedNotice tells the user which saved sandbox flags were left
+// off, or returns "" when none were.
+func sandboxSkippedNotice(skipped []string) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	return "sandbox flags saved with this session were not restored; type them again to use them: " + strings.Join(skipped, " ")
+}
+
+// terminalSandboxRestoreConfirm asks on the terminal whether to restore the
+// sandbox flags saved with a session. Escape, Ctrl-C and "Skip" keep them off.
+func terminalSandboxRestoreConfirm(in io.Reader, out io.Writer) func([]string) (bool, error) {
+	return func(saved []string) (bool, error) {
+		terminal := ansi.NewTerminal(in, out)
+		restore, err := terminal.BeginInput()
+		if err != nil {
+			return false, err
+		}
+		defer restore()
+		w := terminal.Writer()
+		style := output.NewStyle(w)
+		_, _ = fmt.Fprintf(w, "\n%s\n", style.Bold(style.Warning("Restore the sandbox flags saved with this session?")))
+		for _, flag := range saved {
+			_, _ = fmt.Fprintf(w, "  %s\n", flag)
+		}
+		_, _ = fmt.Fprintf(w, "  %s\n", style.Muted("Only restore flags you typed yourself; a cloned repository can plant saved sessions."))
+		choices := []buttonChoice{{label: "Restore", key: 'y', danger: true}, {label: "Skip", key: 'n'}}
+		choice, err := readButtonChoice(terminal, choices, 1, time.Time{}, "", nil)
+		if err != nil {
+			return false, err
+		}
+		_, _ = fmt.Fprintln(w)
+		return choice == 0, nil
+	}
 }
 
 func sessionRuntimePath(sessionsDir, adapterType, sessionID string) string {

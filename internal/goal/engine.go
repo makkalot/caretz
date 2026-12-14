@@ -167,67 +167,11 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 	}
 	switch in := in.(type) {
 	case Approve:
-		if !found || state.Stage != AwaitingApproval {
-			return state, fmt.Errorf("goal is not awaiting_approval; use /goal:status")
-		}
-		if state.Question != "" {
-			return state, fmt.Errorf("answer the pending goal question before approval")
-		}
-		if err := e.emit(EventApproved, "Goal plan approved", "", ApprovedData{Models: in.Models, Unattended: in.Auto}); err != nil {
-			return e.state, err
-		}
-		return e.run(ctx)
+		return e.approve(ctx, state, found, in)
 	case Revise:
-		if !found {
-			return state, ErrNoGoal
-		}
-		switch in.Edit.Target {
-		case EditPlan:
-			if state.Stage != AwaitingApproval {
-				return state, fmt.Errorf("goal is not awaiting_approval; use /goal:status")
-			}
-			e.notify(ctx, "goal plan revision started")
-			return e.planForApproval(ctx, []pending{{EventEditRequested, "Plan edit requested", "", EditData{Edit: in.Edit, Models: in.Models}}}, "user requested changes: "+in.Edit.Text)
-		case EditEvidence:
-			if !Allowed(EventEditRequested, state.Stage) {
-				return state, fmt.Errorf("cancel the active turn before revising goal evidence")
-			}
-			e.notify(ctx, "goal evidence revision started")
-			return e.planForApproval(ctx, []pending{{EventEditRequested, "Evidence edit requested", "", EditData{Edit: in.Edit, Models: in.Models}}}, "evidence change requested: "+in.Edit.Text)
-		}
-		return state, fmt.Errorf("unknown edit target %q", in.Edit.Target)
+		return e.revise(ctx, state, found, in)
 	case Answer:
-		if !found || (state.Stage != AwaitingInput && state.Stage != AwaitingApproval) || state.Question == "" {
-			return state, fmt.Errorf("goal is not awaiting an answer; use /goal:status")
-		}
-		if in.Defer && len(state.TamperedEvidence) > 0 {
-			return state, fmt.Errorf("changed evidence needs the user's own /goal:answer")
-		}
-		if state.PendingEvidence != nil {
-			return e.decideEvidence(ctx, state, in)
-		}
-		data := AnsweredData{Answer: in.Text}
-		if len(state.TamperedEvidence) > 0 {
-			// The user reviewed the changed evidence; accept it as the new baseline.
-			data.Accepted = Freeze(e.Exec, state, true)
-		}
-		answered := pending{EventAnswered, "User answered", "", data}
-		next, err := e.preview(answered)
-		if err != nil {
-			return state, err
-		}
-		if next.Stage == Planning && !in.Defer {
-			return e.planThenRun(ctx, []pending{answered}, "plan after user answer")
-		}
-		// A background answer that needs a new plan is only recorded: the
-		// planner runs when the user resumes, not inside the model's turn.
-		if err := e.emit(answered.Type, answered.Summary, "", answered.Data); err != nil {
-			return e.state, err
-		}
-		if in.Defer {
-			return e.state, nil
-		}
-		return e.run(ctx)
+		return e.answer(ctx, state, found, in)
 	case Resume:
 		if found && state.AnswerAwaitsPlan() {
 			return e.planThenRun(ctx, nil, "plan after user answer")
@@ -237,27 +181,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		}
 		return e.run(ctx)
 	case Retry:
-		if !found {
-			return state, ErrNoGoal
-		}
-		if !Allowed(EventRetryRequested, state.Stage) {
-			return state, fmt.Errorf("cancel the active turn before retrying the goal")
-		}
-		if in.Auto && in.Attended {
-			return state, fmt.Errorf("choose --auto or --no-auto, not both")
-		}
-		reason := "user requested retry"
-		if exit := strings.TrimSpace(state.ExitReason); exit != "" {
-			reason += " after: " + exit
-		} else if question := strings.TrimSpace(state.Question); question != "" {
-			reason += " while paused on: " + Preview(question, 300)
-		}
-		feedback := strings.TrimSpace(in.Reason)
-		if feedback != "" {
-			reason += "; user feedback: " + feedback
-		}
-		e.notify(ctx, "goal retry planning started")
-		return e.planThenRun(ctx, []pending{{EventRetryRequested, "Retry requested", "", RetryData{Reason: reason, Feedback: feedback, Models: in.Models, Attended: in.Attended, Unattended: in.Auto}}}, reason)
+		return e.retry(ctx, state, found, in)
 	case Stop:
 		if !found {
 			return state, ErrNoGoal
@@ -271,6 +195,98 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		return e.end(EventStopped, "stopped by user")
 	}
 	return state, fmt.Errorf("unknown goal input %T", in)
+}
+
+func (e *Engine) approve(ctx context.Context, state State, found bool, in Approve) (State, error) {
+	if !found || state.Stage != AwaitingApproval {
+		return state, fmt.Errorf("goal is not awaiting_approval; use /goal:status")
+	}
+	if state.Question != "" {
+		return state, fmt.Errorf("answer the pending goal question before approval")
+	}
+	if err := e.emit(EventApproved, "Goal plan approved", "", ApprovedData{Models: in.Models, Unattended: in.Auto}); err != nil {
+		return e.state, err
+	}
+	return e.run(ctx)
+}
+
+func (e *Engine) revise(ctx context.Context, state State, found bool, in Revise) (State, error) {
+	if !found {
+		return state, ErrNoGoal
+	}
+	switch in.Edit.Target {
+	case EditPlan:
+		if state.Stage != AwaitingApproval {
+			return state, fmt.Errorf("goal is not awaiting_approval; use /goal:status")
+		}
+		e.notify(ctx, "goal plan revision started")
+		return e.planForApproval(ctx, []pending{{EventEditRequested, "Plan edit requested", "", EditData{Edit: in.Edit, Models: in.Models}}}, "user requested changes: "+in.Edit.Text)
+	case EditEvidence:
+		if !Allowed(EventEditRequested, state.Stage) {
+			return state, fmt.Errorf("cancel the active turn before revising goal evidence")
+		}
+		e.notify(ctx, "goal evidence revision started")
+		return e.planForApproval(ctx, []pending{{EventEditRequested, "Evidence edit requested", "", EditData{Edit: in.Edit, Models: in.Models}}}, "evidence change requested: "+in.Edit.Text)
+	}
+	return state, fmt.Errorf("unknown edit target %q", in.Edit.Target)
+}
+
+func (e *Engine) answer(ctx context.Context, state State, found bool, in Answer) (State, error) {
+	if !found || (state.Stage != AwaitingInput && state.Stage != AwaitingApproval) || state.Question == "" {
+		return state, fmt.Errorf("goal is not awaiting an answer; use /goal:status")
+	}
+	if in.Defer && len(state.TamperedEvidence) > 0 {
+		return state, fmt.Errorf("changed evidence needs the user's own /goal:answer")
+	}
+	if state.PendingEvidence != nil {
+		return e.decideEvidence(ctx, state, in)
+	}
+	data := AnsweredData{Answer: in.Text}
+	if len(state.TamperedEvidence) > 0 {
+		// The user reviewed the changed evidence; accept it as the new baseline.
+		data.Accepted = Freeze(e.Exec, state, true)
+	}
+	answered := pending{EventAnswered, "User answered", "", data}
+	next, err := e.preview(answered)
+	if err != nil {
+		return state, err
+	}
+	if next.Stage == Planning && !in.Defer {
+		return e.planThenRun(ctx, []pending{answered}, "plan after user answer")
+	}
+	// A background answer that needs a new plan is only recorded: the
+	// planner runs when the user resumes, not inside the model's turn.
+	if err := e.emit(answered.Type, answered.Summary, "", answered.Data); err != nil {
+		return e.state, err
+	}
+	if in.Defer {
+		return e.state, nil
+	}
+	return e.run(ctx)
+}
+
+func (e *Engine) retry(ctx context.Context, state State, found bool, in Retry) (State, error) {
+	if !found {
+		return state, ErrNoGoal
+	}
+	if !Allowed(EventRetryRequested, state.Stage) {
+		return state, fmt.Errorf("cancel the active turn before retrying the goal")
+	}
+	if in.Auto && in.Attended {
+		return state, fmt.Errorf("choose --auto or --no-auto, not both")
+	}
+	reason := "user requested retry"
+	if exit := strings.TrimSpace(state.ExitReason); exit != "" {
+		reason += " after: " + exit
+	} else if question := strings.TrimSpace(state.Question); question != "" {
+		reason += " while paused on: " + Preview(question, 300)
+	}
+	feedback := strings.TrimSpace(in.Reason)
+	if feedback != "" {
+		reason += "; user feedback: " + feedback
+	}
+	e.notify(ctx, "goal retry planning started")
+	return e.planThenRun(ctx, []pending{{EventRetryRequested, "Retry requested", "", RetryData{Reason: reason, Feedback: feedback, Models: in.Models, Attended: in.Attended, Unattended: in.Auto}}}, reason)
 }
 
 func resumeError(state State, found bool) error {
@@ -565,6 +581,13 @@ func (e *Engine) checkTask(ctx context.Context, index int) error {
 		}
 	}
 	data.Outcome, data.Ran = outcome, true
+	return e.settleCheck(ctx, index, data)
+}
+
+// settleCheck records a task check that ran and decides what follows it:
+// done, another attempt, a failed task, or a pause for blocked access.
+func (e *Engine) settleCheck(ctx context.Context, index int, data TaskCheckedData) error {
+	task, outcome := e.state.Tasks[index], data.Outcome
 	switch outcome.Status {
 	case CheckPassed:
 		data.Status = TaskDone

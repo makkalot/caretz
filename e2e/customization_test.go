@@ -272,6 +272,20 @@ func TestCustomizationCoordinatorDirectChangeFails(t *testing.T) {
 		File("notes.txt", story.Equals("draft"))
 }
 
+func TestCustomizationCoordinatorModeCannotBeSwitched(t *testing.T) {
+	s := customization.Scenario(t, "a coordinating session stays read-only when my editor asks for build mode")
+	s.Describe("The profile's main block fixes the session's mode, so only its subagents can change files.")
+	s.Given().
+		Config(coordinatorConfig).
+		File("notes.txt", "draft").
+		Model(story.RunsCommand("echo rewritten > notes.txt")).
+		Model(story.Replies("I can't change files myself"))
+	s.When().AskFromEditorInMode("build", "rewrite my notes")
+	s.Then().
+		EditorRefused(story.Contains("the profile's main block sets this session's mode")).
+		File("notes.txt", story.Equals("draft"))
+}
+
 func TestCustomizationPlanFlagKeepsCoordinatorSubagentsReadOnly(t *testing.T) {
 	s := customization.Scenario(t, "with --plan, the subagents of a coordinating session can't change files either")
 	s.Given().

@@ -329,6 +329,37 @@ Feature: Teaching caretz my project
     Then caretz finishes successfully
     And the file "notes.txt" is "draft"
 
+  # Test: TestCustomizationCoordinatorModeCannotBeSwitched (e2e/customization_test.go)
+  Scenario: a coordinating session stays read-only when my editor asks for build mode
+    The profile's main block fixes the session's mode, so only its subagents can change files.
+    Given my caretz config is:
+      """
+      {
+        "profile": "coordinator",
+        "profiles": {
+          "coordinator": {
+            "main": {
+              "plan": true,
+              "disabledTools": ["Edit", "Write", "SendFile"],
+              "systemPrompt": "You coordinate the team and delegate every change."
+            }
+          }
+        }
+      }
+      """
+    And a file "notes.txt" containing:
+      """
+      draft
+      """
+    And the assistant runs:
+      """
+      echo rewritten > notes.txt
+      """
+    And the assistant replies "I can't change files myself"
+    When I switch my editor to build mode and ask caretz "rewrite my notes" from my editor
+    Then the error my editor got contains "the profile's main block sets this session's mode"
+    And the file "notes.txt" is "draft"
+
   # Test: TestCustomizationPlanFlagKeepsCoordinatorSubagentsReadOnly (e2e/customization_test.go)
   Scenario: with --plan, the subagents of a coordinating session can't change files either
     Given my caretz config is:

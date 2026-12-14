@@ -51,7 +51,17 @@ func (r EditorReply) After(d time.Duration) EditorReply {
 func (w *When) AskFromEditor(prompt string, flags ...string) *When {
 	w.s.t.Helper()
 	w.s.record(phaseWhen, w.editorSentence(prompt, flags, ""), nil)
-	w.runEditor(prompt, nil, flags)
+	w.runEditor(prompt, "", nil, flags)
+	return w
+}
+
+// AskFromEditorInMode picks mode ("build" or "plan") in the editor's mode
+// menu, then prompts caretz like AskFromEditor. A refused switch is recorded
+// for Then().EditorRefused instead of failing the scenario.
+func (w *When) AskFromEditorInMode(mode, prompt string, flags ...string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, fmt.Sprintf("I switch my editor to %s mode and ", mode)+strings.TrimPrefix(w.editorSentence(prompt, flags, ""), "I "), nil)
+	w.runEditor(prompt, mode, nil, flags)
 	return w
 }
 
@@ -60,7 +70,7 @@ func (w *When) AskFromEditor(prompt string, flags ...string) *When {
 func (w *When) AskFromEditorAndAnswer(prompt string, reply EditorReply, flags ...string) *When {
 	w.s.t.Helper()
 	w.s.record(phaseWhen, w.editorSentence(prompt, flags, reply.verb), nil)
-	w.runEditor(prompt, &reply, flags)
+	w.runEditor(prompt, "", &reply, flags)
 	return w
 }
 
@@ -75,12 +85,19 @@ func (w *When) editorSentence(prompt string, flags []string, reply string) strin
 	return text
 }
 
-func (w *When) runEditor(prompt string, reply *EditorReply, flags []string) {
+func (w *When) runEditor(prompt, mode string, reply *EditorReply, flags []string) {
 	w.s.t.Helper()
 	client := w.s.Env.StartACP(w.s.expandAll(flags)...)
 	client.Call("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
 	session := client.Call("session/new", map[string]any{"cwd": w.s.Env.WorkDir(), "mcpServers": []any{}})
 	sessionID, _ := session["sessionId"].(string)
+	if mode != "" {
+		resp := client.Response(client.Send("session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "mode", "value": mode}))
+		if rpcErr, ok := resp["error"].(map[string]any); ok {
+			message, _ := rpcErr["message"].(string)
+			w.s.editorErrors = append(w.s.editorErrors, message)
+		}
+	}
 	promptID := client.Send("session/prompt", map[string]any{
 		"sessionId": sessionID,
 		"prompt":    []any{map[string]any{"type": "text", "text": prompt}},
@@ -126,6 +143,13 @@ func editorQuestionText(update map[string]any) []string {
 func (th *Then) EditorAsked(m Matcher) *Then {
 	th.s.t.Helper()
 	th.assert("the question my editor showed", strings.Join(th.s.editorQuestions, "\n"), m)
+	return th
+}
+
+// EditorRefused checks the errors caretz returned to the editor.
+func (th *Then) EditorRefused(m Matcher) *Then {
+	th.s.t.Helper()
+	th.assert("the error my editor got", strings.Join(th.s.editorErrors, "\n"), m)
 	return th
 }
 

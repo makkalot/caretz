@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,7 +114,11 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return 1
 		}
 	}
-	restoredSandbox, err := restoreSessionProfile(&baseFlags, selectedAdapter, flagSessionID)
+	var confirmSandbox func([]string) (bool, error)
+	if isTerminalStream(stdin) && isTerminalWriter(stderr) {
+		confirmSandbox = terminalSandboxRestoreConfirm(stdin, stderr)
+	}
+	restoredSandbox, skippedSandbox, err := restoreSessionProfile(&baseFlags, selectedAdapter, flagSessionID, confirmSandbox)
 	if err != nil {
 		output.Errorf(stderr, "%v", err)
 		return 1
@@ -278,6 +283,9 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		} else {
 			_, _ = fmt.Fprintln(stderr, sandboxRestoreNotice(restoredSandbox))
 		}
+	}
+	if notice := sandboxSkippedNotice(skippedSandbox); notice != "" {
+		_, _ = fmt.Fprintln(stderr, notice)
 	}
 	logger.Info("%s", modelSummary(runtimeConfig, modelSource(rt.ExplicitModelSource, restoredSession, runtimeConfig)))
 	logger.Info("session %s adapter=%s workspace=%s", sessionID, adapterType, cwd)
@@ -611,22 +619,36 @@ func waitForBackgroundSubagents(ctx context.Context, session *agent.AgentSession
 }
 
 // restoreSessionProfile applies the profile and sandbox flags saved with the
-// session. It returns the sandbox flags it restored, as arguments.
-func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string) ([]string, error) {
+// session. runtime.json usually lives in the workspace, where a cloned repo
+// can plant one, so the saved sandbox flags are applied only when confirm
+// approves them; a nil confirm means nobody can be asked. It returns the
+// sandbox flags it restored and the ones it skipped, as arguments.
+func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string, confirm func(saved []string) (bool, error)) (restored, skipped []string, err error) {
 	if flags == nil || strings.TrimSpace(sessionID) == "" || flags.Incognito {
-		return nil, nil
+		return nil, nil, nil
 	}
 	_, configRoot, err := flagRoots(flags)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	state, found, err := loadSessionRuntime(sessionRuntimePath(filepath.Join(configRoot, "sessions"), adapterType, sessionID))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var restored []string
 	if found {
-		restored = applySessionSandboxGrants(flags, state.Sandbox)
+		// Preview on scratch flags, so nothing changes until the user agrees.
+		saved := applySessionSandboxGrants(&baseFlagValues{Changed: maps.Clone(flags.Changed)}, state.Sandbox)
+		approved := false
+		if len(saved) > 0 && confirm != nil {
+			if approved, err = confirm(saved); err != nil {
+				return nil, nil, err
+			}
+		}
+		if approved {
+			restored = applySessionSandboxGrants(flags, state.Sandbox)
+		} else {
+			skipped = saved
+		}
 		flags.resumeModel = state.ModelRef
 		if flags.resumeModel == "" {
 			flags.resumeModel = state.Model
@@ -636,7 +658,7 @@ func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string)
 		flags.Profile = state.Profile
 		flags.Changed["profile"] = true
 	}
-	return restored, nil
+	return restored, skipped, nil
 }
 
 // applyPeerProfile selects the bot definition's profile unless --profile was
