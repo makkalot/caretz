@@ -12,6 +12,19 @@ import (
 	libruntime "github.com/makkalot/caretz/lib/runtime"
 )
 
+func TestDroppedDenyRulesWarning(t *testing.T) {
+	saved := []string{"Read(./secrets/**)", "Bash(rm *)"}
+	if got := droppedDenyRulesWarning(saved, []string{"Bash(rm *)", "Edit(./go.mod)"}); got == "" || !strings.Contains(got, "Read(./secrets/**)") || strings.Contains(got, "rm *") || strings.Contains(got, "go.mod") {
+		t.Fatalf("warning = %q, want only the dropped rule", got)
+	}
+	if got := droppedDenyRulesWarning(saved, saved); got != "" {
+		t.Fatalf("same rules warned: %q", got)
+	}
+	if got := droppedDenyRulesWarning(nil, saved); got != "" {
+		t.Fatalf("added rules warned: %q", got)
+	}
+}
+
 func TestRunResumeRestoresSessionModelInsteadOfProjectDefault(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	configRoot := t.TempDir()

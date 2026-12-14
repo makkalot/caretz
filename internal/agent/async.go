@@ -1080,6 +1080,8 @@ func (a *AgentSession) Close() error {
 		}
 		a.asyncWG.Wait()
 		a.abandonPreparedAsyncChildren()
+		// Before the sandbox session closes: the hooks run in it.
+		a.sessionEndHooks("other")
 		if a.ownsSessionExecution && a.toolRegistry != nil {
 			if err := a.toolRegistry.CloseSessionExecution(); err != nil && closeErr == nil {
 				closeErr = err

@@ -208,6 +208,14 @@ func (o *CLIOutput) HandleStatusUpdated(e *types.Event) error {
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return err
 	}
+	if payload.Source == agent.HookRunStatusSource {
+		// One line per hook run is detail; compact output skips it.
+		if o.mode != ModeDetailed {
+			return nil
+		}
+		o.renderHookLine(payload.Message)
+		return nil
+	}
 	_, _ = fmt.Fprintf(os.Stderr, "%s %s\n", o.stderrStyle.Agent("["+payload.Source+"]"), o.stderrStyle.Muted(truncateLine(payload.Message, 160)))
 	return nil
 }
@@ -218,7 +226,9 @@ func (o *CLIOutput) HandleLLMUserMessageCreated(e *types.Event) error {
 		return err
 	}
 
-	payload.Message.Content = agent.StripDateStamp(agent.StripToolsNotice(agent.StripModeNotice(payload.Message.Content)))
+	// renderMessage strips the mode and tools notices once it has split off
+	// hook text.
+	payload.Message.Content = agent.StripDateStamp(payload.Message.Content)
 	o.renderMessage(payload.Message)
 	return nil
 }
@@ -266,12 +276,57 @@ func (o *CLIOutput) renderMessage(msg llm.Message) {
 }
 
 // renderMessageWithTool renders msg; tool is the call a tool result answers.
+// Text hooks added for the model is shown as a [hooks] line, not as part of
+// the message: a Stop hook's feedback isn't something the user typed.
 func (o *CLIOutput) renderMessageWithTool(msg llm.Message, tool llm.ToolCall) {
-	if o.mode == ModeCompact {
-		o.renderCompactMessage(msg, tool.Name)
+	if reason, ok := agent.StopHookFeedback(msg.Content); ok && msg.Role == llm.RoleUser {
+		o.renderHookLine("Stop hook kept the assistant working: " + summarizeLines(reason))
 		return
 	}
-	o.renderDetailedMessage(msg, tool)
+	content, added := splitForDisplay(msg)
+	msg.Content = content
+	if o.mode == ModeCompact {
+		o.renderCompactMessage(msg, tool.Name)
+	} else {
+		o.renderDetailedMessage(msg, tool)
+	}
+	if added != "" {
+		o.renderHookLine("added context: " + summarizeLines(added))
+	}
+}
+
+// splitForDisplay returns what to show of msg and the text hooks added to
+// it. The hook text is split off before the mode notice, since stripping the
+// notice drops hook text too.
+func splitForDisplay(msg llm.Message) (string, string) {
+	content, added := agent.SplitHookContext(msg.Content)
+	if msg.Role == llm.RoleUser {
+		content = agent.StripToolsNotice(agent.StripModeNotice(content))
+	}
+	return content, added
+}
+
+// renderHookLine shows a line about hooks, styled like their status updates.
+func (o *CLIOutput) renderHookLine(message string) {
+	_, _ = fmt.Fprintf(os.Stderr, "%s %s\n", o.stderrStyle.Agent("[hooks]"), o.stderrStyle.Muted(truncateLine(message, 160)))
+}
+
+// summarizeLines returns text's first non-empty line, noting how many more
+// follow.
+func summarizeLines(text string) string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	switch len(lines) {
+	case 0:
+		return ""
+	case 1:
+		return lines[0]
+	}
+	return fmt.Sprintf("%s (+%d more lines)", lines[0], len(lines)-1)
 }
 
 func (o *CLIOutput) renderDetailedMessage(msg llm.Message, tool llm.ToolCall) {
@@ -308,7 +363,7 @@ func (o *CLIOutput) renderDetailedMessage(msg llm.Message, tool llm.ToolCall) {
 		if len(previewLines) > 20 {
 			preview = strings.Join(previewLines[:20], "\n") + "\n... [truncated]"
 		}
-		if strings.EqualFold(toolName, "Edit") {
+		if strings.EqualFold(toolName, "Edit") || strings.EqualFold(toolName, "MultiEdit") {
 			preview = o.renderEditResult(preview, editedPath(tool))
 		} else {
 			preview = o.stderrStyle.Muted(preview)
@@ -510,10 +565,9 @@ func (o *CLIOutput) ReplayMessages(messages []llm.Message) {
 	}
 	_, _ = fmt.Fprintf(os.Stderr, "\n%s\n", o.stderrStyle.Muted(fmt.Sprintf("Resumed session with %d restored message(s).", len(messages))))
 	messages = append([]llm.Message(nil), messages...)
+	// Mode notices are stripped as each message renders, after hook text is
+	// split off.
 	for i := range messages {
-		if messages[i].Role == llm.RoleUser {
-			messages[i].Content = agent.StripToolsNotice(agent.StripModeNotice(messages[i].Content))
-		}
 		messages[i].Content = agent.StripDateStamp(messages[i].Content)
 	}
 	if o.mode == ModeCompact {
@@ -637,8 +691,16 @@ func (o *CLIOutput) replayCompactConversation(messages []llm.Message) {
 		msg := item.msg
 		switch msg.Role {
 		case llm.RoleUser:
+			if reason, ok := agent.StopHookFeedback(msg.Content); ok {
+				o.renderHookLine("Stop hook kept the assistant working: " + summarizeLines(reason))
+				continue
+			}
+			content, added := splitForDisplay(msg)
 			_, _ = fmt.Fprintln(os.Stderr)
-			o.renderCompactUser(msg.Content)
+			o.renderCompactUser(content)
+			if added != "" {
+				o.renderHookLine("added context: " + summarizeLines(added))
+			}
 		case llm.RoleAssistant:
 			_, _ = fmt.Fprintf(os.Stderr, "\n%s\n", o.stderrStyle.Muted("Assistant:"))
 			_, _ = fmt.Fprint(os.Stderr, o.stderrMarkdown.Render(msg.Content))
@@ -1190,7 +1252,7 @@ func summarizeToolArgs(toolName, args string) string {
 			return fmt.Sprintf("%s in %s", pattern, path)
 		}
 		return pattern
-	case "Edit", "Write", "SendFile", "LocalImage":
+	case "Edit", "MultiEdit", "Write", "SendFile", "LocalImage":
 		return jsonString(fields, "file_path")
 	case "WebFetch":
 		return jsonString(fields, "url")

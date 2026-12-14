@@ -48,7 +48,7 @@ func TestWorkspaceHistoryReadableButNotWritable(t *testing.T) {
 		if _, err := r.HandleToolCallContext(ctx, llm.ToolCall{ID: "write", Name: "Write", Arguments: string(args)}); err == nil {
 			t.Fatal("history write succeeded")
 		}
-		args, _ = json.Marshal(map[string]any{"file_path": path, "edits": []map[string]string{{"old_text": "failed", "new_text": "passed"}}})
+		args, _ = json.Marshal(map[string]any{"file_path": path, "old_string": "failed", "new_string": "passed"})
 		if _, err := r.HandleToolCallContext(ctx, llm.ToolCall{ID: "edit", Name: "Edit", Arguments: string(args)}); err == nil {
 			t.Fatal("history edit succeeded")
 		}

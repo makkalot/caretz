@@ -154,9 +154,15 @@ func (a *AgentSession) awaitPermission(ctx context.Context, request eventing.Per
 		return eventing.PermissionResolution{}, err
 	}
 	// No one answers a background child, so record the request and deny it
-	// at once rather than block the run until it times out.
-	if a.nonInteractivePermissions {
-		resolution := eventing.PermissionResolution{RequestID: request.RequestID, Decision: eventing.PermissionDecisionDeny, Resolver: "background-auto-deny"}
+	// at once rather than block the run until it times out. defaultMode
+	// dontAsk denies approvals the same way, but still lets questions through.
+	dontAsk := a.hooksDontAsk() && request.Capability != eventing.PermissionCapabilityQuestion
+	if a.nonInteractivePermissions || dontAsk {
+		resolver := "background-auto-deny"
+		if !a.nonInteractivePermissions {
+			resolver = "dont-ask"
+		}
+		resolution := eventing.PermissionResolution{RequestID: request.RequestID, Decision: eventing.PermissionDecisionDeny, Resolver: resolver}
 		if err := a.finishPermission(request.RequestID, resolution); err != nil {
 			return eventing.PermissionResolution{}, err
 		}

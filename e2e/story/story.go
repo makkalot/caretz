@@ -196,7 +196,7 @@ func Writes(path, content string) Part {
 
 // Edits is the assistant replacing old with new in a file with the Edit tool.
 func Edits(path, old, new string) Part {
-	args := map[string]any{"file_path": path, "edits": []map[string]string{{"old_text": old, "new_text": new}}}
+	args := map[string]any{"file_path": path, "old_string": old, "new_string": new}
 	return toolPart("Edit", args, fmt.Sprintf("changes %q to %q in %q", old, new, path), nil, fmt.Sprintf("editing %q", path))
 }
 

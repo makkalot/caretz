@@ -17,6 +17,7 @@ import (
 	"github.com/makkalot/caretz/internal/chatgptauth"
 	"github.com/makkalot/caretz/internal/clicmd"
 	"github.com/makkalot/caretz/internal/config"
+	"github.com/makkalot/caretz/internal/hooks"
 	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/loopguard"
 	"github.com/makkalot/caretz/internal/memory"
@@ -68,6 +69,7 @@ type Runtime struct {
 	// at once and leave those turns for when the session is resumed.
 	MemoryReviewOnClose bool
 	LoopGuard           loopguard.Config
+	Hooks               *hooks.Policy
 	StartupResources    startupResources
 	Profile             config.Profile
 	Client              *caretz.Client
@@ -278,6 +280,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 		llmMaxAttempts: settings.LLMMaxAttempts, logger: rt.Logger,
 	})
 	session.AgentSession().SetLoopGuard(rt.LoopGuard)
+	session.AgentSession().SetHooks(rt.Hooks, rt.CWD)
 	if err := session.AgentSession().ValidateLoopGuard(rt.Ctx); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("loop guard judge: %w", err)
@@ -363,6 +366,11 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	for _, warning := range fileConfig.Warnings {
 		output.Warnf(stderr, "%s", warning)
 	}
+	hookSettings, err := resolveHooks(fileConfig, cwd, homeConfigPath, agentsDirs, opts.BuildInfo.Version, baseFlags.TrustWorkspaceHooks, stderr)
+	if err != nil {
+		output.Errorf(stderr, "failed to load hooks: %v", err)
+		return nil, 1
+	}
 	policy, err := fileConfig.PolicyForWorkspace(cwd)
 	if err != nil {
 		output.Errorf(stderr, "%v", err)
@@ -395,8 +403,18 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if profile.Plan != nil && !baseFlags.Changed["plan"] {
 		baseFlags.PlanMode = *profile.Plan
 	}
+	// permissions.defaultMode "plan" starts in plan mode unless a flag or
+	// profile chose the mode; plan mode only narrows what runs.
+	if hookSettings.policy.PlanMode() && profile.Plan == nil && !baseFlags.Changed["plan"] {
+		baseFlags.PlanMode = true
+	}
 	layers := resolveSessionLayers(profile, baseFlags)
 	baseFlags.PlanMode = layers.plan
+	// Deny rules hide their tools from the session and its subagents alike.
+	layers.disabledTools = withDeniedTools(layers.disabledTools, hookSettings.policy)
+	if layers.subagents != nil {
+		layers.subagents.DisabledTools = withDeniedTools(layers.subagents.DisabledTools, hookSettings.policy)
+	}
 	if profile.Incognito != nil && !baseFlags.Changed["incognito"] {
 		baseFlags.Incognito = *profile.Incognito
 	}
@@ -482,6 +500,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(skillDirs, agentsDirs)...)
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, agentsDirs...)
+	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, hookSettings.readOnlyPaths...)
 	memoryEnabled, err := resolveMemoryEnabled(profile.Memory, baseFlags)
 	if err != nil {
 		output.Errorf(stderr, "%v", err)
@@ -499,6 +518,12 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		sandboxSettings.HiddenPaths = append(sandboxSettings.HiddenPaths, fileStore.ProtectedRoots()...)
 	}
 	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, extraHiddenPaths...)
+	ruleHiddenPaths, err := resolveExtraHiddenPaths(hookSettings.hiddenPaths)
+	if err != nil {
+		output.Errorf(stderr, "permissions.deny: %v", err)
+		return nil, 1
+	}
+	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, ruleHiddenPaths...)
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)
 	disableCurrentDate := profile.CurrentDate != nil && !*profile.CurrentDate
 	guardFlags := loopGuardFlags{Mode: baseFlags.LoopGuard, Model: baseFlags.LoopGuardModel, Reasoning: baseFlags.LoopGuardReasoning}
@@ -792,6 +817,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		MemoryEnabled:       memoryEnabled,
 		MemoryStore:         memoryStore,
 		LoopGuard:           loopGuard,
+		Hooks:               hookSettings.policy,
 		StartupResources:    startupResources,
 		Profile:             profile,
 		Client:              client,

@@ -372,6 +372,13 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	}
 	session.SetSubagentModelResolver(subagentModelResolver{fileConfig: fileConfig, policyFor: policyFor, llmTimeout: runtimeConfig.LLMTimeout, llmMaxAttempts: runtimeConfig.LLMMaxAttempts, logger: logger})
 	session.SetLoopGuard(rt.LoopGuard)
+	session.SetHooks(rt.Hooks, rt.CWD)
+	if peerName != "" {
+		session.SetHookAgentType(peerName)
+	}
+	if launch != nil {
+		session.AddAgentHooks(launch.def.Path, launch.def.Hooks)
+	}
 	if err := session.ValidateLoopGuard(ctx); err != nil {
 		output.Errorf(stderr, "loop guard judge: %v", err)
 		return 1
@@ -387,7 +394,15 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 	}
 	if !baseFlags.Incognito {
+		// Read before saving over it: a resumed session warns about deny
+		// rules it had that the current settings dropped.
+		if saved, found, err := loadSessionRuntime(sessionRuntimeFile); err == nil && found {
+			if warning := droppedDenyRulesWarning(saved.DenyRules, rt.Hooks.DenyRules()); warning != "" {
+				output.Warnf(stderr, "%s", warning)
+			}
+		}
 		state := sessionRuntimeStateFromSettings(runtimeConfig, fileConfig.Profile)
+		state.DenyRules = rt.Hooks.DenyRules()
 		if state.Sandbox, err = sessionSandboxGrantsFromFlags(baseFlags); err != nil {
 			output.Errorf(stderr, "%v", err)
 			return 1
@@ -444,7 +459,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 		currentModelRef = ref
 		if !baseFlags.Incognito {
-			state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, Profile: fileConfig.Profile}
+			state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, Profile: fileConfig.Profile, DenyRules: rt.Hooks.DenyRules()}
 			path := sessionRuntimePath(session.BaseDir(), session.AdapterType(), session.ChannelID())
 			if err := saveSessionRuntime(path, state); err != nil {
 				return slashcmd.ModelSwitchResult{}, err
@@ -597,6 +612,15 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	}
 
 	_, err = session.Call(context.Background(), prompt)
+	if agent.IsHookStop(err) {
+		// The turn ended as the hook asked. With -v the hooks status already
+		// showed the reason.
+		var stopped *agent.HookStopError
+		if logger.Verbosity() == 0 && errors.As(err, &stopped) {
+			output.Notef(stderr, "%s", stopped.Notice())
+		}
+		return waitForBackgroundSubagents(ctx, session)
+	}
 	if err != nil {
 		output.Errorf(stderr, "%v", err)
 		return 1

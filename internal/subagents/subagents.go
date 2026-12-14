@@ -1,6 +1,7 @@
 package subagents
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -43,6 +44,9 @@ type Frontmatter struct {
 	Profile string
 	// RunTimeout caps each turn a message starts in a peer. Peer-only.
 	RunTimeout time.Duration
+	// Hooks are Claude Code-style hooks, as one line of JSON, that apply
+	// only while this agent runs.
+	Hooks json.RawMessage
 }
 
 type Definition struct {
@@ -58,6 +62,7 @@ type Definition struct {
 	AcceptFrom   []string
 	Profile      string
 	RunTimeout   time.Duration
+	Hooks        json.RawMessage
 	SystemPrompt string
 	Path         string
 }
@@ -282,6 +287,7 @@ func LoadFile(path string) (Definition, error) {
 		AcceptFrom:   fm.AcceptFrom,
 		Profile:      fm.Profile,
 		RunTimeout:   fm.RunTimeout,
+		Hooks:        fm.Hooks,
 		SystemPrompt: body,
 		Path:         absPath,
 	}, nil
@@ -322,6 +328,16 @@ func Parse(content []byte) (Frontmatter, string, error) {
 			return Frontmatter{}, "", fmt.Errorf("frontmatter run_timeout must be a positive duration such as 45m or 2h")
 		}
 		fm.RunTimeout = timeout
+	}
+	if value := strings.TrimSpace(parsed.Fields["hooks"]); value != "" {
+		var events map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(value), &events); err != nil {
+			return Frontmatter{}, "", fmt.Errorf("frontmatter hooks must be one line of JSON, such as hooks: {\"Stop\": [...]}: %w", err)
+		}
+		fm.Hooks = json.RawMessage(value)
+	}
+	if _, ok := parsed.Maps["hooks"]; ok {
+		return Frontmatter{}, "", fmt.Errorf("frontmatter hooks must be one line of JSON, such as hooks: {\"Stop\": [...]}, not nested YAML")
 	}
 	if fm.Description == "" {
 		return Frontmatter{}, "", fmt.Errorf("frontmatter missing required field: description")

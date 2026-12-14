@@ -941,6 +941,12 @@ func (s *acpServer) handlePrompt(ctx context.Context, requestID json.RawMessage,
 		_, err = session.session.CallUserEvent(agentCtx, userEvent, accepted)
 	}
 	if err != nil {
+		if agent.IsHookStop(err) {
+			// The hook's reason went out as a status; the turn ended as asked.
+			s.notifyProvisionalClear(session.id)
+			session.debugf("session/prompt stopped by a hook: %v", err)
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
 		if agent.IsCleanStop(err) {
 			s.notifyProvisionalClear(session.id)
 			session.debugf("session/prompt cancelled")
@@ -1360,10 +1366,14 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	runtimePath := sessionRuntimePath(s.rt.SessionsDir, adapter, id)
 	restoredSession := false
 	droppedModel := ""
+	droppedDeny := ""
 	if !s.rt.Incognito {
 		state, found, err := loadSessionRuntime(runtimePath)
 		if err != nil {
 			return nil, err
+		}
+		if found {
+			droppedDeny = droppedDenyRulesWarning(state.DenyRules, s.rt.Hooks.DenyRules())
 		}
 		if found && s.peer != nil {
 			if runtimeSettings, droppedModel, err = restorePeerSession(fileConfig, policy, runtimeSettings, state, s.allowedModels); err != nil {
@@ -1394,6 +1404,9 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	if notice != "" {
 		switches = append(switches, notice)
+	}
+	if droppedDeny != "" {
+		switches = append(switches, droppedDeny)
 	}
 	s.logInfo("%s", modelSummary(runtimeSettings, modelSource(s.rt.ExplicitModelSource, restoredSession, runtimeSettings)))
 	s.logInfo("session %s adapter=%s workspace=%s", id, adapter, cwd)
@@ -1445,6 +1458,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if !s.rt.Incognito {
 		state := sessionRuntimeStateFromSettings(runtimeSettings, s.fileConfig().Profile)
 		state.WorkspaceDir = cwd
+		state.DenyRules = s.rt.Hooks.DenyRules()
 		if err := saveSessionRuntime(runtimePath, state); err != nil {
 			_ = session.Close()
 			return nil, err
@@ -1469,6 +1483,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		allowedModels:  s.allowedModels,
 	})
 	session.SetLoopGuard(s.rt.LoopGuard)
+	session.SetHooks(s.rt.Hooks, s.rt.CWD)
 	if err := session.ValidateLoopGuard(s.rt.Ctx); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("loop guard judge: %w", err)
@@ -1644,7 +1659,7 @@ func (s *acpSession) activeTurn() any {
 
 func turnStopReason(err error) (string, string) {
 	switch {
-	case err == nil:
+	case err == nil, agent.IsHookStop(err):
 		return "end_turn", ""
 	case agent.IsCleanStop(err) || errors.Is(err, context.Canceled):
 		return "cancelled", ""
@@ -1917,7 +1932,7 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 		return slashcmd.ModelSwitchResult{}, err
 	}
 	if !s.rt.Incognito {
-		state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, WorkspaceDir: session.WorkspaceDir(), Profile: switched.Profile}
+		state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, WorkspaceDir: session.WorkspaceDir(), Profile: switched.Profile, DenyRules: s.rt.Hooks.DenyRules()}
 		path := sessionRuntimePath(session.BaseDir(), session.AdapterType(), session.ChannelID())
 		if err := saveSessionRuntime(path, state); err != nil {
 			return slashcmd.ModelSwitchResult{}, err
@@ -1961,7 +1976,8 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err := session.session.OnAuditEvent(eventType, func(e *types.Event) error {
 			if e.EventType == eventing.StatusUpdated {
 				var p eventing.Status
-				if err := json.Unmarshal([]byte(e.Payload), &p); err == nil {
+				// A line per hook run would flood the client's thoughts.
+				if err := json.Unmarshal([]byte(e.Payload), &p); err == nil && p.Source != agent.HookRunStatusSource {
 					s.notifyStatus(session, p, e.OccurredOn)
 				}
 				return nil
@@ -2479,7 +2495,7 @@ func acpToolKind(name string) string {
 	switch name {
 	case "Read", "Ls":
 		return "read"
-	case "Write", "Edit":
+	case "Write", "Edit", "MultiEdit":
 		return "edit"
 	case "Grep", "Find":
 		return "search"

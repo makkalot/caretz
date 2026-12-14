@@ -500,10 +500,9 @@ func TestReadableRootsAllowReadToolsOnly(t *testing.T) {
 		t.Fatalf("expected Write inside read root to be blocked, got %v", err)
 	}
 	if _, err := registry.HandleToolCall(makeToolCall("Edit", "e-read-root", map[string]any{
-		"file_path": filePath,
-		"edits": []map[string]any{
-			{"old_text": "needle", "new_text": "changed"},
-		},
+		"file_path":  filePath,
+		"old_string": "needle",
+		"new_string": "changed",
 	})); err == nil || !strings.Contains(err.Error(), "access denied") {
 		t.Fatalf("expected Edit inside read root to be blocked, got %v", err)
 	}
@@ -707,13 +706,19 @@ func TestPlanModeBlocksMutationTools(t *testing.T) {
 	}
 
 	_, err = registry.HandleToolCall(makeToolCall("Edit", "e-plan", map[string]any{
-		"file_path": "plan.txt",
-		"edits": []map[string]any{
-			{"old_text": "a", "new_text": "b"},
-		},
+		"file_path":  "plan.txt",
+		"old_string": "a",
+		"new_string": "b",
 	}))
 	if err == nil || !strings.Contains(err.Error(), "plan mode") {
 		t.Fatalf("expected plan mode Edit rejection, got %v", err)
+	}
+	_, err = registry.HandleToolCall(makeToolCall("MultiEdit", "m-plan", map[string]any{
+		"file_path": "plan.txt",
+		"edits":     []map[string]any{{"old_string": "a", "new_string": "b"}},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "plan mode") {
+		t.Fatalf("expected plan mode MultiEdit rejection, got %v", err)
 	}
 
 	_, err = (&Registry{FileSender: &recordingFileSender{}}).WithPlanMode(true).HandleToolCall(makeToolCall("SendFile", "send-plan", map[string]any{

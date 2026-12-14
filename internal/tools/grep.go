@@ -93,6 +93,10 @@ func (r *Registry) handleGrepToolCall(ctx context.Context, grepTool llm.ToolCall
 	}
 	stdout, stderr, err := r.runSandboxed(ctx, cwd, command, sandbox.RunOptions{})
 
+	// A search over a folder holding hidden paths, such as a Read deny rule
+	// makes, can't read them; that's expected, so the search keeps what it
+	// found elsewhere.
+	skippedUnreadable := false
 	if err != nil {
 		if ctx.Err() != nil {
 			return llm.Message{}, ctx.Err()
@@ -100,10 +104,13 @@ func (r *Registry) handleGrepToolCall(ctx context.Context, grepTool llm.ToolCall
 		if strings.Contains(err.Error(), "exit status 1") && stderr == "" {
 			return llm.Message{Role: llm.RoleTool, Content: "No matches found.", ToolCallID: grepTool.ID}, nil
 		}
-		if stderr != "" {
-			return llm.Message{}, fmt.Errorf("grep error: %s", stderr)
+		if !onlyUnreadablePaths(stderr) {
+			if stderr != "" {
+				return llm.Message{}, fmt.Errorf("grep error: %s", stderr)
+			}
+			return llm.Message{}, fmt.Errorf("grep error: %v", err)
 		}
-		return llm.Message{}, fmt.Errorf("grep error: %v", err)
+		skippedUnreadable = true
 	}
 
 	if strings.TrimSpace(stdout) == "" {
@@ -144,6 +151,9 @@ func (r *Registry) handleGrepToolCall(ctx context.Context, grepTool llm.ToolCall
 	if byteTruncated {
 		notices = append(notices, "[Output truncated at 50KB limit]")
 	}
+	if skippedUnreadable {
+		notices = append(notices, "[Some paths are protected and were not searched]")
+	}
 	if len(notices) > 0 {
 		output += "\n" + strings.Join(notices, "\n")
 	}
@@ -173,6 +183,22 @@ func (r *Registry) sandboxCommandAvailable(ctx context.Context, cwd, name string
 		return false, fmt.Errorf("check %s availability: %s", name, stderr)
 	}
 	return false, nil
+}
+
+// onlyUnreadablePaths reports whether every line of a search's error output
+// is about a path it wasn't allowed to read.
+func onlyUnreadablePaths(stderr string) bool {
+	found := false
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !strings.Contains(line, "Operation not permitted") && !strings.Contains(line, "Permission denied") {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 func ripgrepCommand(args GrepToolArguments, searchPath string, limit int) string {

@@ -24,5 +24,10 @@ Caretz includes this content in the system prompt. `--system-prompt` and
 still appended. Caretz also tells the model [today's date](current-date.md),
 and with [memory](memory.md) on, the notes it keeps about you and the project.
 
+To enforce a rule rather than describe it, use [hooks](hooks.md) (your own
+scripts around tool calls, such as a formatter or a test gate) and
+[permission rules](permissions.md) (never run `git push`, never read `.env`).
+Both read the same settings as Claude Code ([sharing settings](claude-code.md)).
+
 Caretz reads one `AGENTS.md` from the workspace root. It does not currently
 merge parent or nested `AGENTS.md` files.

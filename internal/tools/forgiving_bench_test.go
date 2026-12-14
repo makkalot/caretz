@@ -30,7 +30,7 @@ func BenchmarkParseToolArgs(b *testing.B) {
 	}{
 		{"read", `{"file_path":"internal/tools/read.go","offset":100,"limit":50}`, func() any { return &ReadToolArguments{} }},
 		{"grep", `{"pattern":"func .*Handle","path":"internal","glob":"*.go","ignore_case":true,"context":2}`, func() any { return &GrepToolArguments{} }},
-		{"edit", `{"file_path":"a.go","edits":[{"old_text":"return process(ctx, req, 250)","new_text":"return processV2(ctx, req, 250)"},{"old_text":"func a() {}","new_text":"func b() {}"}]}`, func() any { return &EditToolArguments{} }},
+		{"edit", `{"file_path":"a.go","edits":[{"old_string":"return process(ctx, req, 250)","new_string":"return processV2(ctx, req, 250)"},{"old_string":"func a() {}","new_string":"func b() {}"}]}`, func() any { return &MultiEditToolArguments{} }},
 	}
 	for _, c := range cases {
 		call := llm.ToolCall{Arguments: c.args}
@@ -60,8 +60,8 @@ func BenchmarkParseToolArgs(b *testing.B) {
 	}{
 		{"read-string-numbers", `{"file_path":"internal/tools/read.go","offset":"100","limit":"50"}`, func() any { return &ReadToolArguments{} }},
 		{"grep-string-bool", `{"pattern":"func .*Handle","path":"internal","ignore_case":"true","context":"2"}`, func() any { return &GrepToolArguments{} }},
-		{"edit-stringified-array", `{"file_path":"a.go","edits":"[{\"old_text\":\"return process(ctx, req, 250)\",\"new_text\":\"return processV2(ctx, req, 250)\"}]"}`, func() any { return &EditToolArguments{} }},
-		{"edit-single-object", `{"file_path":"a.go","edits":{"old_text":"return process(ctx, req, 250)","new_text":"return processV2(ctx, req, 250)"}}`, func() any { return &EditToolArguments{} }},
+		{"edit-stringified-array", `{"file_path":"a.go","edits":"[{\"old_string\":\"return process(ctx, req, 250)\",\"new_string\":\"return processV2(ctx, req, 250)\"}]"}`, func() any { return &MultiEditToolArguments{} }},
+		{"edit-single-object", `{"file_path":"a.go","edits":{"old_string":"return process(ctx, req, 250)","new_string":"return processV2(ctx, req, 250)"}}`, func() any { return &MultiEditToolArguments{} }},
 	}
 	for _, c := range coerced {
 		call := llm.ToolCall{Arguments: c.args}

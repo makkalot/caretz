@@ -370,7 +370,7 @@ func TestStoredUserMessageMatchesStampedRetryOnALaterDay(t *testing.T) {
 	// fresh one, so the context still recognizes it.
 	logEvent := eventing.NewLogMessage("dates", "retry me")
 	logEvent.Originator.Version = 7
-	retry, converted, err := session.convertToContextEvent(logEvent)
+	retry, converted, err := session.convertToContextEvent(context.Background(), logEvent)
 	if err != nil || !converted {
 		t.Fatalf("convertToContextEvent() = %v, %v", converted, err)
 	}

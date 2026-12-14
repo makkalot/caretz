@@ -169,6 +169,26 @@ func TestParseSubagentPlan(t *testing.T) {
 	}
 }
 
+func TestParseSubagentHooks(t *testing.T) {
+	hooks := `{"Stop":[{"hooks":[{"type":"command","command":"go test ./pkg/a/... # gate"}]}]}`
+	fm, _, err := Parse([]byte("---\ndescription: Builds a\nmode: peer\nhooks: " + hooks + "\n---\nBody."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(fm.Hooks) != hooks {
+		t.Fatalf("Hooks = %s, want %s (a # inside JSON is not a comment)", fm.Hooks, hooks)
+	}
+
+	for name, content := range map[string]string{
+		"not JSON":    "---\ndescription: d\nmode: subagent\nhooks: Stop\n---\nBody.",
+		"nested YAML": "---\ndescription: d\nmode: subagent\nhooks:\n  Stop: x\n---\nBody.",
+	} {
+		if _, _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), "one line of JSON") {
+			t.Errorf("%s: error = %v, want the one-line JSON hint", name, err)
+		}
+	}
+}
+
 func TestDiscoverSubagents(t *testing.T) {
 	cwd := t.TempDir()
 	dir := AgentsDir(cwd)
