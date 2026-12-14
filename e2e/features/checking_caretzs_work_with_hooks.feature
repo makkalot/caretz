@@ -98,7 +98,7 @@ Feature: Checking caretz's work with hooks
 
   # Test: TestHooksContinueFalseEndsTheTurn (e2e/hooks_test.go)
   Scenario: a hook that replies continue: false ends the turn
-    The assistant gets no further request; I see the hook's stopReason.
+    The assistant gets no further request and caretz exits cleanly; I see the hook's stopReason, and the session carries on with my next message.
     Given my caretz config is:
       """
       {"profiles": {"general": {"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
@@ -108,10 +108,28 @@ Feature: Checking caretz's work with hooks
       """
       echo building
       """
+    And the assistant replies "Fixed it."
     When I ask caretz "build it"
-    Then caretz exits with code 1
-    And caretz's error output contains "the build is broken; stopping here"
+    Then caretz finishes successfully
+    And caretz's error output contains "a hook stopped the turn: the build is broken; stopping here"
+    And caretz's error output does not contain "failed to run"
     And caretz contacted the assistant once
+    When I continue that session with "fix the build"
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And the user message in request 2 contains "fix the build"
+
+  # Test: TestHooksContinueFalseBeforeThePrompt (e2e/hooks_test.go)
+  Scenario: a UserPromptSubmit hook that replies continue: false stops before the assistant
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command",
+        "command": "echo '{\"continue\": false, \"stopReason\": \"maintenance window\"}'"}]}]}}}}
+      """
+    When I ask caretz "hello"
+    Then caretz finishes successfully
+    And caretz's error output contains "a hook stopped the turn: maintenance window"
+    And caretz did not contact the assistant
 
   # Test: TestHooksPreToolUseRewritesACommand (e2e/hooks_test.go)
   Scenario: a PreToolUse hook rewrites a command before it runs

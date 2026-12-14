@@ -66,6 +66,15 @@ Other Claude Code events, and handler types other than `command`, are read
 and skipped with a warning. Exit codes and JSON replies follow Claude Code's
 hooks reference.
 
+A `PreToolUse`, `PostToolUse` or `UserPromptSubmit` hook that replies
+`{"continue": false, "stopReason": "..."}` ends the turn the way pressing
+stop does: you see the reason, the assistant doesn't, `-p` exits 0, and your
+next message carries on in the same session.
+
+A handler with `"async": true` runs in the background and the turn doesn't
+wait for it. Unlike Claude Code, caretz never passes its reply on to the
+assistant, so use async hooks only for side effects such as notifications.
+
 ## Where Hooks Come From
 
 Hooks in your home config, or in a `--config-root` config, run as written.
