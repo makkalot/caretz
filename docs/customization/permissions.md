@@ -53,8 +53,10 @@ the sandbox: `Read(./secrets/**)` hides `secrets/`, and `Edit(./go.mod)`
 makes `go.mod` read-only, so `cat` or `echo >` in Bash can't get around
 them either.
 
-`defaultMode: "plan"` starts the session in plan mode. `default`, `manual`
-and `acceptEdits` change nothing, and any other mode, `bypassPermissions`
+`defaultMode: "plan"` starts the session in plan mode, and `"dontAsk"`
+denies anything that would ask for approval instead of asking; questions the
+assistant asks you still come through. `default`, `manual` and
+`acceptEdits` change nothing, and any other mode, `bypassPermissions`
 included, is ignored with a warning: settings never switch the sandbox off.
 
 ## Rule Syntax

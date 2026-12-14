@@ -46,6 +46,9 @@ type Source struct {
 	DisableAllHooks *bool
 	// Anchor is the directory a rule path such as /src/** is relative to.
 	Anchor string
+	// IgnoredSandbox is set when a Claude settings file has a sandbox block,
+	// which caretz ignores: its own sandbox settings decide.
+	IgnoredSandbox bool
 }
 
 func (s Source) label() string {
@@ -66,11 +69,13 @@ const (
 	Stop               Event = "Stop"
 	SubagentStop       Event = "SubagentStop"
 	SessionStart       Event = "SessionStart"
+	SessionEnd         Event = "SessionEnd"
 )
 
 var supportedEvents = map[Event]bool{
 	PreToolUse: true, PostToolUse: true, PostToolUseFailure: true,
 	UserPromptSubmit: true, Stop: true, SubagentStop: true, SessionStart: true,
+	SessionEnd: true,
 }
 
 // knownEvents are Claude Code events caretz parses but doesn't fire yet.
@@ -84,7 +89,6 @@ var knownEvents = map[string]bool{
 	"FileChanged": true, "WorktreeCreate": true, "WorktreeRemove": true,
 	"PreCompact": true, "PostCompact": true, "PreModelSwitch": true,
 	"PostModelSwitch": true, "Elicitation": true, "ElicitationResult": true,
-	"SessionEnd": true,
 }
 
 // Handler is one hook handler as configured.
@@ -156,6 +160,9 @@ type Policy struct {
 	// hooksDisabled is set by disableAllHooks, which turns agent hooks off
 	// too.
 	hooksDisabled bool
+	// dontAsk is set by defaultMode "dontAsk": a request for approval is
+	// denied instead of asked.
+	dontAsk bool
 }
 
 // TrustHash returns a digest of the parts of workspace sources that widen
@@ -202,6 +209,9 @@ func Build(sources []Source, workspaceTrusted bool) *Policy {
 	disableAll := false
 	skippedUntrusted := map[string]bool{}
 	for _, source := range sources {
+		if source.IgnoredSandbox {
+			policy.Warnings = append(policy.Warnings, fmt.Sprintf("%s: sandbox ignored; caretz's sandbox is set in profiles.*.sandbox", source.label()))
+		}
 		trusted := workspaceTrusted || !source.Scope.InWorkspace()
 		if source.DisableAllHooks != nil && *source.DisableAllHooks {
 			if trusted {
@@ -291,6 +301,9 @@ func (p *Policy) addPermissions(source Source, trusted bool, skipped map[string]
 	case "", "default", "manual", "acceptEdits":
 	case "plan":
 		p.planMode = true
+	case "dontAsk":
+		// Stricter, not looser: whatever would ask is denied instead.
+		p.dontAsk = true
 	default:
 		p.Warnings = append(p.Warnings, fmt.Sprintf("%s: permissions.defaultMode %q ignored; settings never relax the caretz sandbox", source.label(), permissions.DefaultMode))
 	}
@@ -386,6 +399,10 @@ func (p *Policy) DisabledTools() []string {
 // PlanMode reports whether a settings file asked to start in plan mode.
 func (p *Policy) PlanMode() bool { return p != nil && p.planMode }
 
+// DontAsk reports whether a settings file set defaultMode "dontAsk", so
+// approval requests are denied instead of asked.
+func (p *Policy) DontAsk() bool { return p != nil && p.dontAsk }
+
 // HasHooks reports whether any hook is configured for event.
 func (p *Policy) HasHooks(event Event) bool { return p != nil && len(p.hooks[event]) > 0 }
 
@@ -399,8 +416,9 @@ func (p *Policy) Empty() bool {
 			return false
 		}
 	}
-	// Trusted agent hooks keep the policy, so the agents' sessions get them.
-	return len(p.deny) == 0 && len(p.ask) == 0 && len(p.agentHooks) == 0
+	// Trusted agent hooks keep the policy, so the agents' sessions get them;
+	// so does dontAsk.
+	return len(p.deny) == 0 && len(p.ask) == 0 && len(p.agentHooks) == 0 && !p.dontAsk
 }
 
 // Decision is the outcome of permission rules for one call.

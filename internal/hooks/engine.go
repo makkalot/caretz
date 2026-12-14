@@ -509,6 +509,16 @@ func (p *Policy) SessionStart(ctx context.Context, env Env, source string) Promp
 	return PromptResult{AdditionalContext: strings.Join(contexts, "\n\n")}
 }
 
+// SessionEnd runs SessionEnd hooks as a session closes. reason is Claude
+// Code's: "clear", "logout", "prompt_input_exit" or "other". Hooks can't stop
+// the session from ending; their replies are ignored.
+func (p *Policy) SessionEnd(ctx context.Context, env Env, reason string) {
+	if !p.HasHooks(SessionEnd) {
+		return
+	}
+	p.run(ctx, env, SessionEnd, reason, nil, map[string]any{"reason": reason})
+}
+
 // StopResult is what Stop or SubagentStop hooks decided.
 type StopResult struct {
 	// Block keeps the turn going; Reason is given to the model.

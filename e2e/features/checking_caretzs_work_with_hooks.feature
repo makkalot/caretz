@@ -236,6 +236,18 @@ Feature: Checking caretz's work with hooks
     And caretz's error output contains "workspace settings are not trusted"
     And caretz's error output contains "--trust-workspace-hooks"
 
+  # Test: TestHooksSessionEndRunsWhenCaretzExits (e2e/hooks_test.go)
+  Scenario: a SessionEnd hook runs when caretz finishes
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": "cat > ended.json"}]}]}}}}
+      """
+    And the assistant replies "Hi."
+    When I ask caretz "hello"
+    Then caretz finishes successfully
+    And the file "ended.json" contains "\"hook_event_name\":\"SessionEnd\""
+    And the file "ended.json" contains "\"reason\":\"other\""
+
   # Test: TestHooksAgentFrontmatterHooksRunOnlyForThatAgent (e2e/hooks_test.go)
   Scenario: an agent's own hooks run only while that agent works
     hooks: in an agent file is one line of JSON, as Claude Code reads it too.
