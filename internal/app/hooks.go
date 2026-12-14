@@ -4,16 +4,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/hooks"
 	"github.com/makkalot/caretz/internal/output"
 )
 
-// hookSetup is the hooks and permission rules a run uses, and the settings
-// files the session must not edit, so the model can't change its own hooks.
+// hookSetup is the hooks and permission rules a run uses, and the sandbox
+// paths they add: path deny rules, and the settings files the session must
+// not edit, so the model can't change its own hooks.
 type hookSetup struct {
 	policy        *hooks.Policy
+	hiddenPaths   []string
 	readOnlyPaths []string
 }
 
@@ -89,6 +92,15 @@ func resolveHooks(fileConfig config.Config, cwd, homeConfigPath, version string,
 	setup.policy.Version = version
 	for _, warning := range setup.policy.Warnings {
 		output.Warnf(stderr, "%s", warning)
+	}
+	// Without a home directory, ~/ rules stay unmapped and only stop the file
+	// tools.
+	home, _ := os.UserHomeDir()
+	hidden, readOnly, unmapped := setup.policy.SandboxPaths(cwd, home)
+	setup.hiddenPaths = hidden
+	setup.readOnlyPaths = append(setup.readOnlyPaths, readOnly...)
+	if len(unmapped) > 0 {
+		output.Warnf(stderr, "permissions.deny %s only stop the file tools, not Bash: the sandbox can only hide or protect a path such as ./.env or ./secrets/**, not a pattern or a bare name", strings.Join(unmapped, ", "))
 	}
 	return setup, nil
 }

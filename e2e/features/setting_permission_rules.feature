@@ -42,6 +42,76 @@ Feature: Setting permission rules
     And what the assistant saw from reading ".env" does not contain "very-secret"
     And the tool result for "read" in the last request contains "Read(./.env)"
 
+  # Test: TestPermissionsReadDenyHidesAFolderFromBash (e2e/permissions_test.go)
+  Scenario: a Read deny rule hides a folder from Bash too
+    The rule becomes a hidden path in the sandbox, so cat can't get around it.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"deny": ["Read(./secrets/**)"]}}}}
+      """
+    And a file "secrets/api.key" containing:
+      """
+      STRIPE_KEY=very-secret
+      """
+    And the assistant runs:
+      """
+      cat secrets/api.key; cat SECRETS/api.key; ln -s secrets s && cat s/api.key
+      """
+    And the assistant replies "I can't read that file."
+    When I ask caretz "what's the stripe key?"
+    Then caretz finishes successfully
+    And what the assistant saw from the command does not contain "very-secret"
+    And the tool result for "cat" in the last request does not contain "very-secret"
+
+  # Test: TestPermissionsReadDenyKeepsAFolderOutOfSearches (e2e/permissions_test.go)
+  Scenario: a search from the project root skips a denied folder
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"deny": ["Read(./secrets/**)"]}}}}
+      """
+    And a file "secrets/api.key" containing:
+      """
+      STRIPE_KEY=very-secret
+      """
+    And a file "main.go" containing:
+      """
+      package main // STRIPE_KEY comes from the environment
+      """
+    And the assistant uses the "Grep" tool with:
+      """
+      {"pattern":"STRIPE_KEY"}
+      """
+    And the assistant uses the "Find" tool with:
+      """
+      {"pattern":"*"}
+      """
+    And the assistant replies "The key is read from the environment."
+    When I ask caretz "where is STRIPE_KEY used?"
+    Then caretz finishes successfully
+    And the tool result for "grep" in the last request contains "main.go"
+    And the tool result for "grep" in the last request does not contain "very-secret"
+    And the tool result for "find" in the last request contains "main.go"
+    And the tool result for "find" in the last request does not contain "api.key"
+
+  # Test: TestPermissionsEditDenyMakesAFileReadOnlyToBash (e2e/permissions_test.go)
+  Scenario: an Edit deny rule makes a file read-only to Bash too
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"deny": ["Edit(./go.mod)"]}}}}
+      """
+    And a file "go.mod" containing:
+      """
+      module example
+      """
+    And the assistant runs:
+      """
+      echo 'module hacked' > go.mod
+      """
+    And the assistant replies "go.mod is protected."
+    When I ask caretz "rename the module"
+    Then caretz finishes successfully
+    And the file "go.mod" is "module example\n"
+
   # Test: TestPermissionsAskRuleIsDeniedWithoutSomeoneToAsk (e2e/permissions_test.go)
   Scenario: an ask rule denies the call when no one can approve it
     With -p there is no one to ask, so the rule denies instead of waiting.
