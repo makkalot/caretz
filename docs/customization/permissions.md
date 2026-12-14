@@ -59,6 +59,10 @@ assistant asks you still come through. `default`, `manual` and
 `acceptEdits` change nothing, and any other mode, `bypassPermissions`
 included, is ignored with a warning: settings never switch the sandbox off.
 
+A resumed session follows the rules in force now, not the ones it started
+with. If that drops a `deny` rule the session had, for example after you
+resume it under another profile, caretz warns once and names the rule.
+
 ## Rule Syntax
 
 - `Bash(npm test)` matches that exact command. `*` matches anything:
