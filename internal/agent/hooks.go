@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/makkalot/caretz/internal/hooks"
 	"github.com/makkalot/caretz/internal/tools"
@@ -40,6 +41,8 @@ type sessionHooks struct {
 	runner hooks.CommandRunner
 	// started is set once SessionStart has fired in this process.
 	started bool
+	// promptID is the user message the latest turn answered.
+	promptID string
 }
 
 // HookStopError ends a turn because a hook replied with continue: false.
@@ -161,8 +164,9 @@ func (a *AgentSession) inheritHooks(parent *AgentSession) {
 }
 
 // hookEnv returns the policy and environment hooks run with, or nil when the
-// session has none.
-func (a *AgentLoop) hookEnv() (*hooks.Policy, hooks.Env, *sessionHooks) {
+// session has none. The prompt id is the message ctx's turn answers, else
+// the last one a hook saw, so SessionEnd still names it.
+func (a *AgentLoop) hookEnv(ctx context.Context) (*hooks.Policy, hooks.Env, *sessionHooks) {
 	a.hooksMu.RLock()
 	state := a.hooks
 	a.hooksMu.RUnlock()
@@ -198,6 +202,16 @@ func (a *AgentLoop) hookEnv() (*hooks.Policy, hooks.Env, *sessionHooks) {
 	if state.subagent {
 		env.AgentID = state.sessionID
 	}
+	env.Model, env.Effort = a.Model(), a.ReasoningEffort()
+	if a.contextManager != nil {
+		env.ContextWindow = a.contextManager.ContextWindow()
+	}
+	a.hooksMu.Lock()
+	if id := tools.ActorMetadataFromContext(ctx).MessageID; id != "" {
+		state.promptID = id
+	}
+	env.PromptID = state.promptID
+	a.hooksMu.Unlock()
 	if state.runner != nil {
 		env.Runner = state.runner
 	} else if registry != nil {
@@ -211,7 +225,7 @@ func (a *AgentLoop) hookEnv() (*hooks.Policy, hooks.Env, *sessionHooks) {
 // to the result, and an error when the call must not run. An "ask" asks the
 // user through the session's approval flow; with no one to ask it denies.
 func (a *AgentLoop) preToolUse(ctx context.Context, tc llm.ToolCall) (llm.ToolCall, string, error) {
-	policy, env, _ := a.hookEnv()
+	policy, env, _ := a.hookEnv(ctx)
 	if policy == nil {
 		return tc, "", nil
 	}
@@ -299,13 +313,13 @@ func hookCommand(tc llm.ToolCall) string {
 }
 
 // postToolUse runs PostToolUse (or PostToolUseFailure) hooks and returns the
-// content the model sees for the result.
-func (a *AgentLoop) postToolUse(ctx context.Context, tc llm.ToolCall, content string, failed bool) (string, error) {
-	policy, env, _ := a.hookEnv()
+// content the model sees for the result. duration is how long the call ran.
+func (a *AgentLoop) postToolUse(ctx context.Context, tc llm.ToolCall, content string, failed bool, duration time.Duration) (string, error) {
+	policy, env, _ := a.hookEnv(ctx)
 	if policy == nil {
 		return content, nil
 	}
-	result := policy.PostToolUse(ctx, env, tc.Name, tc.ID, tc.Arguments, content, failed)
+	result := policy.PostToolUse(ctx, env, tc.Name, tc.ID, tc.Arguments, content, failed, duration)
 	if result.Output != nil {
 		content = *result.Output
 	}
@@ -321,7 +335,7 @@ func (a *AgentLoop) postToolUse(ctx context.Context, tc llm.ToolCall, content st
 // as a hooks status; callers treat the error as a clean stop.
 func (a *AgentLoop) hookStopped(reason string) error {
 	stopped := &HookStopError{Reason: reason}
-	if _, env, _ := a.hookEnv(); env.Notify != nil {
+	if _, env, _ := a.hookEnv(context.Background()); env.Notify != nil {
 		env.Notify(stopped.Notice())
 	} else {
 		a.logger.Warn("hooks: %s", stopped.Notice())
@@ -332,7 +346,7 @@ func (a *AgentLoop) hookStopped(reason string) error {
 // stopHook runs Stop (SubagentStop in a child) hooks for a final answer and
 // reports whether they keep the turn going, with the reason for the model.
 func (a *AgentLoop) stopHook(ctx context.Context, answer string, active bool) (bool, string) {
-	policy, env, state := a.hookEnv()
+	policy, env, state := a.hookEnv(ctx)
 	if policy == nil {
 		return false, ""
 	}
@@ -384,11 +398,18 @@ func (a *AgentLoop) appendStopContinuation(answer, note *types.Event) {
 // promptHooks runs SessionStart, the first time in this process, and
 // UserPromptSubmit for a new user message. It returns context for the model
 // to store with the message. origin, when a peer bot sent the message,
-// reaches hooks as caretz.peer.
-func (a *AgentSession) promptHooks(ctx context.Context, prompt string, origin *eventing.MessageOrigin) (string, error) {
-	policy, env, state := a.hookEnv()
+// reaches hooks as caretz.peer. messageID is the message's id, the turn's
+// prompt_id.
+func (a *AgentSession) promptHooks(ctx context.Context, prompt, messageID string, origin *eventing.MessageOrigin) (string, error) {
+	policy, env, state := a.hookEnv(ctx)
 	if policy == nil {
 		return "", nil
+	}
+	if messageID != "" {
+		a.hooksMu.Lock()
+		state.promptID = messageID
+		a.hooksMu.Unlock()
+		env.PromptID = messageID
 	}
 	if origin != nil && origin.Source == eventing.AsyncRunPeer {
 		env.Peer = maps.Clone(origin.Fields)
@@ -429,7 +450,7 @@ func (a *AgentSession) promptHooks(ctx context.Context, prompt string, origin *e
 // sessionEndHooks runs SessionEnd hooks as a top-level session closes, if
 // its SessionStart fired in this process. A subagent's end is SubagentStop.
 func (a *AgentSession) sessionEndHooks(reason string) {
-	policy, env, state := a.hookEnv()
+	policy, env, state := a.hookEnv(context.Background())
 	if policy == nil || state.subagent {
 		return
 	}

@@ -310,19 +310,36 @@ func TestPostToolUseContextAndBlock(t *testing.T) {
 		"explain": {ExitCode: 2, Stderr: "the file is generated; edit the template"},
 	}}
 	policy := Build([]Source{hooksSource(t, ScopeHome, block)}, true)
-	got := policy.PostToolUse(context.Background(), testEnv(runner), "Write", "c", `{"file_path":"x.go","content":"y"}`, "wrote x.go", false)
+	got := policy.PostToolUse(context.Background(), testEnv(runner), "Write", "c", `{"file_path":"x.go","content":"y"}`, "wrote x.go", false, 0)
 	if !strings.Contains(got.AdditionalContext, "lint failed: x.go:3") || !strings.Contains(got.AdditionalContext, "run gofmt") {
 		t.Errorf("PostToolUse context = %q", got.AdditionalContext)
 	}
 	if runner.inputs["lint"]["tool_response"] != "wrote x.go" {
 		t.Errorf("tool_response = %v", runner.inputs["lint"]["tool_response"])
 	}
-	failed := policy.PostToolUse(context.Background(), testEnv(runner), "Edit", "c", `{"file_path":"gen.go","edits":[]}`, "error: x", true)
+	failed := policy.PostToolUse(context.Background(), testEnv(runner), "Edit", "c", `{"file_path":"gen.go","edits":[]}`, "error: x", true, 0)
 	if !strings.Contains(failed.AdditionalContext, "generated") {
 		t.Errorf("PostToolUseFailure context = %q", failed.AdditionalContext)
 	}
 	if runner.inputs["explain"]["error"] != "error: x" {
 		t.Errorf("error field = %v", runner.inputs["explain"]["error"])
+	}
+	if runner.inputs["explain"]["is_interrupt"] != false {
+		t.Errorf("is_interrupt = %v, want false", runner.inputs["explain"]["is_interrupt"])
+	}
+}
+
+func TestPostToolUseBashResponseHasClaudesShape(t *testing.T) {
+	runner := &fakeRunner{}
+	policy := Build([]Source{hooksSource(t, ScopeHome, `{"PostToolUse":[{"hooks":[{"type":"command","command":"check"}]}]}`)}, true)
+	policy.PostToolUse(context.Background(), testEnv(runner), "Bash", "c", `{"command":"go test"}`, "ok\nFAIL x", false, 1500*time.Millisecond)
+	input := runner.inputs["check"]
+	response, _ := input["tool_response"].(map[string]any)
+	if response["stdout"] != "ok\nFAIL x" || response["stderr"] != "" || response["interrupted"] != false {
+		t.Errorf("tool_response = %v, want Claude's Bash object with the output in stdout", input["tool_response"])
+	}
+	if input["duration_ms"] != float64(1500) {
+		t.Errorf("duration_ms = %v, want 1500", input["duration_ms"])
 	}
 }
 

@@ -121,3 +121,16 @@ from another bot fires `UserPromptSubmit` with `caretz.peer.from` naming
 the sender, and `agent_type` names the bot itself. `CLAUDE_PROJECT_DIR`
 and `CARETZ_PROJECT_DIR` are set to the workspace. `transcript_path` points
 at caretz's own session file, whose format differs from Claude Code's.
+
+The rest of the input follows Claude Code's too (`prompt_id`, `model`,
+`effort`, `context_window`, and `duration_ms` after a tool), and a recorded
+Claude Code run checks it. Where caretz differs:
+
+- Bash's `tool_response` has Claude Code's fields, but caretz keeps one
+  output stream: `stdout` holds everything the command printed, as the
+  assistant saw it, and `stderr` is empty. Other tools send their result
+  text, where Claude Code sends an object per tool.
+- Bash's `tool_input.description` and WebFetch's `tool_input.prompt` are
+  never set; caretz's tools don't take them.
+- `Stop` has no `background_tasks` or `session_crons`, and `SubagentStop`
+  no `agent_transcript_path`.

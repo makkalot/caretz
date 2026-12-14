@@ -61,3 +61,6 @@ by surprise. The same blocks also work inside a caretz profile, as
   are skipped with a warning.
 - **The transcript differs.** `transcript_path` points at caretz's session
   file, so a hook that parses Claude Code's transcript won't work.
+- **Some input fields differ.** Only Bash's `tool_response` is an object
+  like Claude Code's; a few fields are missing
+  ([what a hook sees](hooks.md#what-a-hook-sees)).

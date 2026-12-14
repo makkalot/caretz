@@ -380,6 +380,40 @@ func TestHookStopBlockContinuesUntilCap(t *testing.T) {
 	}
 }
 
+func TestHookEnvDescribesTheSession(t *testing.T) {
+	provider := &scriptedProvider{}
+	runner := &hookRunner{}
+	settings := `{"Hooks":{
+		"UserPromptSubmit":[{"hooks":[{"type":"command","command":"prompt"}]}],
+		"PreToolUse":[{"hooks":[{"type":"command","command":"pre"}]}],
+		"PostToolUse":[{"hooks":[{"type":"command","command":"post"}]}]}}`
+	session, workspace := newHookSession(t, settings, provider, runner)
+	path := writeWorkspaceFile(t, workspace, "notes.txt", "the notes")
+	provider.responses = []llm.Response{toolCallResponse("read-notes", "Read", map[string]any{"file_path": path}), finalResponse("ok")}
+
+	if _, err := session.Call(context.Background(), "read notes"); err != nil {
+		t.Fatal(err)
+	}
+	prompt, pre, post := runner.calls("prompt"), runner.calls("pre"), runner.calls("post")
+	if len(prompt) != 1 || len(pre) != 1 || len(post) != 1 {
+		t.Fatalf("hook runs: prompt %d, pre %d, post %d", len(prompt), len(pre), len(post))
+	}
+	id, _ := prompt[0]["prompt_id"].(string)
+	if id == "" || pre[0]["prompt_id"] != id || post[0]["prompt_id"] != id {
+		t.Fatalf("prompt_id: prompt %v, pre %v, post %v; want one id for the turn", prompt[0]["prompt_id"], pre[0]["prompt_id"], post[0]["prompt_id"])
+	}
+	if pre[0]["model"] != "scripted" {
+		t.Errorf("model = %v, want the provider's model", pre[0]["model"])
+	}
+	window, _ := pre[0]["context_window"].(map[string]any)
+	if size, _ := window["context_window_size"].(float64); size <= 0 {
+		t.Errorf("context_window = %v, want the session's window", pre[0]["context_window"])
+	}
+	if _, ok := post[0]["duration_ms"].(float64); !ok {
+		t.Errorf("duration_ms = %v, want a number", post[0]["duration_ms"])
+	}
+}
+
 func TestHookSessionEndFiresOnClose(t *testing.T) {
 	settings := `{"Hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"bye"}]}]}}`
 	t.Run("after a prompt", func(t *testing.T) {

@@ -285,6 +285,8 @@ func TestToolInputRoundTrip(t *testing.T) {
 		claude    map[string]any
 	}{
 		{"Bash", `{"command":"ls","timeout_seconds":30}`, map[string]any{"command": "ls", "timeout": int64(30000)}},
+		{"Bash", `{"command":"make","background":true}`, map[string]any{"command": "make", "run_in_background": true}},
+		{"CallSubagent", `{"agent":"explore","task":"look","background":true}`, map[string]any{"agent": "explore", "subagent_type": "explore", "task": "look", "prompt": "look", "run_in_background": true}},
 		// Edit and MultiEdit take Claude's shape already, so they pass through.
 		{"Edit", `{"file_path":"a.go","old_string":"x","new_string":"y","replace_all":true}`, map[string]any{"file_path": "a.go", "old_string": "x", "new_string": "y", "replace_all": true}},
 		{"MultiEdit", `{"file_path":"a.go","edits":[{"old_string":"x","new_string":"y"},{"old_string":"p","new_string":"q"}]}`, map[string]any{"file_path": "a.go", "edits": []any{map[string]any{"old_string": "x", "new_string": "y"}, map[string]any{"old_string": "p", "new_string": "q"}}}},

@@ -57,6 +57,11 @@ func ClaudeInput(caretzName, arguments string) map[string]any {
 	if arguments != "" {
 		_ = json.Unmarshal([]byte(arguments), &input)
 	}
+	// Claude calls caretz's background argument run_in_background.
+	if background, ok := input["background"]; ok && (caretzName == "Bash" || caretzName == "CallSubagent") {
+		delete(input, "background")
+		input["run_in_background"] = background
+	}
 	switch caretzName {
 	case "Bash":
 		if seconds, ok := number(input["timeout_seconds"]); ok {
@@ -84,6 +89,10 @@ func CaretzArguments(caretzName string, input map[string]any) (string, error) {
 	converted := maps.Clone(input)
 	if converted == nil {
 		converted = map[string]any{}
+	}
+	if background, ok := converted["run_in_background"]; ok && (caretzName == "Bash" || caretzName == "CallSubagent") {
+		delete(converted, "run_in_background")
+		converted["background"] = background
 	}
 	switch caretzName {
 	case "Bash":
