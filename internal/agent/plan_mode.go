@@ -81,6 +81,7 @@ func announcedPlanMode(messages []llm.Message) bool {
 // StripModeNotice removes the mode notices caretz appends to user messages so
 // replayed conversations show what the user typed.
 func StripModeNotice(content string) string {
+	content = StripHookContext(content)
 	if !strings.Contains(content, "<caretz-mode ") {
 		return content
 	}

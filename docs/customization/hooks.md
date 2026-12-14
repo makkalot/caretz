@@ -1,0 +1,96 @@
+---
+title: "Hooks"
+weight: 50
+description: "Run your own scripts before and after tool calls, on each prompt, and before caretz stops."
+---
+
+# Hooks
+
+Hooks run your own commands at fixed points in a turn: format every file the
+assistant edits, block a command you never want run, or keep the assistant
+working until the tests pass. The config has the same shape as Claude Code's,
+so hooks you already wrote for Claude Code work unchanged
+([sharing settings with Claude Code](claude-code.md)).
+
+Format Go files after every edit, in `~/.config/caretz/config.json`:
+
+```json
+{
+  "profiles": {
+    "general": {
+      "hooks": {
+        "PostToolUse": [{
+          "matcher": "Edit|Write",
+          "hooks": [{"type": "command", "command": "f=$(jq -r .tool_input.file_path); case $f in *.go) gofmt -w \"$f\";; esac"}]
+        }]
+      }
+    }
+  }
+}
+```
+
+Each hook gets the event as JSON on stdin and answers with its exit code:
+`0` goes on, and `2` blocks, with stderr as the reason the assistant sees.
+A Stop hook that won't let the turn end while tests fail:
+
+```json
+{
+  "profiles": {
+    "general": {
+      "hooks": {
+        "Stop": [{"hooks": [{"type": "command", "command": "go test ./... >/dev/null 2>&1 || { echo 'go test fails; fix it before you stop' >&2; exit 2; }"}]}]
+      }
+    }
+  }
+}
+```
+
+Hooks run in the same [sandbox](../sandboxing/_index.md) as Bash: they can
+write in the workspace and reach only allowlisted hosts. A notification hook
+that posts to a chat service needs that host in the
+[network allowlist](../sandboxing/network.md).
+
+## Events
+
+| Event | When | A hook can |
+|---|---|---|
+| `PreToolUse` | before a tool runs | deny, ask, allow, or rewrite the input (`updatedInput`) |
+| `PostToolUse` | after a tool succeeds | add context for the assistant, or replace the output |
+| `PostToolUseFailure` | after a tool fails | add context |
+| `UserPromptSubmit` | before your message is sent | block it, or add context (plain stdout counts) |
+| `Stop` / `SubagentStop` | the assistant gives its final answer | keep it working, up to 8 times in a row |
+| `SessionStart` | the first prompt of a run (`startup` or `resume`) | add context |
+
+Other Claude Code events, and handler types other than `command`, are read
+and skipped with a warning. Exit codes and JSON replies follow Claude Code's
+hooks reference.
+
+## Where Hooks Come From
+
+Hooks in your home config, or in a `--config-root` config, run as written.
+Hooks in a workspace `.caretz/config.json` or `.claude/settings.json` come
+with the repository, so they don't run until you trust them:
+
+```sh
+caretz --trust-workspace-hooks
+```
+
+This records the current hooks and `allow` rules in
+`~/.config/caretz/trust.json`. If they change, caretz skips them again and
+warns until you rerun with the flag. The assistant can't edit these settings
+files: they are read-only to its tools.
+
+Hooks from every file add up; a later file can't remove one.
+`disableAllHooks: true` turns them all off, but from a workspace file only
+once that workspace is trusted. Profiles add hooks too: a hook in
+`profiles.ci` runs only with `--profile ci`
+([profiles](../profiles/_index.md)).
+
+## What a Hook Sees
+
+Hooks see Claude Code's tool names and input fields, so matchers and `jq`
+paths carry over: `Find` is `Glob`, `CallSubagent` is `Agent`, and an `Edit`
+with one change arrives as `old_string`/`new_string`. The input also has a
+`caretz` field, so a script can tell which tool runs it. `CLAUDE_PROJECT_DIR`
+and `CARETZ_PROJECT_DIR` are set to the workspace. `transcript_path` points
+at caretz's own session file, whose format differs from Claude Code's.

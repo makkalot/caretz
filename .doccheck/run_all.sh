@@ -28,8 +28,10 @@ python3 .doccheck/cli_check.py | tail -3 || rc=1
 echo
 echo "═══ 5. config JSON examples ═══"
 "$GO" build -o .doccheck/bin-cfgcheck ./.doccheck/cfgcheck 2>/dev/null
-# Zed settings.json examples in docs/acp.md are third-party schema.
-.doccheck/bin-cfgcheck .doccheck/blocks docs_acp__b02.json docs_acp__b03.json | tail -2 || rc=1
+# Zed settings.json examples in docs/acp.md and the Claude Code
+# .claude/settings.json example in docs/customization/claude-code.md are
+# third-party schema.
+.doccheck/bin-cfgcheck .doccheck/blocks docs_acp__b02.json docs_acp__b03.json docs_customization_claude-code__b03.json | tail -2 || rc=1
 echo
 echo "═══ 6. skill / subagent / AGENTS.md examples ═══"
 "$GO" build -o .doccheck/bin-rescheck ./.doccheck/rescheck 2>/dev/null

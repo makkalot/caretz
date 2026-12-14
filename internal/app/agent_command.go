@@ -372,6 +372,10 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	}
 	session.SetSubagentModelResolver(subagentModelResolver{fileConfig: fileConfig, policyFor: policyFor, llmTimeout: runtimeConfig.LLMTimeout, llmMaxAttempts: runtimeConfig.LLMMaxAttempts, logger: logger})
 	session.SetLoopGuard(rt.LoopGuard)
+	session.SetHooks(rt.Hooks, rt.CWD)
+	if peerName != "" {
+		session.SetHookAgentType(peerName)
+	}
 	if err := session.ValidateLoopGuard(ctx); err != nil {
 		output.Errorf(stderr, "loop guard judge: %v", err)
 		return 1

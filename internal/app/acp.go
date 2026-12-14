@@ -1469,6 +1469,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		allowedModels:  s.allowedModels,
 	})
 	session.SetLoopGuard(s.rt.LoopGuard)
+	session.SetHooks(s.rt.Hooks, s.rt.CWD)
 	if err := session.ValidateLoopGuard(s.rt.Ctx); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("loop guard judge: %w", err)

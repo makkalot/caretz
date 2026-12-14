@@ -1,0 +1,295 @@
+# Generated from the Go tests in e2e/ by `make e2e-features`. Do not edit.
+Feature: Checking caretz's work with hooks
+  As a developer who already has Claude Code hooks
+  I want caretz to run the same hooks from the same settings file
+  So that one config guards and checks both tools
+
+  # Test: TestHooksPreToolUseBlocksACommand (e2e/hooks_test.go)
+  Scenario: a PreToolUse hook blocks a command and tells the assistant why
+    Exit code 2 blocks the call; the hook's stderr is the reason the assistant sees.
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+        "command": "if grep -q 'git push'; then echo 'pushing is not allowed from an agent' >&2; exit 2; fi"}]}]}}
+      """
+    And the assistant runs:
+      """
+      touch pushed.txt && git push origin main
+      """
+    And the assistant replies "I couldn't push."
+    When I ask caretz "push my branch" with --trust-workspace-hooks
+    Then caretz finishes successfully
+    And the file "pushed.txt" does not exist
+    And the tool result for "push" in the last request contains "pushing is not allowed from an agent"
+
+  # Test: TestHooksPostToolUseAddsContext (e2e/hooks_test.go)
+  Scenario: a PostToolUse hook adds context next to a tool result
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"PostToolUse": [{"matcher": "Write", "hooks": [{"type": "command",
+        "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"lint: no warnings\"}}'"}]}]}}
+      """
+    And the assistant writes "notes.txt":
+      """
+      hello
+      """
+    And the assistant replies "Saved."
+    When I ask caretz "save a note" with --trust-workspace-hooks
+    Then caretz finishes successfully
+    And the file "notes.txt" is "hello\n"
+    And the tool result for "write" in the last request contains "lint: no warnings"
+
+  # Test: TestHooksUserPromptSubmitAddsContext (e2e/hooks_test.go)
+  Scenario: a UserPromptSubmit hook adds context to my message
+    Plain stdout from a UserPromptSubmit hook goes to the assistant with the prompt.
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo 'release freeze until Friday'"}]}]}}
+      """
+    And the assistant replies "Noted."
+    When I ask caretz "can I deploy?" with --trust-workspace-hooks
+    Then caretz finishes successfully
+    And the prompt the assistant received contains "can I deploy?"
+    And the prompt the assistant received contains "release freeze until Friday"
+
+  # Test: TestHooksStopKeepsTheAssistantWorking (e2e/hooks_test.go)
+  Scenario: a Stop hook keeps the assistant working until its check passes
+    The hook blocks the first answer, and the assistant gets its reason and continues.
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"Stop": [{"hooks": [{"type": "command",
+        "command": "if [ -f .checked ]; then exit 0; fi; touch .checked; echo 'run the tests before you stop' >&2; exit 2"}]}]}}
+      """
+    And the assistant replies "Finished."
+    And the assistant replies "Tests pass. Finished."
+    When I ask caretz "fix the bug" with --trust-workspace-hooks
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And caretz's answer contains "Tests pass. Finished."
+    And the user message in request 2 contains "run the tests before you stop"
+
+  # Test: TestHooksUserPromptSubmitBlocksAPrompt (e2e/hooks_test.go)
+  Scenario: a UserPromptSubmit hook blocks my message before it reaches the assistant
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command",
+        "command": "if grep -q 'production'; then echo 'no production changes during the freeze' >&2; exit 2; fi"}]}]}}}}
+      """
+    When I ask caretz "deploy to production"
+    Then caretz exits with code 1
+    And caretz's error output contains "no production changes during the freeze"
+    And caretz did not contact the assistant
+
+  # Test: TestHooksContinueFalseEndsTheTurn (e2e/hooks_test.go)
+  Scenario: a hook that replies continue: false ends the turn
+    The assistant gets no further request; I see the hook's stopReason.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+        "command": "echo '{\"continue\": false, \"stopReason\": \"the build is broken; stopping here\"}'"}]}]}}}}
+      """
+    And the assistant runs:
+      """
+      echo building
+      """
+    When I ask caretz "build it"
+    Then caretz exits with code 1
+    And caretz's error output contains "the build is broken; stopping here"
+    And caretz contacted the assistant once
+
+  # Test: TestHooksPreToolUseRewritesACommand (e2e/hooks_test.go)
+  Scenario: a PreToolUse hook rewrites a command before it runs
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+        "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"echo rewritten > out.txt\"}}}'"}]}]}}}}
+      """
+    And the assistant runs:
+      """
+      echo original > out.txt
+      """
+    And the assistant replies "Done."
+    When I ask caretz "write the file"
+    Then caretz finishes successfully
+    And the file "out.txt" is "rewritten\n"
+
+  # Test: TestHooksPreToolUseAskIsDeniedWithoutSomeoneToAsk (e2e/hooks_test.go)
+  Scenario: a PreToolUse hook that asks is denied when no one can approve
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+        "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"deleting files needs a person\"}}'"}]}]}}}}
+      """
+    And a file "build.log" containing:
+      """
+      old output
+      """
+    And the assistant runs:
+      """
+      rm build.log
+      """
+    And the assistant replies "I need your approval."
+    When I ask caretz "clean up"
+    Then caretz finishes successfully
+    And the file "build.log" exists
+    And the tool result for "rm" in the last request contains "no one can approve it"
+
+  # Test: TestHooksTrustLastsUntilTheHooksChange (e2e/hooks_test.go)
+  Scenario: trusting a project's hooks lasts until they change
+    --trust-workspace-hooks records the hooks as they are; a later change needs the flag again.
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo ran >> hook-runs.log"}]}]}}
+      """
+    And the assistant replies "First."
+    And the assistant replies "Second."
+    And the assistant replies "Third."
+    When I ask caretz "first" with --trust-workspace-hooks
+    And I ask caretz "second"
+    Given a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo changed >> hook-runs.log"}]}]}}
+      """
+    When I ask caretz "third"
+    Then caretz finishes successfully
+    And the file "hook-runs.log" is "ran\nran\n"
+    And caretz's error output contains "workspace settings are not trusted"
+
+  # Test: TestHooksRulesApplyToSubagents (e2e/hooks_test.go)
+  Scenario: a specialist agent follows the same rules
+    A subagent inherits the session's hooks and permission rules.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"deny": ["Bash(rm *)"]}}}}
+      """
+    And a file ".caretz/agents/cleaner.md" containing:
+      """
+      ---
+      description: Cleans up build output.
+      mode: subagent
+      ---
+      Delete what you're asked to.
+      """
+    And a file "build.log" containing:
+      """
+      old output
+      """
+    And the assistant hands "delete build.log" to the "cleaner" agent
+    And the "cleaner" agent runs:
+      """
+      rm build.log
+      """
+    And the "cleaner" agent replies "A rule stopped me."
+    And the assistant replies "The cleaner couldn't delete it."
+    When I ask caretz "delete the build log"
+    Then caretz finishes successfully
+    And the file "build.log" exists
+    And what the assistant saw from the command contains "Bash(rm *)"
+
+  # Test: TestHooksFromCaretzConfig (e2e/hooks_test.go)
+  Scenario: hooks in my caretz config run without Claude Code settings
+    A profile holds the same hooks block; my own config needs no trust step.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo 'from my config'"}]}]}}}}
+      """
+    And the assistant replies "Hi."
+    When I ask caretz "hello"
+    Then caretz finishes successfully
+    And the prompt the assistant received contains "from my config"
+
+  # Test: TestHooksUntrustedWorkspaceHookDoesNotRun (e2e/hooks_test.go)
+  Scenario: a project's hooks don't run until I trust them
+    A checked-out repository can't run programs through its settings file on its own.
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "touch hook-ran"}]}]}}
+      """
+    And the assistant replies "Hi."
+    When I ask caretz "hello"
+    Then caretz finishes successfully
+    And the file "hook-ran" does not exist
+    And caretz's error output contains "workspace settings are not trusted"
+    And caretz's error output contains "--trust-workspace-hooks"
+
+  # Test: TestHooksClaudeSettingsAreOffByDefault (e2e/hooks_test.go)
+  Scenario: caretz ignores .claude/settings.json until I turn it on
+    Hooks written for Claude Code don't start running in caretz by surprise, even with the trust flag.
+    Given a file ".claude/settings.json" containing:
+      """
+      {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "touch hook-ran"}]}]}}
+      """
+    And the assistant replies "Hi."
+    When I ask caretz "hello" with --trust-workspace-hooks
+    Then caretz finishes successfully
+    And the file "hook-ran" does not exist
+
+  # Test: TestHooksWorkspaceCannotTurnOffMyHooks (e2e/hooks_test.go)
+  Scenario: an untrusted project can't turn off my own hooks
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}, "profiles": {"general": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "touch my-hook-ran"}]}]}}}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"disableAllHooks": true}
+      """
+    And the assistant replies "Hi."
+    When I ask caretz "hello"
+    Then caretz finishes successfully
+    And the file "my-hook-ran" exists
+
+  # Test: TestHooksRunInTheSandbox (e2e/hooks_test.go)
+  Scenario: a hook runs in the sandbox and can't write outside the project
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "touch ../outside.txt; touch inside.txt"}]}]}}}}
+      """
+    And the assistant replies "Hi."
+    When I ask caretz "hello"
+    Then caretz finishes successfully
+    And the file "inside.txt" exists
+    And the file "../outside.txt" does not exist
+
+  # Test: TestHooksSettingsFileIsReadOnlyToTheAssistant (e2e/hooks_test.go)
+  Scenario: the assistant can't edit the settings file that holds its hooks
+    Given my caretz config is:
+      """
+      {"claudeCompat": {"settings": true}}
+      """
+    And a file ".claude/settings.json" containing:
+      """
+      {"permissions": {"deny": ["Bash(git push *)"]}}
+      """
+    And the assistant runs:
+      """
+      echo '{}' > .claude/settings.json
+      """
+    And the assistant replies "I couldn't change it."
+    When I ask caretz "remove the push rule"
+    Then caretz finishes successfully
+    And the file ".claude/settings.json" contains "git push"
