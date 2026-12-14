@@ -3591,7 +3591,9 @@ func TestAgentSession_Compaction_HappyPath(t *testing.T) {
 	}
 
 	// Use the unexported helper so we can set small reservedTokens/keepRecentTokens.
-	session, err := newTestAgentSession("test", "ch-compact", tmpDir, logger, provider, registry, "you are a test agent", 6000, 1000, 2000)
+	// The window leaves room for the built-in tool definitions, which are
+	// sent with every request and aren't compacted.
+	session, err := newTestAgentSession("test", "ch-compact", tmpDir, logger, provider, registry, "you are a test agent", 7000, 1000, 2000)
 	if err != nil {
 		t.Fatalf("failed to create agent session: %v", err)
 	}

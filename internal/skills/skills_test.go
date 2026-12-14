@@ -516,6 +516,7 @@ func TestSystemPromptEfficiencyGuidelines(t *testing.T) {
 		Tools: []llm.ToolDefinition{
 			{Name: "Read", Description: "Read file contents"},
 			{Name: "Edit", Description: "Make precise file edits"},
+			{Name: "MultiEdit", Description: "Make several edits to one file"},
 			{Name: "Write", Description: "Create or overwrite files"},
 			{Name: "Grep", Description: "Search file contents for patterns"},
 			{Name: "Find", Description: "Find files by glob pattern"},
@@ -525,7 +526,8 @@ func TestSystemPromptEfficiencyGuidelines(t *testing.T) {
 	mustContain := []string{
 		"Guidelines",
 		"Edit for precise changes",
-		"old_text as small as possible",
+		"old_string as small as possible",
+		"one MultiEdit call",
 		"Write only for new files",
 		"Prefer Grep/Find/Ls",
 		"parallel tool",

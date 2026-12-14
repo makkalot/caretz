@@ -2,7 +2,6 @@ package hooks
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"math"
 )
@@ -64,20 +63,6 @@ func ClaudeInput(caretzName, arguments string) map[string]any {
 			delete(input, "timeout_seconds")
 			input["timeout"] = int64(seconds * 1000)
 		}
-	case "Edit":
-		edits, _ := input["edits"].([]any)
-		converted := make([]any, 0, len(edits))
-		for _, raw := range edits {
-			edit, _ := raw.(map[string]any)
-			converted = append(converted, map[string]any{"old_string": edit["old_text"], "new_string": edit["new_text"]})
-		}
-		delete(input, "edits")
-		if len(converted) == 1 {
-			edit := converted[0].(map[string]any)
-			input["old_string"], input["new_string"], input["replace_all"] = edit["old_string"], edit["new_string"], false
-		} else {
-			input["edits"] = converted
-		}
 	case "CallSubagent":
 		if _, ok := input["subagent_type"]; !ok {
 			if agent, ok := input["agent"]; ok {
@@ -106,37 +91,6 @@ func CaretzArguments(caretzName string, input map[string]any) (string, error) {
 			delete(converted, "timeout")
 			converted["timeout_seconds"] = int64(math.Ceil(ms / 1000))
 		}
-	case "Edit":
-		if replaceAll, _ := converted["replace_all"].(bool); replaceAll {
-			return "", fmt.Errorf("replace_all is not supported by caretz Edit")
-		}
-		delete(converted, "replace_all")
-		var edits []any
-		if old, ok := converted["old_string"]; ok {
-			edits = append(edits, map[string]any{"old_text": old, "new_text": converted["new_string"]})
-			delete(converted, "old_string")
-			delete(converted, "new_string")
-		} else if list, ok := converted["edits"].([]any); ok {
-			for _, raw := range list {
-				edit, ok := raw.(map[string]any)
-				if !ok {
-					return "", fmt.Errorf("edits must be objects")
-				}
-				old, hasOld := edit["old_string"]
-				if !hasOld {
-					old = edit["old_text"]
-				}
-				replacement, hasNew := edit["new_string"]
-				if !hasNew {
-					replacement = edit["new_text"]
-				}
-				edits = append(edits, map[string]any{"old_text": old, "new_text": replacement})
-			}
-		}
-		if edits == nil {
-			return "", fmt.Errorf("edit input needs old_string/new_string or edits")
-		}
-		converted["edits"] = edits
 	}
 	data, err := json.Marshal(converted)
 	if err != nil {

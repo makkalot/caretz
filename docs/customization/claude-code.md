@@ -26,7 +26,7 @@ project file blocks pushes and formats edited Go files in both tools:
 {
   "permissions": {"deny": ["Bash(git push *)"]},
   "hooks": {
-    "PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command",
+    "PostToolUse": [{"matcher": "Edit|MultiEdit|Write", "hooks": [{"type": "command",
       "command": "f=$(jq -r .tool_input.file_path); case $f in *.go) gofmt -w \"$f\";; esac"}]}]
   }
 }

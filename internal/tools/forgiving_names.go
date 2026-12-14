@@ -10,7 +10,7 @@ import (
 // builtInToolNames lists the names isBuiltInToolName accepts, for resolving
 // near-miss spellings of them.
 var builtInToolNames = []string{
-	"Read", "Edit", "Write", "Find", "Bash", "Grep", "Ls",
+	"Read", "Edit", "MultiEdit", "Write", "Find", "Bash", "Grep", "Ls",
 	"UpdateTasks", "ListTasks", "CallSubagent",
 	"WebSearch", "WebFetch", "LocalImage", "SendFile", AskUserToolName,
 }

@@ -153,8 +153,8 @@ func TestParseToolArgsCoercesNearMisses(t *testing.T) {
 		}
 	})
 	t.Run("array sent as a JSON string", func(t *testing.T) {
-		var args EditToolArguments
-		err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":"[{\"old_text\":\"a\",\"new_text\":\"b\"}]"}`}, &args)
+		var args MultiEditToolArguments
+		err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":"[{\"old_string\":\"a\",\"new_string\":\"b\"}]"}`}, &args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,8 +163,8 @@ func TestParseToolArgsCoercesNearMisses(t *testing.T) {
 		}
 	})
 	t.Run("single object where an array is expected", func(t *testing.T) {
-		var args EditToolArguments
-		err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":{"old_text":"a","new_text":"b"}}`}, &args)
+		var args MultiEditToolArguments
+		err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":{"old_string":"a","new_string":"b"}}`}, &args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,8 +173,8 @@ func TestParseToolArgsCoercesNearMisses(t *testing.T) {
 		}
 	})
 	t.Run("single object sent as a JSON string", func(t *testing.T) {
-		var args EditToolArguments
-		err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":"{\"old_text\":\"a\",\"new_text\":\"b\"}"}`}, &args)
+		var args MultiEditToolArguments
+		err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":"{\"old_string\":\"a\",\"new_string\":\"b\"}"}`}, &args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,8 +201,8 @@ func TestParseToolArgsCoercesNearMisses(t *testing.T) {
 		}
 	})
 	t.Run("nested element fields", func(t *testing.T) {
-		var args EditToolArguments
-		if err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":[{"old_text":1,"new_text":2}]}`}, &args); err != nil {
+		var args MultiEditToolArguments
+		if err := parseToolArgs(llm.ToolCall{Arguments: `{"file_path":"a.go","edits":[{"old_string":1,"new_string":2}]}`}, &args); err != nil {
 			t.Fatal(err)
 		}
 		if args.Edits[0].OldText != "1" || args.Edits[0].NewText != "2" {
@@ -228,8 +228,8 @@ func TestParseToolArgsReportsFieldsThatStillDoNotFit(t *testing.T) {
 		{"fraction for an integer", &ReadToolArguments{}, `{"file_path":"a","limit":2.5}`, `limit: expected integer, got 2.5`},
 		{"word for a bool", &GrepToolArguments{}, `{"pattern":"a","literal":"maybe"}`, `literal: expected boolean, got "maybe"`},
 		{"object for a string", &BashToolArguments{}, `{"command":{"run":"ls"}}`, `command: expected string, got {"run":"ls"}`},
-		{"nested element", &EditToolArguments{}, `{"file_path":"a","edits":[{"old_text":["x"],"new_text":"y"}]}`, `edits[0].old_text: expected string, got ["x"]`},
-		{"string for an object array", &EditToolArguments{}, `{"file_path":"a","edits":"replace a with b"}`, `edits: expected array of objects, got "replace a with b"`},
+		{"nested element", &MultiEditToolArguments{}, `{"file_path":"a","edits":[{"old_string":["x"],"new_string":"y"}]}`, `edits[0].old_string: expected string, got ["x"]`},
+		{"string for an object array", &MultiEditToolArguments{}, `{"file_path":"a","edits":"replace a with b"}`, `edits: expected array of objects, got "replace a with b"`},
 		{"not an object", &ReadToolArguments{}, `["a.go"]`, `arguments: expected object, got ["a.go"]`},
 		{"invalid JSON", &ReadToolArguments{}, `{"file_path": a.go}`, `arguments are not valid JSON`},
 	}
@@ -325,8 +325,9 @@ func TestEditMissThroughToolKeepsFileUnchanged(t *testing.T) {
 	registry, dir := workspaceRegistry(t)
 	writeWorkspaceFile(t, dir, "main.go", "func a() {}\nfunc b() {}\n")
 	_, err := registry.HandleToolCall(makeToolCall("edit", "e1", map[string]any{
-		"file_path": "main.go",
-		"edits":     map[string]any{"old_text": "func c() {}", "new_text": "x"},
+		"file_path":  "main.go",
+		"old_string": "func c() {}",
+		"new_string": "x",
 	}))
 	if err == nil || !strings.Contains(err.Error(), "closest matches") {
 		t.Fatalf("got %v", err)

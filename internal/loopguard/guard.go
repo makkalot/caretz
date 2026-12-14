@@ -224,7 +224,7 @@ func (g *Guard) Observe(tool, arguments, content string, isErr bool) {
 		if _, ok := g.examples[fp]; !ok {
 			g.examples[fp] = truncate(strings.TrimSpace(content), 400)
 		}
-	} else if (tool == "Edit" || tool == "Write") && path != "" {
+	} else if (tool == "Edit" || tool == "MultiEdit" || tool == "Write") && path != "" {
 		g.edits[path]++
 	}
 	if g.trigger == "" {

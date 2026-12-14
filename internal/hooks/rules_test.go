@@ -285,8 +285,9 @@ func TestToolInputRoundTrip(t *testing.T) {
 		claude    map[string]any
 	}{
 		{"Bash", `{"command":"ls","timeout_seconds":30}`, map[string]any{"command": "ls", "timeout": int64(30000)}},
-		{"Edit", `{"file_path":"a.go","edits":[{"old_text":"x","new_text":"y"}]}`, map[string]any{"file_path": "a.go", "old_string": "x", "new_string": "y", "replace_all": false}},
-		{"Edit", `{"file_path":"a.go","edits":[{"old_text":"x","new_text":"y"},{"old_text":"p","new_text":"q"}]}`, map[string]any{"file_path": "a.go", "edits": []any{map[string]any{"old_string": "x", "new_string": "y"}, map[string]any{"old_string": "p", "new_string": "q"}}}},
+		// Edit and MultiEdit take Claude's shape already, so they pass through.
+		{"Edit", `{"file_path":"a.go","old_string":"x","new_string":"y","replace_all":true}`, map[string]any{"file_path": "a.go", "old_string": "x", "new_string": "y", "replace_all": true}},
+		{"MultiEdit", `{"file_path":"a.go","edits":[{"old_string":"x","new_string":"y"},{"old_string":"p","new_string":"q"}]}`, map[string]any{"file_path": "a.go", "edits": []any{map[string]any{"old_string": "x", "new_string": "y"}, map[string]any{"old_string": "p", "new_string": "q"}}}},
 		{"Write", `{"file_path":"a","content":"c"}`, map[string]any{"file_path": "a", "content": "c"}},
 	}
 	for _, test := range tests {
@@ -302,9 +303,6 @@ func TestToolInputRoundTrip(t *testing.T) {
 		if !reflect.DeepEqual(roundTripJSON(t, ClaudeInput(test.tool, back)), roundTripJSON(t, test.claude)) {
 			t.Errorf("round trip of %s %s gave %s", test.tool, test.arguments, back)
 		}
-	}
-	if _, err := CaretzArguments("Edit", map[string]any{"file_path": "a", "old_string": "x", "new_string": "y", "replace_all": true}); err == nil {
-		t.Error("CaretzArguments accepted replace_all, which caretz Edit can't do")
 	}
 }
 

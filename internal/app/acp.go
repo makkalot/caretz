@@ -2480,7 +2480,7 @@ func acpToolKind(name string) string {
 	switch name {
 	case "Read", "Ls":
 		return "read"
-	case "Write", "Edit":
+	case "Write", "Edit", "MultiEdit":
 		return "edit"
 	case "Grep", "Find":
 		return "search"

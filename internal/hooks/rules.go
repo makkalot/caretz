@@ -69,7 +69,7 @@ func (r Rule) Bare() bool { return !r.HasSpec }
 // Edit rule covers Write.
 var (
 	readFamily = map[string]bool{"Read": true, "Grep": true, "Find": true, "Ls": true}
-	editFamily = map[string]bool{"Edit": true, "Write": true}
+	editFamily = map[string]bool{"Edit": true, "MultiEdit": true, "Write": true}
 )
 
 // AppliesTo reports whether the rule names the caretz tool, by its caretz or
