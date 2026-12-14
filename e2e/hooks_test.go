@@ -197,6 +197,44 @@ func TestHooksUntrustedWorkspaceHookDoesNotRun(t *testing.T) {
 		Stderr(story.Contains("--trust-workspace-hooks"))
 }
 
+const builderAgentWithHook = "---\n" +
+	"description: Builds the project.\n" +
+	"mode: subagent\n" +
+	`hooks: {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo builder >> agent-hook.log"}]}]}` + "\n" +
+	"---\n" +
+	"Build the project and report the result.\n"
+
+func TestHooksAgentFrontmatterHooksRunOnlyForThatAgent(t *testing.T) {
+	s := hookStories.Scenario(t, "an agent's own hooks run only while that agent works")
+	s.Describe("hooks: in an agent file is one line of JSON, as Claude Code reads it too.")
+	s.Given().
+		File("../config-root/agents/builder.md", builderAgentWithHook).
+		Model(story.RunsCommand("true")).
+		Model(story.Delegates("builder", "build the project")).
+		Model(story.RunsCommand("true").As("builder")).
+		Model(story.Replies("Build passed").As("builder")).
+		Model(story.Replies("The builder says the build passed"))
+	s.When().Ask("build the project")
+	s.Then().
+		Succeeds().
+		File("agent-hook.log", story.Equals("builder\n"))
+}
+
+func TestHooksWorkspaceAgentHooksNeedTrust(t *testing.T) {
+	s := hookStories.Scenario(t, "hooks in a project's agent file don't run until I trust them")
+	s.Given().
+		File(".caretz/agents/builder.md", builderAgentWithHook).
+		Model(story.Delegates("builder", "build the project")).
+		Model(story.RunsCommand("true").As("builder")).
+		Model(story.Replies("Build passed").As("builder")).
+		Model(story.Replies("The builder says the build passed"))
+	s.When().Ask("build the project")
+	s.Then().
+		Succeeds().
+		Missing("agent-hook.log").
+		Stderr(story.Contains("hooks in workspace agents are not trusted"))
+}
+
 func TestHooksClaudeSettingsAreOffByDefault(t *testing.T) {
 	s := hookStories.Scenario(t, "caretz ignores .claude/settings.json until I turn it on")
 	s.Describe("Hooks written for Claude Code don't start running in caretz by surprise, even with the trust flag.")

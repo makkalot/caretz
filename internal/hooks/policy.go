@@ -150,6 +150,12 @@ type Policy struct {
 	// Version is the caretz version hooks see in their input's caretz
 	// field; empty reads as "dev".
 	Version string
+	// agentHooks are the trusted frontmatter hooks of agent files, by path,
+	// as compact JSON (see TrustAgentHooks).
+	agentHooks map[string]string
+	// hooksDisabled is set by disableAllHooks, which turns agent hooks off
+	// too.
+	hooksDisabled bool
 }
 
 // TrustHash returns a digest of the parts of workspace sources that widen
@@ -216,6 +222,7 @@ func Build(sources []Source, workspaceTrusted bool) *Policy {
 	}
 	if disableAll {
 		policy.hooks = map[Event][]boundHandler{}
+		policy.hooksDisabled = true
 	}
 	if len(skippedUntrusted) > 0 {
 		skipped := make([]string, 0, len(skippedUntrusted))
@@ -392,7 +399,8 @@ func (p *Policy) Empty() bool {
 			return false
 		}
 	}
-	return len(p.deny) == 0 && len(p.ask) == 0
+	// Trusted agent hooks keep the policy, so the agents' sessions get them.
+	return len(p.deny) == 0 && len(p.ask) == 0 && len(p.agentHooks) == 0
 }
 
 // Decision is the outcome of permission rules for one call.

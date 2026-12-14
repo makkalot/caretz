@@ -34,7 +34,11 @@ type Env struct {
 	AgentType string
 	AgentID   string
 	PromptID  string
-	Runner    CommandRunner
+	// Peer describes the peer bot whose message started this prompt (from,
+	// messageId, and for a reply inReplyTo and status); hooks see it as
+	// caretz.peer. Empty for a message a person typed.
+	Peer   map[string]string
+	Runner CommandRunner
 	// Notify shows a message to the user, not the model.
 	Notify func(string)
 	// Logf records hook activity in the debug log.
@@ -136,6 +140,11 @@ func (p *Policy) run(ctx context.Context, env Env, event Event, target string, c
 	input["caretz"] = p.caretzInfo("")
 	for key, value := range payload {
 		input[key] = value
+	}
+	if len(env.Peer) > 0 {
+		if info, ok := input["caretz"].(map[string]any); ok {
+			info["peer"] = env.Peer
+		}
 	}
 	data, err := json.Marshal(input)
 	if err != nil {
