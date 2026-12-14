@@ -75,6 +75,8 @@ func (r *Registry) runSessionBash(ctx context.Context, toolCall llm.ToolCall, cw
 	}
 	if opts.OnBackgroundExit != nil {
 		stdout += "\nYou will get a message when it exits; do not poll for it."
+	} else if background {
+		stdout += "\nNo message comes when it exits, and your task ends with your turn: check its log or exit status before you finish."
 	}
 	result := llm.Message{Role: llm.RoleTool, Content: TruncateBashOutput(stdout, MaxBashOutputBytes), ToolCallID: toolCall.ID}
 	if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, background, result, true); escalation != nil {

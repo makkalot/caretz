@@ -846,6 +846,18 @@ func TestGoalProgressShowsToolLifecycleWithoutResultContent(t *testing.T) {
 	}
 }
 
+func TestPlannerToolsAreSummarizedAsCommands(t *testing.T) {
+	for _, tc := range []struct{ tool, args, want string }{
+		{"Git", `{"action":"log","path":"internal/goal","limit":5}`, "log internal/goal"},
+		{"Git", `{"action":"diff","from":"main","to":"HEAD"}`, "diff main HEAD"},
+		{"Investigate", `{"question":"Which python do the tests use?"}`, "Which python do the tests use?"},
+	} {
+		if got := summarizeToolArgs(tc.tool, tc.args); got != tc.want {
+			t.Errorf("summarizeToolArgs(%s, %s) = %q, want %q", tc.tool, tc.args, got, tc.want)
+		}
+	}
+}
+
 func TestSubagentStartShowsTaskLabel(t *testing.T) {
 	out := NewCLIOutput(ModeCompact)
 	event := eventing.NewSubagentInvocationStarted(

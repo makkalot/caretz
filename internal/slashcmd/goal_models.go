@@ -23,8 +23,9 @@ var goalModelOptionDefs = []optionDef{
 }
 
 var (
-	goalStartOptionDefs   = append([]optionDef{{Name: "yes"}}, goalModelOptionDefs...)
-	goalApproveOptionDefs = append(append([]optionDef(nil), goalModelOptionDefs...), optionDef{Name: "edit", TakesValue: true})
+	goalStartOptionDefs   = append([]optionDef{{Name: "yes"}, {Name: "auto"}}, goalModelOptionDefs...)
+	goalRetryOptionDefs   = append([]optionDef{{Name: "auto"}, {Name: "no-auto"}}, goalModelOptionDefs...)
+	goalApproveOptionDefs = append(append([]optionDef{{Name: "auto"}}, goalModelOptionDefs...), optionDef{Name: "edit", TakesValue: true})
 )
 
 const goalModelUsage = "[--model REF] [--planner-model REF] [--worker-model REF] [--verifier-model REF] [--<role>-reasoning VALUE]"

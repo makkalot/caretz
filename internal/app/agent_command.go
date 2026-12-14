@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,7 +114,12 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return 1
 		}
 	}
-	if err := restoreSessionProfile(&baseFlags, selectedAdapter, flagSessionID); err != nil {
+	var confirmSandbox func([]string) (bool, error)
+	if isTerminalStream(stdin) && isTerminalWriter(stderr) {
+		confirmSandbox = terminalSandboxRestoreConfirm(stdin, stderr)
+	}
+	restoredSandbox, skippedSandbox, err := restoreSessionProfile(&baseFlags, selectedAdapter, flagSessionID, confirmSandbox)
+	if err != nil {
 		output.Errorf(stderr, "%v", err)
 		return 1
 	}
@@ -269,6 +275,18 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if !builtinTUI && !quietPrompt {
 		rt.printModelNotices(stderr)
 	}
+	// Restored sandbox flags widen what commands may do, so even quiet runs
+	// say so. The built-in TUI lists them in its startup sections instead.
+	if len(restoredSandbox) > 0 {
+		if builtinTUI {
+			rt.StartupResources.RestoredSandbox = restoredSandbox
+		} else {
+			_, _ = fmt.Fprintln(stderr, sandboxRestoreNotice(restoredSandbox))
+		}
+	}
+	if notice := sandboxSkippedNotice(skippedSandbox); notice != "" {
+		_, _ = fmt.Fprintln(stderr, notice)
+	}
 	logger.Info("%s", modelSummary(runtimeConfig, modelSource(rt.ExplicitModelSource, restoredSession, runtimeConfig)))
 	logger.Info("session %s adapter=%s workspace=%s", sessionID, adapterType, cwd)
 	if prompt == "" && adapterSet && adapterType != "tui" {
@@ -369,7 +387,12 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 	}
 	if !baseFlags.Incognito {
-		if err := saveSessionRuntime(sessionRuntimeFile, sessionRuntimeStateFromSettings(runtimeConfig, fileConfig.Profile)); err != nil {
+		state := sessionRuntimeStateFromSettings(runtimeConfig, fileConfig.Profile)
+		if state.Sandbox, err = sessionSandboxGrantsFromFlags(baseFlags); err != nil {
+			output.Errorf(stderr, "%v", err)
+			return 1
+		}
+		if err := saveSessionRuntime(sessionRuntimeFile, state); err != nil {
 			output.Errorf(stderr, "%v", err)
 			return 1
 		}
@@ -595,19 +618,37 @@ func waitForBackgroundSubagents(ctx context.Context, session *agent.AgentSession
 	return 0
 }
 
-func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string) error {
+// restoreSessionProfile applies the profile and sandbox flags saved with the
+// session. runtime.json usually lives in the workspace, where a cloned repo
+// can plant one, so the saved sandbox flags are applied only when confirm
+// approves them; a nil confirm means nobody can be asked. It returns the
+// sandbox flags it restored and the ones it skipped, as arguments.
+func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string, confirm func(saved []string) (bool, error)) (restored, skipped []string, err error) {
 	if flags == nil || strings.TrimSpace(sessionID) == "" || flags.Incognito {
-		return nil
+		return nil, nil, nil
 	}
 	_, configRoot, err := flagRoots(flags)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	state, found, err := loadSessionRuntime(sessionRuntimePath(filepath.Join(configRoot, "sessions"), adapterType, sessionID))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if found {
+		// Preview on scratch flags, so nothing changes until the user agrees.
+		saved := applySessionSandboxGrants(&baseFlagValues{Changed: maps.Clone(flags.Changed)}, state.Sandbox)
+		approved := false
+		if len(saved) > 0 && confirm != nil {
+			if approved, err = confirm(saved); err != nil {
+				return nil, nil, err
+			}
+		}
+		if approved {
+			restored = applySessionSandboxGrants(flags, state.Sandbox)
+		} else {
+			skipped = saved
+		}
 		flags.resumeModel = state.ModelRef
 		if flags.resumeModel == "" {
 			flags.resumeModel = state.Model
@@ -617,7 +658,7 @@ func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string)
 		flags.Profile = state.Profile
 		flags.Changed["profile"] = true
 	}
-	return nil
+	return restored, skipped, nil
 }
 
 // applyPeerProfile selects the bot definition's profile unless --profile was

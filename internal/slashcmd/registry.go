@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/makkalot/caretz/internal/agent"
-	"github.com/makkalot/caretz/internal/goal"
 )
 
 type Result struct {
@@ -87,12 +86,6 @@ func (r *Registry) Commands() []Command {
 
 func (r *Registry) Execute(ctx context.Context, session *agent.AgentSession, input string) (Result, bool, error) {
 	name, args, ok := Parse(input)
-	if !ok && session != nil && strings.TrimSpace(input) != "" {
-		if state, found, err := loadGoalState(session); err == nil && found && state.Question != "" && (state.Stage == goal.AwaitingInput || state.Stage == goal.AwaitingApproval) {
-			result, runErr := (GoalAnswerCommand{}).Run(ctx, session, strings.TrimSpace(input))
-			return result, true, runErr
-		}
-	}
 	if !ok && r.SubagentAvailable != nil {
 		if subagentName, subagentArgs, shorthandOK := ParseSubagentShorthand(input, r.SubagentAvailable); shorthandOK {
 			if r.RunSubagent == nil {
@@ -125,18 +118,6 @@ func (r *Registry) Handles(input string) bool {
 	}
 	_, _, ok := ParseSubagentShorthand(input, r.SubagentAvailable)
 	return ok
-}
-
-// HandlesSessionInput includes plain-text answers to a pending goal question.
-func (r *Registry) HandlesSessionInput(session *agent.AgentSession, input string) bool {
-	if r.Handles(input) {
-		return true
-	}
-	if session != nil && strings.TrimSpace(input) != "" {
-		state, found, err := loadGoalState(session)
-		return err == nil && found && state.Question != "" && (state.Stage == goal.AwaitingInput || state.Stage == goal.AwaitingApproval)
-	}
-	return false
 }
 
 func ParseSubagentShorthand(input string, available func(name string) bool) (name string, args string, ok bool) {

@@ -60,6 +60,7 @@ type Story struct {
 	rec   *scenarioRecord
 
 	editorQuestions []string // questions caretz showed in the editor, for Then().EditorAsked
+	editorErrors    []string // errors caretz returned to the editor, for Then().EditorRefused
 }
 
 type scriptedCall struct {

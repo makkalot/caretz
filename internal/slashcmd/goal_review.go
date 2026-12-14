@@ -138,7 +138,8 @@ func goalChangeSet(ctx context.Context, session *agent.AgentSession, state goal.
 
 func goalTestFile(path string) bool {
 	base := filepath.Base(path)
-	return strings.Contains(base, "_test.") || strings.HasPrefix(base, "test_") || strings.Contains(path, "/test/") || strings.Contains(path, "/tests/") || strings.HasPrefix(path, "scripts/")
+	rooted := "/" + filepath.ToSlash(path)
+	return strings.Contains(base, "_test.") || strings.HasPrefix(base, "test_") || strings.Contains(rooted, "/test/") || strings.Contains(rooted, "/tests/") || strings.HasPrefix(path, "scripts/")
 }
 
 // renderGoalChanges lists the change set and shows each file's change within
@@ -292,13 +293,14 @@ func reviewGoal(ctx context.Context, session *agent.AgentSession, state goal.Sta
 		changes = nil
 	}
 	workspace := session.WorkspaceDir()
-	prompt := fmt.Sprintf(`You are an independent code reviewer for a goal that worker subagents implemented. Every deterministic check below already passed; your job is what checks cannot prove: whether the logic is right and the implementation actually does what the goal asks. Use Read, Grep, Find and Ls to inspect the changed files and the code they touch. Worker notes are not evidence.
-Review for:
-1. Does the change implement every overall criterion and the referenced requirements, with correct logic, including edge cases and error paths? Cite the code that implements each one.
-2. Do the tests and verification scripts written for this goal actually exercise the criteria, or are they trivial, skipped, or only assert that a name exists? Look closely at check results the harness marks as reporting a failure.
-3. Missing wiring (registration, configuration, documentation the requirements ask for), incorrect behavior, unsafe changes, unrelated scope, and edits that weaken checks or evidence.
-Return JSON only: {"criteria":[{"criterion":"...","status":"met|unmet|unclear","evidence":["path:line"]}],"findings":[{"severity":"blocker|major|minor","file":"path","line":12,"criterion":"related criterion or empty","problem":"...","fix":"..."}],"summary":"..."}.
-Give one criteria entry per overall criterion, in order. Cite workspace-relative path:line (or path:start-end) for every met criterion and a file and line for every finding; use line 0 for a whole-file finding. Severity: blocker means a requirement is unmet or the change is broken; major means a significant defect or a test that does not prove its criterion; minor means worth fixing but not required by the goal. Report only real problems; an empty findings list is fine.
+	prompt := fmt.Sprintf(`You are an independent code reviewer for a goal that worker subagents implemented. Every deterministic check below already passed; your job is what checks cannot prove. Use Read, Grep, Find and Ls to inspect the changed files and the code they touch. Worker notes are not evidence.
+Review only this goal's changes, listed at the end. Problems that existed before the goal started, and code the goal did not change, are out of scope.
+Answer two questions:
+1. Was the plan implemented? For each overall criterion and task, find the changed code that implements it, with correct logic including edge cases and error paths the requirements ask for, and the wiring (registration, configuration, documentation) they need.
+2. Does the evidence test the right thing? For each check, would it fail if the feature it covers were broken or missing? A check that passes but is trivial, skipped, or only asserts that a name exists does not prove its criterion. Look closely at check results the harness marks as reporting a failure.
+A prover will try to demonstrate every blocker and major finding in a copy of the workspace, and only a finding the harness confirms can block the goal. For each one, say in how_to_prove how to show it: the failing test to write and the command that runs it, or, for a weak check, the change that breaks the feature while the check still passes.
+Return JSON only: {"criteria":[{"criterion":"...","status":"met|unmet|unclear","evidence":["path:line"]}],"findings":[{"severity":"blocker|major|minor","file":"path","line":12,"criterion":"related criterion or empty","problem":"...","fix":"...","how_to_prove":"..."}],"summary":"..."}.
+Give one criteria entry per overall criterion, in order. Cite workspace-relative path:line (or path:start-end) for every met criterion and a file and line for every finding; use line 0 for a whole-file finding. Severity: blocker means a requirement is unmet or the change is broken; major means a defect a user would hit, or a check that would still pass if its criterion were broken; minor means worth fixing but not required by the goal. Report only real problems; an empty findings list is fine.
 Goal: %s
 Referenced material:
 %s
@@ -318,7 +320,7 @@ Changes since the goal started:
 		}
 		return validateReviewCitations(workspace, changes, candidate)
 	}}
-	stats, err := callGoalJSON(ctx, session, "reviewer", "Review goal changes", prompt, goalReviewTools, state.Models.Verifier, &review)
+	stats, err := callGoalJSON(ctx, session, "reviewer", "Review goal changes", prompt, goalWorkspaceTools(session, goalReviewTools...), state.Models.Verifier, &review)
 	if err != nil {
 		return goal.Review{}, err
 	}
@@ -329,9 +331,36 @@ Changes since the goal started:
 		}
 		review.Criteria[i].Criterion = state.Evidence.Criteria[i]
 	}
+	markOutOfScopeFindings(workspace, changes, review.Findings)
 	review.Summary = goal.Compact(review.Summary, 600)
 	review.Tokens = goal.BillableTokens(stats)
 	return review.Review, nil
+}
+
+// markOutOfScopeFindings clears any proof the reviewer sent, which only the
+// harness sets, and marks blocker and major findings in files outside the
+// goal's change set out of scope: they are not proved and cannot block. With
+// no change set (not a git repository) nothing is marked.
+func markOutOfScopeFindings(workspace string, changes []goalChangedFile, findings []goal.Finding) {
+	changed := map[string]bool{}
+	for _, file := range changes {
+		changed[file.Path] = true
+	}
+	for i := range findings {
+		findings[i].Proof = nil
+		if len(changed) == 0 || !findings[i].Claimed() {
+			continue
+		}
+		path := findings[i].File
+		if filepath.IsAbs(path) {
+			if rel, err := filepath.Rel(workspace, path); err == nil {
+				path = rel
+			}
+		}
+		if !changed[filepath.ToSlash(filepath.Clean(path))] {
+			findings[i].Proof = &goal.Proof{Status: goal.ProofOutOfScope, Reason: "not in a file this goal changed"}
+		}
+	}
 }
 
 // goalReviewTaskView lists tasks without worker prose.

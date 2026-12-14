@@ -132,6 +132,29 @@ func TestClassifyGoalCheckResult(t *testing.T) {
 	}
 }
 
+// The xcrun lookup cache lives in the system temp directory, which the
+// sandbox refuses; xcrun runs without it, so those refusals never explain a
+// failing check and must not hide its real error.
+func TestGoalCheckIgnoresXcrunCacheDenials(t *testing.T) {
+	tmp := "/var/folders/7s/x/T"
+	xcrun := []sandbox.Denial{
+		{Kind: sandbox.DenialFilesystem, Target: tmp + "/xcrun_db-z0Kg9AyX"},
+		{Kind: sandbox.DenialFilesystem, Target: tmp + "/xcrun_db-jc1k1Xrr"},
+		{Kind: sandbox.DenialFilesystem, Target: tmp + "/xcrun_db"},
+	}
+	script := goal.Check{Argv: []string{"./tests/verify.sh"}}
+	failed := classifyGoalCheckResult(script, tools.VerificationResult{ExitCode: 1, Stdout: "stage 3: expected 2 rows, got 0", Denials: xcrun})
+	if failed.Status != goal.CheckFailed || !strings.Contains(failed.Reason, "expected 2 rows, got 0") || !strings.Contains(failed.Reason, "xcrun cache refusals ignored") {
+		t.Fatalf("xcrun-only denials = %s: %s", failed.Status, failed.Reason)
+	}
+
+	other := []sandbox.Denial{{Kind: sandbox.DenialFilesystem, Target: "/srv/data/a"}, {Kind: sandbox.DenialFilesystem, Target: "/srv/data/b"}, {Kind: sandbox.DenialFilesystem, Target: "/srv/data/c"}}
+	blocked := classifyGoalCheckResult(script, tools.VerificationResult{ExitCode: 1, Denials: append(append([]sandbox.Denial{}, xcrun...), other...)})
+	if blocked.Status != goal.CheckEnvBlocked || blocked.Reason != "exit 1: sandbox denied filesystem /srv/data/a (and 2 more in the same directory)" {
+		t.Fatalf("real denial = %s: %q", blocked.Status, blocked.Reason)
+	}
+}
+
 func TestGoalCheckTimeoutPassesThroughAndIsClassified(t *testing.T) {
 	var timeout int
 	registry := &tools.Registry{Logger: log.New(), WorkspaceDir: t.TempDir(), RunSandboxedOptions: func(_ context.Context, _, _ string, opts sandbox.RunOptions) (string, string, error) {
@@ -170,12 +193,13 @@ func TestGoalReviewAndVerdictProgressShowFindings(t *testing.T) {
 		Summary:  "Semaphore keyed by the wrong name.",
 		Criteria: []goal.CriterionResult{{Criterion: "Requests queue per resolved model", Status: "unmet"}, {Criterion: "Docs explain slots", Status: "met"}},
 		Findings: []goal.Finding{
-			{Severity: "blocker", File: "llmctl.go", Line: 210, Problem: "semaphore uses the requested name, not the resolved one"},
+			{Severity: "blocker", File: "llmctl.go", Line: 210, Problem: "semaphore uses the requested name, not the resolved one", Proof: &goal.Proof{Status: goal.ProofConfirmed}},
 			{Severity: "minor", File: "README.md", Problem: "typo"},
+			{Severity: "major", File: "llmctl.go", Line: 12, Problem: "slow", Proof: &goal.Proof{Status: goal.ProofUnproven}},
 		},
 	}
 	progress := goal.ReviewProgress(review)
-	for _, want := range []string{"goal review: 2 findings (1 blocking)", "✗ unmet: Requests queue per resolved model", "✓ met: Docs explain slots", "✗ F1 blocker llmctl.go:210 — semaphore uses the requested name", "• F2 minor README.md — typo"} {
+	for _, want := range []string{"goal review: 3 findings (1 blocking)", "✗ unmet: Requests queue per resolved model", "✓ met: Docs explain slots", "✗ F1 blocker, confirmed llmctl.go:210 — semaphore uses the requested name", "• F2 minor README.md — typo", "• F3 major, unproven llmctl.go:12 — slow"} {
 		if !strings.Contains(progress, want) {
 			t.Fatalf("review progress missing %q:\n%s", want, progress)
 		}

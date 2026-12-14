@@ -2,6 +2,7 @@ package goal
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -13,7 +14,9 @@ const (
 	CheckFailed     = "failed"
 	CheckInvalid    = "check_invalid"
 	CheckEnvBlocked = "env_blocked"
-	CheckTailSize   = 1500
+	// CheckTailSize is how much output of a check is kept. The planner has no
+	// shell to rerun a failing check, so this has to show why it failed.
+	CheckTailSize = 4000
 )
 
 // Check is a deterministic command the harness runs to grade a task or the
@@ -77,6 +80,30 @@ func (c Check) Key() string {
 		return "invalid:" + c.Label()
 	}
 	return command
+}
+
+// ScriptKey is Key, except that a script run through bash or sh and the same
+// script run directly share one key: `bash tests/x.sh` and `./tests/x.sh`
+// run one file. Verification uses it to run such a script once.
+func (c Check) ScriptKey() string {
+	argv := c.Argv
+	if strings.TrimSpace(c.Shell) != "" || len(argv) == 0 {
+		return c.Key()
+	}
+	path := ""
+	switch {
+	case (argv[0] == "bash" || argv[0] == "sh") && len(argv) > 1 && !strings.HasPrefix(argv[1], "-"):
+		path, argv = argv[1], argv[2:]
+	case strings.Contains(argv[0], "/"):
+		path, argv = argv[0], argv[1:]
+	default:
+		return c.Key()
+	}
+	key := "script:" + filepath.Clean(path)
+	for _, arg := range argv {
+		key += " " + ShellQuote(arg)
+	}
+	return key
 }
 
 // CheckOutcome is the graded result of running a check.

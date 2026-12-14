@@ -12,7 +12,8 @@ the project again, and see exactly how a result was produced.
 # Start a review and note the printed session ID.
 caretz -p "map the authentication flow and identify risky assumptions"
 
-# Continue later.
+# Continue later. The profile, model, and sandbox flags such as
+# --allow-docker and --read-root come back with the session.
 caretz -s 7f31a221 -p "now implement the two safest improvements"
 
 # See the messages, tool calls, results, and compactions behind the work.

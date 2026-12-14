@@ -55,7 +55,24 @@ type Profile struct {
 	Memory         Memory         `json:"memory"`
 	Request        RequestPolicy  `json:"request"`
 	ModelDiscovery ModelDiscovery `json:"modelDiscovery"`
+	// Main overrides settings for the top-level session only. Subagents and
+	// peer bots keep the rest of the profile.
+	Main *MainSession `json:"main"`
 }
+
+// MainSession is a profile's main block: settings laid over the profile for
+// the top-level session only. A field left out keeps the profile's value.
+// With plan set and tools hidden, a strong model coordinates and subagents do
+// the edits.
+type MainSession struct {
+	SystemPrompt  *string  `json:"systemPrompt"`
+	Tools         []string `json:"tools"`
+	DisabledTools []string `json:"disabledTools"`
+	Plan          *bool    `json:"plan"`
+}
+
+// mainSessionFields lists the fields a main block accepts.
+var mainSessionFields = []string{"plan", "tools", "disabledTools", "systemPrompt"}
 
 // Memory turns on the notes caretz keeps between sessions. It is off unless
 // enabled; a workspace .caretz/config.json may turn it off but not on.
@@ -874,6 +891,16 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 					return Config{}, false, fmt.Errorf("parse config %s: profiles.%s.%s is not allowed; model and reasoning selection belong at the root provider model", path, name, forbidden)
 				}
 			}
+			if mainRaw, ok := profile["main"]; ok {
+				// A main block can give the top-level session more access
+				// than its subagents, so a cloned repository may not set one.
+				if len(untrusted) > 0 && untrusted[0] {
+					return Config{}, false, fmt.Errorf("config %s: profiles.%s.main is not allowed in workspace config; set it in ~/.config/caretz/config.json or a --config-root config", path, name)
+				}
+				if err := checkMainSessionFields(mainRaw); err != nil {
+					return Config{}, false, fmt.Errorf("parse config %s: profiles.%s.main: %w", path, name, err)
+				}
+			}
 		}
 	}
 	ignoredRules := false
@@ -912,6 +939,44 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 		cfg.Warnings = append(cfg.Warnings, "modelRules in workspace config "+path+" ignored; put rules in personal config or --config-root")
 	}
 	return cfg, true, nil
+}
+
+// checkMainSessionFields rejects a main block field caretz would ignore, so a
+// sandbox or other setting there doesn't look like it applies.
+func checkMainSessionFields(raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for field := range fields {
+		if !slices.Contains(mainSessionFields, field) {
+			return fmt.Errorf("%s is not supported; main accepts %s", field, strings.Join(mainSessionFields, ", "))
+		}
+	}
+	return nil
+}
+
+func mergeMainSession(base, override *MainSession) *MainSession {
+	if override == nil {
+		return base
+	}
+	merged := MainSession{}
+	if base != nil {
+		merged = *base
+	}
+	if override.SystemPrompt != nil {
+		merged.SystemPrompt = override.SystemPrompt
+	}
+	if override.Tools != nil {
+		merged.Tools = append([]string{}, override.Tools...)
+	}
+	if override.DisabledTools != nil {
+		merged.DisabledTools = append([]string{}, override.DisabledTools...)
+	}
+	if override.Plan != nil {
+		merged.Plan = override.Plan
+	}
+	return &merged
 }
 
 func merge(base, override Config) Config {
@@ -1008,6 +1073,7 @@ func mergeProfile(base, override Profile) Profile {
 	if override.ModelDiscovery.Enabled != nil {
 		base.ModelDiscovery.Enabled = override.ModelDiscovery.Enabled
 	}
+	base.Main = mergeMainSession(base.Main, override.Main)
 	return base
 }
 

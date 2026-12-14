@@ -27,6 +27,13 @@ func (a *AgentSession) askQuestions(ctx context.Context, call llm.ToolCall, ques
 	return a.awaitPermission(ctx, request)
 }
 
+// AskQuestions asks the user multiple-choice questions outside a model turn,
+// as a slash command does, and waits for the answers. Only call it when
+// someone can answer, such as with PermissionPromptsAvailable.
+func (a *AgentSession) AskQuestions(ctx context.Context, name string, questions []eventing.Question) (eventing.PermissionResolution, error) {
+	return a.askQuestions(ctx, llm.ToolCall{ID: "question-" + uuid.NewV4().String(), Name: name}, questions)
+}
+
 // WithQuestions lets a turn run with ctx ask the user AskUser questions,
 // which wait in PendingPermissions until ResolvePermission answers them. A
 // client that can show questions, such as an ACP client that declared the

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/makkalot/caretz/internal/goal"
+	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/tools"
 )
 
@@ -48,7 +49,7 @@ func goalUsageError(output string) bool {
 // by the environment: work cannot fix it.
 func classifyGoalCheckResult(check goal.Check, result tools.VerificationResult) goal.CheckOutcome {
 	output := strings.TrimSpace(result.Stdout + "\n" + result.Stderr)
-	out := goal.CheckOutcome{Command: result.Command, ExitCode: result.ExitCode, Tail: goal.OutputTail(output, goalCheckTailSize)}
+	out := goal.CheckOutcome{Command: result.Command, ExitCode: result.ExitCode, Tail: goal.FailureTail(output, goalCheckTailSize)}
 	switch {
 	case result.TimedOut:
 		timeout := check.TimeoutSeconds
@@ -61,12 +62,8 @@ func classifyGoalCheckResult(check goal.Check, result tools.VerificationResult) 
 		if result.OutputFailure {
 			out.Suspect, out.Reason = true, "exit 0, but the output reports a failure: "+goal.Compact(lastFailureLine(output), 200)
 		}
-	case len(result.Denials) > 0:
-		denials := make([]string, 0, len(result.Denials))
-		for _, denial := range result.Denials {
-			denials = append(denials, "sandbox denied "+denial.String())
-		}
-		out.Status, out.Reason = goal.CheckEnvBlocked, fmt.Sprintf("exit %d: %s", result.ExitCode, goal.Compact(strings.Join(denials, "; "), 240))
+	case len(relevantGoalDenials(result.Denials)) > 0:
+		out.Status, out.Reason = goal.CheckEnvBlocked, fmt.Sprintf("exit %d: %s", result.ExitCode, goal.Compact(summarizeGoalDenials(relevantGoalDenials(result.Denials)), 240))
 	case result.ExitCode == 126 || result.ExitCode == 127 || strings.Contains(strings.ToLower(output), "command not found"):
 		out.Status, out.Reason = goal.CheckInvalid, fmt.Sprintf("exit %d: %s", result.ExitCode, lastNonemptyLine(output))
 	case goalUsageError(output):
@@ -79,7 +76,62 @@ func classifyGoalCheckResult(check goal.Check, result tools.VerificationResult) 
 		// every other nonzero status is work evidence, not a malformed check.
 		out.Status, out.Reason = goal.CheckFailed, fmt.Sprintf("exit %d: %s", result.ExitCode, lastNonemptyLine(output))
 	}
+	// The note has no count: the reason keys repeat-failure detection, and
+	// the number of temp files varies from run to run.
+	if len(relevantGoalDenials(result.Denials)) < len(result.Denials) && out.Status != goal.CheckEnvBlocked && out.Status != goal.CheckPassed {
+		out.Reason += " (xcrun cache refusals ignored)"
+	}
 	return out
+}
+
+// goalHarmlessDenial matches sandbox refusals that tools recover from on
+// their own, so they never explain a failing check. xcrun keeps an optional
+// lookup cache in the system temp directory and runs without it.
+var goalHarmlessDenial = regexp.MustCompile(`^xcrun_db(-[^/]+)?$`)
+
+// relevantGoalDenials drops refusals that cannot have failed the check, so
+// a check that fails for its own reason is graded as failed, not blocked.
+func relevantGoalDenials(denials []sandbox.Denial) []sandbox.Denial {
+	var relevant []sandbox.Denial
+	for _, denial := range denials {
+		if denial.Kind == sandbox.DenialFilesystem && goalHarmlessDenial.MatchString(filepath.Base(denial.Target)) {
+			continue
+		}
+		relevant = append(relevant, denial)
+	}
+	return relevant
+}
+
+// summarizeGoalDenials lists refusals once per kind and directory, so many
+// temp files in one directory read as one line instead of filling the
+// reason.
+func summarizeGoalDenials(denials []sandbox.Denial) string {
+	type group struct {
+		first string
+		count int
+	}
+	var order []string
+	groups := map[string]*group{}
+	for _, denial := range denials {
+		key := denial.Kind + " " + denial.Target
+		if denial.Kind == sandbox.DenialFilesystem {
+			key = denial.Kind + " " + filepath.Dir(denial.Target)
+		}
+		if groups[key] == nil {
+			groups[key] = &group{first: denial.String()}
+			order = append(order, key)
+		}
+		groups[key].count++
+	}
+	lines := make([]string, 0, len(order))
+	for _, key := range order {
+		line := "sandbox denied " + groups[key].first
+		if more := groups[key].count - 1; more > 0 {
+			line += fmt.Sprintf(" (and %d more in the same directory)", more)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "; ")
 }
 
 // lastFailureLine is the last output line that reports a failure.

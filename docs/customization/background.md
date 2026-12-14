@@ -109,6 +109,9 @@ tools.
 ## Limits of Background Bash
 
 - A background subagent's `Bash` can't start background jobs of its own.
+- A subagent that runs on its own, such as a `/goal` worker, gets no message
+  when one of its background jobs exits, because its task ends with its turn.
+  Its `Bash` result says so, and the subagent checks the job's log itself.
 - In a `plan: true` run, tools that write caches into the workspace, such as
   `node_modules/.cache`, fail in the read-only sandbox. Point their cache at
   `$TMPDIR` in the command.
