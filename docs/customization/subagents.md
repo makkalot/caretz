@@ -62,6 +62,8 @@ permission:
   and testers, especially in the [background](background.md).
 - `permission.edit: deny` disables `Edit`, `MultiEdit` and `Write`.
 - `permission.bash: deny` disables `Bash`.
+- `hooks` adds hooks that run only for this agent, as one line of JSON
+  ([hooks for one agent](hooks.md#hooks-for-one-agent)).
 
 Each frontmatter value must stay on one line. Caretz skips an agent file it
 can't parse, prints a warning naming the file and line at startup, and keeps

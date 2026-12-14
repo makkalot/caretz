@@ -107,6 +107,10 @@ func parseScalar(value string) (string, error) {
 		}
 		return strings.ReplaceAll(value[1:len(value)-1], "''", "'"), nil
 	}
+	// A flow value such as one-line JSON keeps any # inside its strings.
+	if strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[") {
+		return value, nil
+	}
 	if strings.Contains(value, " #") {
 		value = strings.TrimSpace(strings.SplitN(value, " #", 2)[0])
 	}

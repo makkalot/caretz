@@ -376,6 +376,9 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if peerName != "" {
 		session.SetHookAgentType(peerName)
 	}
+	if launch != nil {
+		session.AddAgentHooks(launch.def.Path, launch.def.Hooks)
+	}
 	if err := session.ValidateLoopGuard(ctx); err != nil {
 		output.Errorf(stderr, "loop guard judge: %v", err)
 		return 1

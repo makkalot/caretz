@@ -1710,7 +1710,7 @@ func (a *AgentSession) convertToContextEvent(ctx context.Context, e *types.Event
 	}
 	content := stored
 	if !ok {
-		hookContext, err := a.promptHooks(ctx, logMessage.Content)
+		hookContext, err := a.promptHooks(ctx, logMessage.Content, logMessage.Origin)
 		if err != nil {
 			return nil, false, err
 		}

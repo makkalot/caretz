@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -112,6 +114,25 @@ func (a *AgentSession) SetHookAgentType(name string) {
 	defer a.hooksMu.Unlock()
 	if a.hooks != nil {
 		a.hooks.agentType = name
+	}
+}
+
+// AddAgentHooks adds the hooks from the frontmatter of the agent file at path
+// to this session, which runs as that subagent or peer bot. Hooks caretz
+// didn't trust at startup, or that changed since, are skipped with a notice.
+func (a *AgentSession) AddAgentHooks(path string, agentHooks json.RawMessage) {
+	if len(agentHooks) == 0 {
+		return
+	}
+	policy, projectDir := a.HookPolicy()
+	withAgent, warning := policy.ForAgent(path, agentHooks, a.childSession)
+	if warning != "" {
+		if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, hooksStatusSource, warning)); err != nil {
+			a.logger.Warn("hooks: %s", warning)
+		}
+	}
+	if withAgent != policy {
+		a.SetHooks(withAgent, projectDir)
 	}
 }
 
@@ -314,11 +335,21 @@ func (a *AgentLoop) appendStopContinuation(answer, note *types.Event) {
 
 // promptHooks runs SessionStart, the first time in this process, and
 // UserPromptSubmit for a new user message. It returns context for the model
-// to store with the message.
-func (a *AgentSession) promptHooks(ctx context.Context, prompt string) (string, error) {
+// to store with the message. origin, when a peer bot sent the message,
+// reaches hooks as caretz.peer.
+func (a *AgentSession) promptHooks(ctx context.Context, prompt string, origin *eventing.MessageOrigin) (string, error) {
 	policy, env, state := a.hookEnv()
 	if policy == nil {
 		return "", nil
+	}
+	if origin != nil && origin.Source == eventing.AsyncRunPeer {
+		env.Peer = maps.Clone(origin.Fields)
+		if env.Peer == nil {
+			env.Peer = map[string]string{}
+		}
+		if env.AgentType != "" {
+			env.Peer["name"] = env.AgentType
+		}
 	}
 	var contexts []string
 	a.hooksMu.Lock()

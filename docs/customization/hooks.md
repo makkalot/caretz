@@ -86,11 +86,28 @@ once that workspace is trusted. Profiles add hooks too: a hook in
 `profiles.ci` runs only with `--profile ci`
 ([profiles](../profiles/_index.md)).
 
+## Hooks for One Agent
+
+A [subagent or bot](subagents.md) can carry its own hooks, which run only
+while it works, on top of the ones it inherits. Write them as one line of
+JSON in its frontmatter; Claude Code reads the same line:
+
+```text
+hooks: {"Stop": [{"hooks": [{"type": "command", "command": "go test ./pkg/a/..."}]}]}
+```
+
+A subagent's `Stop` hooks fire as `SubagentStop`, as in Claude Code. Hooks
+in a project's `.caretz/agents` file need trust like the project's other
+hooks, and an agent file changed after caretz started keeps its new hooks
+off until the next run.
+
 ## What a Hook Sees
 
 Hooks see Claude Code's tool names and input fields, so matchers and `jq`
 paths carry over: `Find` is `Glob`, `CallSubagent` is `Agent`, and `Edit`
 and `MultiEdit` take the same fields as Claude Code's. The input also has a
-`caretz` field, so a script can tell which tool runs it. `CLAUDE_PROJECT_DIR`
+`caretz` field, so a script can tell which tool runs it. In a bot, a message
+from another bot fires `UserPromptSubmit` with `caretz.peer.from` naming
+the sender, and `agent_type` names the bot itself. `CLAUDE_PROJECT_DIR`
 and `CARETZ_PROJECT_DIR` are set to the workspace. `transcript_path` points
 at caretz's own session file, whose format differs from Claude Code's.

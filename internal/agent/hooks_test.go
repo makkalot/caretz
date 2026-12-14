@@ -277,6 +277,34 @@ func TestHookUserPromptSubmitContextIsSentWithPrompt(t *testing.T) {
 	}
 }
 
+func TestHookUserPromptSubmitSeesPeerSender(t *testing.T) {
+	runner := &hookRunner{}
+	session, _ := newHookSession(t, `{"Hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"who"}]}]}}`, &scriptedProvider{}, runner)
+
+	fromPeer := eventing.NewLogMessageWithOrigin(session.channelId, "[Message from peer bot reviewer]\n\nlooks good", "looks good", &eventing.MessageOrigin{
+		Source: eventing.AsyncRunPeer, SourceID: "m1", Fields: map[string]string{"from": "reviewer", "messageId": "m1"},
+	})
+	if _, _, err := session.convertToContextEvent(context.Background(), fromPeer); err != nil {
+		t.Fatal(err)
+	}
+	typed := eventing.NewLogMessage(session.channelId, "hello")
+	if _, _, err := session.convertToContextEvent(context.Background(), typed); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := runner.calls("who")
+	if len(calls) != 2 {
+		t.Fatalf("UserPromptSubmit ran %d times, want 2", len(calls))
+	}
+	peer, _ := calls[0]["caretz"].(map[string]any)["peer"].(map[string]any)
+	if peer["from"] != "reviewer" || peer["messageId"] != "m1" {
+		t.Fatalf("caretz for a peer message = %v", calls[0]["caretz"])
+	}
+	if _, ok := calls[1]["caretz"].(map[string]any)["peer"]; ok {
+		t.Fatalf("a typed message has caretz.peer: %v", calls[1]["caretz"])
+	}
+}
+
 func TestHookPromptContextReusedOnRetry(t *testing.T) {
 	runner := &hookRunner{replies: map[string]hooks.CommandResult{"branch": {Stdout: "current branch: main"}}}
 	session, _ := newHookSession(t, `{"Hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"branch"}]}]}}`, &scriptedProvider{}, runner)

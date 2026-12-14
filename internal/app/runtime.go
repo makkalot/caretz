@@ -366,7 +366,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	for _, warning := range fileConfig.Warnings {
 		output.Warnf(stderr, "%s", warning)
 	}
-	hookSettings, err := resolveHooks(fileConfig, cwd, homeConfigPath, opts.BuildInfo.Version, baseFlags.TrustWorkspaceHooks, stderr)
+	hookSettings, err := resolveHooks(fileConfig, cwd, homeConfigPath, agentsDirs, opts.BuildInfo.Version, baseFlags.TrustWorkspaceHooks, stderr)
 	if err != nil {
 		output.Errorf(stderr, "failed to load hooks: %v", err)
 		return nil, 1

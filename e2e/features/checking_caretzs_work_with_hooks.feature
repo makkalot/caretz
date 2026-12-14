@@ -236,6 +236,56 @@ Feature: Checking caretz's work with hooks
     And caretz's error output contains "workspace settings are not trusted"
     And caretz's error output contains "--trust-workspace-hooks"
 
+  # Test: TestHooksAgentFrontmatterHooksRunOnlyForThatAgent (e2e/hooks_test.go)
+  Scenario: an agent's own hooks run only while that agent works
+    hooks: in an agent file is one line of JSON, as Claude Code reads it too.
+    Given a file "../config-root/agents/builder.md" containing:
+      """
+      ---
+      description: Builds the project.
+      mode: subagent
+      hooks: {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo builder >> agent-hook.log"}]}]}
+      ---
+      Build the project and report the result.
+      """
+    And the assistant runs:
+      """
+      true
+      """
+    And the assistant hands "build the project" to the "builder" agent
+    And the "builder" agent runs:
+      """
+      true
+      """
+    And the "builder" agent replies "Build passed"
+    And the assistant replies "The builder says the build passed"
+    When I ask caretz "build the project"
+    Then caretz finishes successfully
+    And the file "agent-hook.log" is "builder\n"
+
+  # Test: TestHooksWorkspaceAgentHooksNeedTrust (e2e/hooks_test.go)
+  Scenario: hooks in a project's agent file don't run until I trust them
+    Given a file ".caretz/agents/builder.md" containing:
+      """
+      ---
+      description: Builds the project.
+      mode: subagent
+      hooks: {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo builder >> agent-hook.log"}]}]}
+      ---
+      Build the project and report the result.
+      """
+    And the assistant hands "build the project" to the "builder" agent
+    And the "builder" agent runs:
+      """
+      true
+      """
+    And the "builder" agent replies "Build passed"
+    And the assistant replies "The builder says the build passed"
+    When I ask caretz "build the project"
+    Then caretz finishes successfully
+    And the file "agent-hook.log" does not exist
+    And caretz's error output contains "hooks in workspace agents are not trusted"
+
   # Test: TestHooksClaudeSettingsAreOffByDefault (e2e/hooks_test.go)
   Scenario: caretz ignores .claude/settings.json until I turn it on
     Hooks written for Claude Code don't start running in caretz by surprise, even with the trust flag.
