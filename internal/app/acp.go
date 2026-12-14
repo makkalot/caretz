@@ -1976,7 +1976,8 @@ func (s *acpServer) registerSessionEvents(session *acpSession) error {
 		if err := session.session.OnAuditEvent(eventType, func(e *types.Event) error {
 			if e.EventType == eventing.StatusUpdated {
 				var p eventing.Status
-				if err := json.Unmarshal([]byte(e.Payload), &p); err == nil {
+				// A line per hook run would flood the client's thoughts.
+				if err := json.Unmarshal([]byte(e.Payload), &p); err == nil && p.Source != agent.HookRunStatusSource {
 					s.notifyStatus(session, p, e.OccurredOn)
 				}
 				return nil

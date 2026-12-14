@@ -71,6 +71,12 @@ A `PreToolUse`, `PostToolUse` or `UserPromptSubmit` hook that replies
 stop does: you see the reason, the assistant doesn't, `-p` exits 0, and your
 next message carries on in the same session.
 
+You see what hooks do as `[hooks]` lines: context a hook added, a Stop hook
+keeping the assistant working, a hook that failed or replied with a
+`systemMessage`. The assistant gets the same text as part of the
+conversation. With `--output detailed` there's also a line for every hook
+that ran, with its exit code and how long it took.
+
 A handler with `"async": true` runs in the background and the turn doesn't
 wait for it. Unlike Claude Code, caretz never passes its reply on to the
 assistant, so use async hooks only for side effects such as notifications.

@@ -22,6 +22,11 @@ import (
 
 const hooksStatusSource = "hooks"
 
+// HookRunStatusSource is the status source of the line published for each
+// hook command that ran. It's routine, so clients show it only when asked
+// for detail; messages a user needs come from source "hooks".
+const HookRunStatusSource = "hook-run"
+
 // PermissionCapabilityRule is the approval a permission ask rule or a
 // PreToolUse hook's "ask" requests for one tool call.
 const PermissionCapabilityRule = "tool_rule"
@@ -36,6 +41,8 @@ type sessionHooks struct {
 	agentType  string
 	subagent   bool
 	notify     func(string)
+	// ran publishes one line per hook command that ran.
+	ran func(string)
 	// runner replaces the tool registry as the hook command runner; tests
 	// set it to answer hooks without a sandbox.
 	runner hooks.CommandRunner
@@ -102,6 +109,11 @@ func (a *AgentSession) SetHooks(policy *hooks.Policy, projectDir string) {
 		notify: func(message string) {
 			if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, hooksStatusSource, message)); err != nil {
 				a.logger.Warn("hooks: %s", message)
+			}
+		},
+		ran: func(line string) {
+			if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, HookRunStatusSource, line)); err != nil {
+				a.logger.Debug("hooks: %s", line)
 			}
 		},
 	}
@@ -197,6 +209,7 @@ func (a *AgentLoop) hookEnv(ctx context.Context) (*hooks.Policy, hooks.Env, *ses
 		PermissionMode: mode,
 		AgentType:      state.agentType,
 		Notify:         state.notify,
+		Ran:            state.ran,
 		Logf:           a.logger.Debug,
 	}
 	if state.subagent {
@@ -464,8 +477,38 @@ func (a *AgentSession) sessionEndHooks(reason string) {
 
 // stopHookNote is the user-role message that gives the model a Stop hook's
 // reason for continuing.
+const (
+	stopHookNoteOpen  = "<hook-feedback event=\"Stop\">\n"
+	stopHookNoteClose = "\n</hook-feedback>"
+)
+
 func stopHookNote(reason string) string {
-	return "<hook-feedback event=\"Stop\">\n" + reason + "\n</hook-feedback>"
+	return stopHookNoteOpen + reason + stopHookNoteClose
+}
+
+// StopHookFeedback returns the reason in a user message a Stop hook wrote to
+// keep the turn going, and false for any other message.
+func StopHookFeedback(content string) (string, bool) {
+	content = strings.TrimSpace(content)
+	if !strings.HasPrefix(content, stopHookNoteOpen) || !strings.HasSuffix(content, stopHookNoteClose) {
+		return "", false
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(content, stopHookNoteOpen), stopHookNoteClose), true
+}
+
+// SplitHookContext separates the context hooks added to a message from the
+// rest, for display: it returns content without it, and the added text.
+func SplitHookContext(content string) (string, string) {
+	if !strings.Contains(content, hookContextOpen) {
+		return content, ""
+	}
+	var added []string
+	for _, block := range hookContextPattern.FindAllString(content, -1) {
+		block = strings.TrimSpace(block)
+		block = strings.TrimSuffix(strings.TrimPrefix(block, hookContextOpen), "</hook-context>")
+		added = append(added, strings.TrimSpace(block))
+	}
+	return StripHookContext(content), strings.Join(added, "\n")
 }
 
 const hookContextOpen = "<hook-context>"
