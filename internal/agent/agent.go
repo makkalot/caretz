@@ -536,6 +536,10 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 	if errors.As(err, &blocked) {
 		return nil, blocked
 	}
+	var stopped *HookStopError
+	if errors.As(err, &stopped) {
+		return nil, stopped
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert event to context event: %w", err)
 	}

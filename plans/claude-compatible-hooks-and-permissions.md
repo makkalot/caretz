@@ -601,9 +601,13 @@ SendFile/LocalImage aren't covered at all. The gaps are documented under
 (above) closes them for rules that name a path; pattern and bare-name rules
 still have them, and the docs say so.
 
-Known gaps to decide or document: `continue:false` ends the turn as a failed turn with a
-recovery ending; `additionalDirectories` and allow rules don't widen the
-sandbox yet; async hook results aren't delivered to the model.
+- `continue:false` (PreToolUse, PostToolUse, UserPromptSubmit) is a clean
+  stop: the reason goes to the user as a `[hooks]` status (a note in `-p`),
+  never to the model; `-p` exits 0, ACP reports `end_turn`, and the stored
+  turn ends with the usual interruption so the next prompt continues.
+
+Known gaps, decided and documented: async hook replies never reach the model
+(Claude delivers them next turn), and `SessionEnd` always has reason `other`.
 
 ## Decisions (were open questions; decided by the user on 2026-12-14)
 - **`.claude/settings.json`**: opt-in through `claudeCompat.settings`, as

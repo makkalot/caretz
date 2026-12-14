@@ -92,16 +92,35 @@ func TestHooksUserPromptSubmitBlocksAPrompt(t *testing.T) {
 
 func TestHooksContinueFalseEndsTheTurn(t *testing.T) {
 	s := hookStories.Scenario(t, "a hook that replies continue: false ends the turn")
-	s.Describe("The assistant gets no further request; I see the hook's stopReason.")
+	s.Describe("The assistant gets no further request and caretz exits cleanly; I see the hook's stopReason, and the session carries on with my next message.")
 	s.Given().
 		Config(`{"profiles": {"general": {"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
   "command": "echo '{\"continue\": false, \"stopReason\": \"the build is broken; stopping here\"}'"}]}]}}}}`).
-		Model(story.RunsCommand("echo building"))
+		Model(story.RunsCommand("echo building")).
+		Model(story.Replies("Fixed it."))
 	s.When().Ask("build it")
 	s.Then().
-		ExitCode(1).
-		Stderr(story.Contains("the build is broken; stopping here")).
+		Succeeds().
+		Stderr(story.Contains("a hook stopped the turn: the build is broken; stopping here")).
+		Stderr(story.Not(story.Contains("failed to run"))).
 		RequestCount(1)
+	s.When().Continue("fix the build")
+	s.Then().
+		Succeeds().
+		RequestCount(2).
+		Request(2).User(story.Contains("fix the build"))
+}
+
+func TestHooksContinueFalseBeforeThePrompt(t *testing.T) {
+	s := hookStories.Scenario(t, "a UserPromptSubmit hook that replies continue: false stops before the assistant")
+	s.Given().
+		Config(`{"profiles": {"general": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command",
+  "command": "echo '{\"continue\": false, \"stopReason\": \"maintenance window\"}'"}]}]}}}}`)
+	s.When().Ask("hello")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("a hook stopped the turn: maintenance window")).
+		RequestCount(0)
 }
 
 func TestHooksPreToolUseRewritesACommand(t *testing.T) {

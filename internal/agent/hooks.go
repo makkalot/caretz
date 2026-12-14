@@ -47,6 +47,14 @@ type HookStopError struct {
 	Reason string
 }
 
+// Notice is what the user sees for the stop.
+func (e *HookStopError) Notice() string {
+	if e.Reason == "" {
+		return "a hook stopped the turn"
+	}
+	return "a hook stopped the turn: " + e.Reason
+}
+
 func (e *HookStopError) Error() string {
 	if e.Reason == "" {
 		return "stopped by hook"
@@ -216,7 +224,7 @@ func (a *AgentLoop) preToolUse(ctx context.Context, tc llm.ToolCall) (llm.ToolCa
 	}
 	result := policy.PreToolUse(ctx, env, tc.Name, tc.ID, tc.Arguments)
 	if result.Stop {
-		return tc, "", &HookStopError{Reason: result.StopReason}
+		return tc, "", a.hookStopped(result.StopReason)
 	}
 	if result.Arguments != "" {
 		tc.Arguments = result.Arguments
@@ -297,9 +305,22 @@ func (a *AgentLoop) postToolUse(ctx context.Context, tc llm.ToolCall, content st
 	}
 	content = withHookContext(content, result.AdditionalContext)
 	if result.Stop {
-		return content, &HookStopError{Reason: result.StopReason}
+		return content, a.hookStopped(result.StopReason)
 	}
 	return content, nil
+}
+
+// hookStopped ends the turn for a hook that replied continue: false. As in
+// Claude Code the stopReason is for the user, not the model, so it goes out
+// as a hooks status; callers treat the error as a clean stop.
+func (a *AgentLoop) hookStopped(reason string) error {
+	stopped := &HookStopError{Reason: reason}
+	if _, env, _ := a.hookEnv(); env.Notify != nil {
+		env.Notify(stopped.Notice())
+	} else {
+		a.logger.Warn("hooks: %s", stopped.Notice())
+	}
+	return stopped
 }
 
 // stopHook runs Stop (SubagentStop in a child) hooks for a final answer and
@@ -388,7 +409,7 @@ func (a *AgentSession) promptHooks(ctx context.Context, prompt string, origin *e
 	}
 	submitted := policy.UserPromptSubmit(ctx, env, prompt)
 	if submitted.Stop {
-		return "", &PromptBlockedError{Reason: submitted.StopReason}
+		return "", a.hookStopped(submitted.StopReason)
 	}
 	if submitted.Block {
 		return "", &PromptBlockedError{Reason: submitted.Reason}

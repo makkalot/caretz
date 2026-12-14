@@ -941,6 +941,12 @@ func (s *acpServer) handlePrompt(ctx context.Context, requestID json.RawMessage,
 		_, err = session.session.CallUserEvent(agentCtx, userEvent, accepted)
 	}
 	if err != nil {
+		if agent.IsHookStop(err) {
+			// The hook's reason went out as a status; the turn ended as asked.
+			s.notifyProvisionalClear(session.id)
+			session.debugf("session/prompt stopped by a hook: %v", err)
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
 		if agent.IsCleanStop(err) {
 			s.notifyProvisionalClear(session.id)
 			session.debugf("session/prompt cancelled")
@@ -1653,7 +1659,7 @@ func (s *acpSession) activeTurn() any {
 
 func turnStopReason(err error) (string, string) {
 	switch {
-	case err == nil:
+	case err == nil, agent.IsHookStop(err):
 		return "end_turn", ""
 	case agent.IsCleanStop(err) || errors.Is(err, context.Canceled):
 		return "cancelled", ""
