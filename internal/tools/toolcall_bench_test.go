@@ -55,12 +55,10 @@ func BenchmarkToolCallEdit(b *testing.B) {
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(benchSourceFile(500)), 0o644); err != nil {
 		b.Fatal(err)
 	}
-	forward := makeToolCall("Edit", "e", map[string]any{"file_path": "a.go", "edits": []map[string]any{
-		{"old_text": "return process(ctx, req, 250)", "new_text": "return processV2(ctx, req, 250)"},
-	}})
-	back := makeToolCall("Edit", "e", map[string]any{"file_path": "a.go", "edits": []map[string]any{
-		{"old_text": "return processV2(ctx, req, 250)", "new_text": "return process(ctx, req, 250)"},
-	}})
+	forward := makeToolCall("Edit", "e", map[string]any{"file_path": "a.go",
+		"old_string": "return process(ctx, req, 250)", "new_string": "return processV2(ctx, req, 250)"})
+	back := makeToolCall("Edit", "e", map[string]any{"file_path": "a.go",
+		"old_string": "return processV2(ctx, req, 250)", "new_string": "return process(ctx, req, 250)"})
 	b.ReportAllocs()
 	i := 0
 	for b.Loop() {

@@ -308,7 +308,7 @@ func (o *CLIOutput) renderDetailedMessage(msg llm.Message, tool llm.ToolCall) {
 		if len(previewLines) > 20 {
 			preview = strings.Join(previewLines[:20], "\n") + "\n... [truncated]"
 		}
-		if strings.EqualFold(toolName, "Edit") {
+		if strings.EqualFold(toolName, "Edit") || strings.EqualFold(toolName, "MultiEdit") {
 			preview = o.renderEditResult(preview, editedPath(tool))
 		} else {
 			preview = o.stderrStyle.Muted(preview)
@@ -1190,7 +1190,7 @@ func summarizeToolArgs(toolName, args string) string {
 			return fmt.Sprintf("%s in %s", pattern, path)
 		}
 		return pattern
-	case "Edit", "Write", "SendFile", "LocalImage":
+	case "Edit", "MultiEdit", "Write", "SendFile", "LocalImage":
 		return jsonString(fields, "file_path")
 	case "WebFetch":
 		return jsonString(fields, "url")

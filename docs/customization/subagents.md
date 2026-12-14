@@ -60,7 +60,7 @@ permission:
 - `plan: true` runs the subagent in plan mode: no `Edit`, `Write`, or
   `SendFile`, and `Bash` runs in a read-only sandbox. Use it for reviewers
   and testers, especially in the [background](background.md).
-- `permission.edit: deny` disables both `Edit` and `Write`.
+- `permission.edit: deny` disables `Edit`, `MultiEdit` and `Write`.
 - `permission.bash: deny` disables `Bash`.
 
 Each frontmatter value must stay on one line. Caretz skips an agent file it

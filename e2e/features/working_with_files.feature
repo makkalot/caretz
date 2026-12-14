@@ -42,3 +42,38 @@ Feature: Working with files
     When I ask caretz "change the port to 9090"
     Then caretz finishes successfully
     And the file "config.yaml" is "port: 9090\nhost: localhost\n"
+
+  # Test: TestFilesMultiEdit (e2e/files_test.go)
+  Scenario: caretz changes several places in a file in one call
+    MultiEdit takes Claude Code's fields; replace_all changes every match.
+    Given a file "config.yaml" containing:
+      """
+      port: 8080
+      host: localhost
+      admin_host: localhost
+      """
+    And the assistant uses the "MultiEdit" tool with:
+      """
+      {"file_path":"config.yaml","edits":[{"old_string":"port: 8080","new_string":"port: 9090"},{"old_string":"localhost","new_string":"example.com","replace_all":true}]}
+      """
+    And the assistant replies "Port and hosts are updated"
+    When I ask caretz "move the service to example.com on port 9090"
+    Then caretz finishes successfully
+    And the file "config.yaml" is "port: 9090\nhost: example.com\nadmin_host: example.com\n"
+
+  # Test: TestFilesEditRefusesTheOldFields (e2e/files_test.go)
+  Scenario: an Edit call with the old field names is refused with a hint
+    Saved sessions show Edit's old shape; a model that copies it is told the new fields.
+    Given a file "config.yaml" containing:
+      """
+      port: 8080
+      """
+    And the assistant uses the "Edit" tool with:
+      """
+      {"file_path":"config.yaml","edits":[{"old_text":"port: 8080","new_text":"port: 9090"}]}
+      """
+    And the assistant replies "I'll retry with old_string"
+    When I ask caretz "change the port to 9090"
+    Then caretz finishes successfully
+    And the file "config.yaml" is "port: 8080\n"
+    And the tool result for "old" in the last request contains "use old_string and new_string"

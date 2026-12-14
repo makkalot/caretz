@@ -20,7 +20,7 @@ Format Go files after every edit, in `~/.config/caretz/config.json`:
     "general": {
       "hooks": {
         "PostToolUse": [{
-          "matcher": "Edit|Write",
+          "matcher": "Edit|MultiEdit|Write",
           "hooks": [{"type": "command", "command": "f=$(jq -r .tool_input.file_path); case $f in *.go) gofmt -w \"$f\";; esac"}]
         }]
       }
@@ -89,8 +89,8 @@ once that workspace is trusted. Profiles add hooks too: a hook in
 ## What a Hook Sees
 
 Hooks see Claude Code's tool names and input fields, so matchers and `jq`
-paths carry over: `Find` is `Glob`, `CallSubagent` is `Agent`, and an `Edit`
-with one change arrives as `old_string`/`new_string`. The input also has a
+paths carry over: `Find` is `Glob`, `CallSubagent` is `Agent`, and `Edit`
+and `MultiEdit` take the same fields as Claude Code's. The input also has a
 `caretz` field, so a script can tell which tool runs it. `CLAUDE_PROJECT_DIR`
 and `CARETZ_PROJECT_DIR` are set to the workspace. `transcript_path` points
 at caretz's own session file, whose format differs from Claude Code's.
