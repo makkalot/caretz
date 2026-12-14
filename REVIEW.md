@@ -107,6 +107,30 @@ change.
   deliberate grey area while the feature is experimental, and the user
   approves each change. Still a finding if a change can go through without
   that approval. (makkalot, 2026-12-10, from R1-SEC-2)
+- **Saved sandbox flags in a workspace session**: resuming with `-s`
+  restores sandbox flags from `.caretz/sessions/<adapter>/<id>/runtime.json`,
+  which lives in the workspace and could come from a cloned repo. caretz asks
+  before applying them in a terminal and skips them without one. Not a
+  problem for now because workspace trust is being designed on another
+  branch; raise this again once that branch merges. Still a finding if the
+  flags are applied without the prompt. (makkalot, 2026-12-14, from R1-SEC-1)
+- **Writable Investigate delegate in /goal planning**: the planner's
+  `Investigate` delegate (`internal/slashcmd/goal_investigate.go`) runs
+  Bash, WebFetch and Git in the real, writable workspace before the plan is
+  approved, and only its prompt keeps it from editing. Not a problem for now
+  because this is an interim design; raise it again once hooks are enabled
+  and can guard its writes. Still a finding if another role that runs before
+  approval gets a writable workspace. (makkalot, 2026-12-14, from R1-SEC-2)
+- **No e2e scenarios for /goal**: `/goal` and its roles (planner, worker,
+  verifier, prover, Investigate, GoalAmend) have no e2e scenario, despite
+  E2E 1 listing goal-flow behavior. Not a problem because /goal is still
+  experimental and changing fast; unit tests in `internal/goal` and
+  `internal/slashcmd` cover it. Raise it again when /goal stops being
+  experimental. (makkalot, 2026-12-14, from R1-E2E-1)
+- **No e2e scenarios for the Git tool**: the built-in `Git` tool
+  (`internal/tools/git.go`) has no e2e scenario. Not a problem because the
+  tool may be removed once hooks land. Raise it again if the Git tool is
+  kept after hooks ship. (makkalot, 2026-12-14, from R1-E2E-2)
 
 ## Security
 
