@@ -15,8 +15,12 @@ import (
 
 const goalInvestigateTool = "Investigate"
 
-// goalInvestigatorTools are what an investigator may use. Its Bash runs in
-// a read-only sandbox, so it can run anything that only looks.
+// goalInvestigatorTools are what an investigator may use. It has no file
+// editing tools, but its Bash can write the workspace, so that test suites
+// writing fixtures, databases or caches run as they do for workers and
+// grading. Only its prompt keeps it from changing the project, and frozen
+// evidence stays read-only. Not ideal: a throwaway copy of the workspace
+// would make the guarantee real.
 var goalInvestigatorTools = []string{"Read", "Grep", "Find", "Ls", "LocalImage", "WebFetch", "WebSearch", "Bash", tools.GitToolName}
 
 // goalInvestigations gives the planner investigators: children on the
@@ -48,8 +52,8 @@ func (g *goalInvestigations) tool() tools.Tool {
 		Name: goalInvestigateTool,
 		Description: "Ask an investigator one specific question about the workspace, its environment or the material the goal links to, " +
 			"such as which interpreter the tests use, why a command fails today, or what a linked issue asks for. " +
-			"It reads files, runs commands in a read-only sandbox and fetches pages, then reports what it found with its sources and the commands it ran. " +
-			"It cannot change anything, so ask it to explain, not to fix. Ask several questions in parallel when they are independent.",
+			"It reads files, runs commands (test suites included) in the same sandbox workers and grading use, and fetches pages, then reports what it found with its sources and the commands it ran. " +
+			"It must not change the project, so ask it to explain, not to fix. Ask several questions in parallel when they are independent.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -121,7 +125,7 @@ func (g *goalInvestigations) investigate(ctx context.Context, call llm.ToolCall)
 		return "", fmt.Errorf("question is required")
 	}
 	registry := goalRegistry(g.session)
-	childTools := goalChildTools{registry: registry.WithReadOnlyWorkspace().WithoutBackgroundJobs().WithOnlyTools(goalInvestigatorTools...).WithTool(registry.GitTool())}
+	childTools := goalChildTools{registry: registry.WithProtectedPaths(g.state.ProtectedFiles()...).WithoutBackgroundJobs().WithOnlyTools(goalInvestigatorTools...).WithTool(registry.GitTool())}
 	role := g.state.Models.Worker
 	var report goalInvestigationReport
 	stats, err := callGoalJSON(ctx, g.session, "investigator", "Investigate: "+goal.Preview(question, 100), goalInvestigatorPrompt(g.state, g.session.WorkspaceDir(), question), childTools, role, &report)
@@ -139,7 +143,9 @@ func (g *goalInvestigations) investigate(ctx context.Context, call llm.ToolCall)
 func goalInvestigatorPrompt(state goal.State, workspace, question string) string {
 	return fmt.Sprintf(`You are an investigator for the planner of a goal harness. Answer the planner's question below with facts you checked yourself.
 - Read files, grep and use Git first; run commands only when reading cannot answer, and fetch linked pages when the question is about them.
-- The workspace is read-only for you: commands that write fail. Use $TMPDIR for scratch output. Never try to change the workspace or work around the sandbox; report a refusal as a fact.
+- You may run anything that answers the question, test suites and builds included, in the same sandbox the workers and the grading use: what fails for you fails for them. Files the tests and tools write as they run (fixtures, databases, caches, build output) are fine.
+- Never change the project yourself: do not edit, create, delete, move or reinstall project files, dependencies or environments (no fixes, no git commits, checkouts or stashes, no package installs into the project). Put scratch files in $TMPDIR. If answering needs such a change, say so instead of making it.
+- A write the sandbox refuses is a fact to report, with the path; never try to work around it.
 - Explain, do not fix. Report what you saw, with the file, line, URL or command that shows it. Say what you could not find out instead of guessing.
 Return JSON only: {"answer":"direct answer in a few sentences","confidence":"high|medium|low","facts":[{"claim":"...","source":"file:line, URL or command"}],"ran":[{"command":"...","exit":0,"excerpt":"the few output lines that matter"}]}.
 Workspace: %s

@@ -31,9 +31,11 @@ today, it asks an investigator one question:
 [goal-investigator] ▶ Bash: python3 --version
 ```
 
-An investigator runs on the worker's model with read-only tools and a shell,
-in a read-only sandbox: it can run commands in your real environment, but
-writes fail, apart from a temp directory. It reports its answer with sources
+An investigator runs on the worker's model with read-only file tools and a
+shell, in the same sandbox as workers and grading, so it can run your test
+suite and see what they would see. Frozen evidence stays read-only for it,
+and its instructions forbid changing the project; only the files tests and
+tools write as they run should change. It reports its answer with sources
 and the commands it ran. The planner sees only that report, so its own context
 stays on planning, and each question and answer is kept in the goal, so a
 later replan doesn't ask again. Investigations count toward the goal's budget

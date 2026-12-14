@@ -57,7 +57,8 @@ func (p *investigateProvider) GetModel() string   { return "mock" }
 func (p *investigateProvider) GetBaseURL() string { return "mock" }
 
 // The planner has no shell. It asks an investigator, which may run
-// commands but cannot change the workspace, and plans from the answer. The
+// commands in the workers' sandbox but has no file editing tools, and plans
+// from the answer. The
 // answer stays in the goal for later planning steps.
 func TestGoalPlannerInvestigatesInsteadOfRunningCommands(t *testing.T) {
 	provider := &investigateProvider{}
@@ -97,7 +98,9 @@ func TestGoalPlannerInvestigatesInsteadOfRunningCommands(t *testing.T) {
 			t.Fatalf("investigator has %s: %s", name, investigator)
 		}
 	}
-	if ro, ran := readOnly["python3 --version"]; !ran || !ro {
+	// Investigators run in the workers' sandbox, so test suites that write
+	// fixtures behave as they do for grading.
+	if ro, ran := readOnly["python3 --version"]; !ran || ro {
 		t.Fatalf("investigator command ran=%v read-only=%v", ran, ro)
 	}
 	if !strings.Contains(provider.investigatorPrompt, "Which python do the tests run on?") {
