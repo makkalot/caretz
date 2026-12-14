@@ -380,6 +380,24 @@ func TestHookStopBlockContinuesUntilCap(t *testing.T) {
 	}
 }
 
+func TestHookTextSplitsBackOutForDisplay(t *testing.T) {
+	content := withHookContext("fix the build", "branch: main\nCI is red")
+	shown, added := SplitHookContext(content)
+	if shown != "fix the build" || added != "branch: main\nCI is red" {
+		t.Fatalf("SplitHookContext = %q, %q", shown, added)
+	}
+	if shown, added := SplitHookContext("plain"); shown != "plain" || added != "" {
+		t.Fatalf("plain message = %q, %q", shown, added)
+	}
+	reason, ok := StopHookFeedback(stopHookNote("tests fail:\nTestX"))
+	if !ok || reason != "tests fail:\nTestX" {
+		t.Fatalf("StopHookFeedback = %q, %v", reason, ok)
+	}
+	if _, ok := StopHookFeedback("please <hook-feedback event=\"Stop\">"); ok {
+		t.Fatal("a message that only mentions the tag isn't Stop feedback")
+	}
+}
+
 func TestHookEnvDescribesTheSession(t *testing.T) {
 	provider := &scriptedProvider{}
 	runner := &hookRunner{}

@@ -50,6 +50,9 @@ type Env struct {
 	Notify func(string)
 	// Logf records hook activity in the debug log.
 	Logf func(format string, args ...any)
+	// Ran, when set, gets one line per hook command that ran, such as
+	// "PreToolUse guard.sh: exit 0, 12ms", for a client to show.
+	Ran func(string)
 }
 
 func (e Env) notify(format string, args ...any) {
@@ -217,7 +220,11 @@ func runHandler(ctx context.Context, env Env, event Event, handler boundHandler,
 	}
 	start := time.Now()
 	result, err := env.Runner.RunHookCommand(ctx, command, input, vars, timeout)
-	env.logf("hooks: %s %q from %s finished: exit %d in %s", event, handler.Command, handler.source, result.ExitCode, time.Since(start).Round(time.Millisecond))
+	took := time.Since(start).Round(time.Millisecond)
+	env.logf("hooks: %s %q from %s finished: exit %d in %s", event, handler.Command, handler.source, result.ExitCode, took)
+	if env.Ran != nil {
+		env.Ran(fmt.Sprintf("%s %s: exit %d, %s", event, handler.Command, result.ExitCode, took))
+	}
 	if err != nil {
 		return handlerOutcome{failure: err.Error(), stdout: result.Stdout, stderr: result.Stderr, exitCode: result.ExitCode}
 	}

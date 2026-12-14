@@ -216,6 +216,74 @@ func TestHooksUntrustedWorkspaceHookDoesNotRun(t *testing.T) {
 		Stderr(story.Contains("--trust-workspace-hooks"))
 }
 
+const hookTextConfig = `{"profiles": {"general": {"hooks": {
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo 'the branch is main'"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "if [ -f stopped ]; then exit 0; fi; touch stopped; echo 'run the tests before you stop' >&2; exit 2"}]}]}}}}`
+
+func TestHooksTextShowsAsHookLinesNotTags(t *testing.T) {
+	s := hookStories.Scenario(t, "what hooks add shows as [hooks] lines, not as part of my messages")
+	s.Describe("The assistant still gets the hooks' text; on screen it's a [hooks] line, and a Stop hook's feedback doesn't look like something I typed.")
+	s.Given().
+		Config(hookTextConfig).
+		Model(story.Replies("Done.")).
+		Model(story.Replies("Tests pass."))
+	s.When().Type("fix the build")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("[hooks] added context: the branch is main")).
+		Stderr(story.Contains("[hooks] Stop hook kept the assistant working: run the tests before you stop")).
+		Stderr(story.Not(story.Contains("<hook-context>"))).
+		Stderr(story.Not(story.Contains("<hook-feedback"))).
+		Stderr(story.Not(story.Contains("exit 0,"))).
+		Request(1).User(story.Contains("the branch is main"))
+}
+
+func TestHooksTextShowsAsHookLinesWhenResumed(t *testing.T) {
+	s := hookStories.Scenario(t, "a resumed session shows what hooks added as [hooks] lines too")
+	s.Given().
+		Config(hookTextConfig).
+		Model(story.Replies("Done.")).
+		Model(story.Replies("Tests pass.")).
+		Model(story.Replies("Again."))
+	s.When().
+		Type("fix the build", "--output", "detailed").
+		ResumeAndType("and again")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("Resumed session")).
+		Stderr(story.Contains("[hooks] Stop hook kept the assistant working: run the tests before you stop")).
+		Stderr(story.Not(story.Contains("<hook-context>"))).
+		Stderr(story.Not(story.Contains("<hook-feedback")))
+}
+
+func TestHooksToolResultContextShowsAsHookLine(t *testing.T) {
+	s := hookStories.Scenario(t, "context a PostToolUse hook adds to a result shows as a [hooks] line")
+	s.Given().
+		Config(`{"profiles": {"general": {"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+  "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"remember to run gofmt\"}}'"}]}]}}}}`).
+		Model(story.RunsCommand("echo built").ID("build")).
+		Model(story.Replies("Built."))
+	s.When().Type("build it", "--output", "detailed")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("[hooks] added context: remember to run gofmt")).
+		Stderr(story.Not(story.Contains("<hook-context>"))).
+		LastRequest().ToolResult("build", story.Contains("remember to run gofmt"))
+}
+
+func TestHooksDetailedOutputShowsEachHookRun(t *testing.T) {
+	s := hookStories.Scenario(t, "detailed output shows a line for each hook that ran")
+	s.Given().
+		Config(hookTextConfig).
+		Model(story.Replies("Done.")).
+		Model(story.Replies("Tests pass."))
+	s.When().Type("fix the build", "--output", "detailed")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("[hooks] UserPromptSubmit echo 'the branch is main': exit 0,")).
+		Stderr(story.Contains(": exit 2,"))
+}
+
 func TestHooksSessionEndRunsWhenCaretzExits(t *testing.T) {
 	s := hookStories.Scenario(t, "a SessionEnd hook runs when caretz finishes")
 	s.Given().

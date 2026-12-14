@@ -254,6 +254,78 @@ Feature: Checking caretz's work with hooks
     And caretz's error output contains "workspace settings are not trusted"
     And caretz's error output contains "--trust-workspace-hooks"
 
+  # Test: TestHooksTextShowsAsHookLinesNotTags (e2e/hooks_test.go)
+  Scenario: what hooks add shows as [hooks] lines, not as part of my messages
+    The assistant still gets the hooks' text; on screen it's a [hooks] line, and a Stop hook's feedback doesn't look like something I typed.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo 'the branch is main'"}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "if [ -f stopped ]; then exit 0; fi; touch stopped; echo 'run the tests before you stop' >&2; exit 2"}]}]}}}}
+      """
+    And the assistant replies "Done."
+    And the assistant replies "Tests pass."
+    When I start caretz and type "fix the build"
+    Then caretz finishes successfully
+    And caretz's error output contains "[hooks] added context: the branch is main"
+    And caretz's error output contains "[hooks] Stop hook kept the assistant working: run the tests before you stop"
+    And caretz's error output does not contain "<hook-context>"
+    And caretz's error output does not contain "<hook-feedback"
+    And caretz's error output does not contain "exit 0,"
+    And the user message in request 1 contains "the branch is main"
+
+  # Test: TestHooksTextShowsAsHookLinesWhenResumed (e2e/hooks_test.go)
+  Scenario: a resumed session shows what hooks added as [hooks] lines too
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo 'the branch is main'"}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "if [ -f stopped ]; then exit 0; fi; touch stopped; echo 'run the tests before you stop' >&2; exit 2"}]}]}}}}
+      """
+    And the assistant replies "Done."
+    And the assistant replies "Tests pass."
+    And the assistant replies "Again."
+    When I start caretz with --output detailed and type "fix the build"
+    And I resume that session and type "and again"
+    Then caretz finishes successfully
+    And caretz's error output contains "Resumed session"
+    And caretz's error output contains "[hooks] Stop hook kept the assistant working: run the tests before you stop"
+    And caretz's error output does not contain "<hook-context>"
+    And caretz's error output does not contain "<hook-feedback"
+
+  # Test: TestHooksToolResultContextShowsAsHookLine (e2e/hooks_test.go)
+  Scenario: context a PostToolUse hook adds to a result shows as a [hooks] line
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+        "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"remember to run gofmt\"}}'"}]}]}}}}
+      """
+    And the assistant runs:
+      """
+      echo built
+      """
+    And the assistant replies "Built."
+    When I start caretz with --output detailed and type "build it"
+    Then caretz finishes successfully
+    And caretz's error output contains "[hooks] added context: remember to run gofmt"
+    And caretz's error output does not contain "<hook-context>"
+    And the tool result for "build" in the last request contains "remember to run gofmt"
+
+  # Test: TestHooksDetailedOutputShowsEachHookRun (e2e/hooks_test.go)
+  Scenario: detailed output shows a line for each hook that ran
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo 'the branch is main'"}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "if [ -f stopped ]; then exit 0; fi; touch stopped; echo 'run the tests before you stop' >&2; exit 2"}]}]}}}}
+      """
+    And the assistant replies "Done."
+    And the assistant replies "Tests pass."
+    When I start caretz with --output detailed and type "fix the build"
+    Then caretz finishes successfully
+    And caretz's error output contains "[hooks] UserPromptSubmit echo 'the branch is main': exit 0,"
+    And caretz's error output contains ": exit 2,"
+
   # Test: TestHooksSessionEndRunsWhenCaretzExits (e2e/hooks_test.go)
   Scenario: a SessionEnd hook runs when caretz finishes
     Given my caretz config is:
