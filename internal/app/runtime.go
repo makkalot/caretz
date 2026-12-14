@@ -518,6 +518,12 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		sandboxSettings.HiddenPaths = append(sandboxSettings.HiddenPaths, fileStore.ProtectedRoots()...)
 	}
 	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, extraHiddenPaths...)
+	ruleHiddenPaths, err := resolveExtraHiddenPaths(hookSettings.hiddenPaths)
+	if err != nil {
+		output.Errorf(stderr, "permissions.deny: %v", err)
+		return nil, 1
+	}
+	sandboxSettings.HiddenPaths = appendUniqueStrings(sandboxSettings.HiddenPaths, ruleHiddenPaths...)
 	disableTasks := resolveDisableTasks(fileConfig, baseFlags.TaskMode)
 	disableCurrentDate := profile.CurrentDate != nil && !*profile.CurrentDate
 	guardFlags := loopGuardFlags{Mode: baseFlags.LoopGuard, Model: baseFlags.LoopGuardModel, Reasoning: baseFlags.LoopGuardReasoning}

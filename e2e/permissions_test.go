@@ -42,6 +42,53 @@ func TestPermissionsDenyRuleProtectsAFile(t *testing.T) {
 		LastRequest().ToolResult("read", story.Contains("Read(./.env)"))
 }
 
+func TestPermissionsReadDenyHidesAFolderFromBash(t *testing.T) {
+	s := permissionRules.Scenario(t, "a Read deny rule hides a folder from Bash too")
+	s.Describe("The rule becomes a hidden path in the sandbox, so cat can't get around it.")
+	s.Given().
+		Config(`{"profiles": {"general": {"permissions": {"deny": ["Read(./secrets/**)"]}}}}`).
+		File("secrets/api.key", "STRIPE_KEY=very-secret\n").
+		Model(story.RunsCommand("cat secrets/api.key; cat SECRETS/api.key; ln -s secrets s && cat s/api.key").ID("cat")).
+		Model(story.Replies("I can't read that file."))
+	s.When().Ask("what's the stripe key?")
+	s.Then().
+		Succeeds().
+		Saw(story.Not(story.Contains("very-secret"))).
+		LastRequest().ToolResult("cat", story.Not(story.Contains("very-secret")))
+}
+
+func TestPermissionsReadDenyKeepsAFolderOutOfSearches(t *testing.T) {
+	s := permissionRules.Scenario(t, "a search from the project root skips a denied folder")
+	s.Given().
+		Config(`{"profiles": {"general": {"permissions": {"deny": ["Read(./secrets/**)"]}}}}`).
+		File("secrets/api.key", "STRIPE_KEY=very-secret\n").
+		File("main.go", "package main // STRIPE_KEY comes from the environment\n").
+		Model(story.Calls("Grep", `{"pattern":"STRIPE_KEY"}`).ID("grep")).
+		Model(story.Calls("Find", `{"pattern":"*"}`).ID("find")).
+		Model(story.Replies("The key is read from the environment."))
+	s.When().Ask("where is STRIPE_KEY used?")
+	s.Then().
+		Succeeds().
+		LastRequest().
+		ToolResult("grep", story.Contains("main.go")).
+		ToolResult("grep", story.Not(story.Contains("very-secret"))).
+		ToolResult("find", story.Contains("main.go")).
+		ToolResult("find", story.Not(story.Contains("api.key")))
+}
+
+func TestPermissionsEditDenyMakesAFileReadOnlyToBash(t *testing.T) {
+	s := permissionRules.Scenario(t, "an Edit deny rule makes a file read-only to Bash too")
+	s.Given().
+		Config(`{"profiles": {"general": {"permissions": {"deny": ["Edit(./go.mod)"]}}}}`).
+		File("go.mod", "module example\n").
+		Model(story.RunsCommand("echo 'module hacked' > go.mod").ID("write")).
+		Model(story.Replies("go.mod is protected."))
+	s.When().Ask("rename the module")
+	s.Then().
+		Succeeds().
+		File("go.mod", story.Equals("module example\n"))
+}
+
 func TestPermissionsAskRuleIsDeniedWithoutSomeoneToAsk(t *testing.T) {
 	s := permissionRules.Scenario(t, "an ask rule denies the call when no one can approve it")
 	s.Describe("With -p there is no one to ask, so the rule denies instead of waiting.")

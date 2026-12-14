@@ -546,8 +546,32 @@ Done on 2026-12-14:
   and `internal/hooks/engine.go` is added to the env-var sources in
   `cli_check.py` (it sets `CARETZ_PROJECT_DIR`).
 
-Next, in order:
-7. Run the `verify` skill; review; ask before committing.
+Core v1 committed on 2026-12-14 (rebased onto main after channel memory).
+
+Step 4, path rules into the sandbox (branch `feat/hooks-sandbox-paths`,
+stacked on `feat/claude-compatible-hooks`):
+- `Policy.SandboxPaths` (`internal/hooks/sandbox_paths.go`): a `Read(...)`
+  deny on one path, `dir/**` or `dir/*` becomes a hidden path, and an
+  `Edit(...)` deny a read-only path. Wildcard names, bare names (any depth)
+  and the filesystem root stay file-tool only, with one startup warning. Ask
+  rules aren't mapped. Untrusted workspace denies are mapped too: they only
+  narrow.
+- `resolveHooks` returns the paths; `runtime.go` adds hidden ones through
+  `resolveExtraHiddenPaths` (also hides the symlink-resolved spelling).
+  The file tools already check hidden and read-only paths, so SendFile,
+  LocalImage and LS are covered for mapped rules (R4-SEC-1), and a search
+  over a parent folder can't read them (R4-SEC-2).
+- Grep keeps its matches when the only errors are unreadable paths
+  (`onlyUnreadablePaths`), with a "[Some paths are protected ...]" notice;
+  before this, ripgrep's exit 2 on a hidden folder failed the whole search.
+- No sandbox code changed, so no new conformance tests; hidden and read-only
+  paths already have parity tests.
+- e2e: Read deny hides a folder from `cat` (also a different-case and a
+  symlinked spelling), a root Grep/Find skips the folder, Edit deny makes a
+  file read-only to Bash. Mutation-checked: each fails with its wiring
+  removed.
+- Not done: trusted `allow` rules and `additionalDirectories` widening the
+  sandbox (needs the open question on `allow: Bash(cmd)` settled first).
 
 Gaps found while writing the docs (the docs describe the code as it is):
 `SessionEnd` is parsed and skipped, not fired (the plan's table says v1);
@@ -560,8 +584,8 @@ dismissed for this branch on 2026-12-14). A Grep/Glob/LS that starts at or
 above a denied folder, or has no path, still searches its files, and
 SendFile/LocalImage aren't covered at all. The gaps are documented under
 "What Path Rules Don't Stop" in `docs/customization/permissions.md`. Step 4
-(Read deny → sandbox hidden paths) would close them, unless the Grep/Find/LS
-tools are removed first.
+(above) closes them for rules that name a path; pattern and bare-name rules
+still have them, and the docs say so.
 
 Known gaps to decide or document: Stop cap doesn't reset on tool calls
 (Claude's does); `continue:false` ends the turn as a failed turn with a

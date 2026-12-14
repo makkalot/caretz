@@ -48,6 +48,11 @@ don't widen the sandbox. `additionalDirectories` is ignored with a warning;
 use `--read-root` or `--writable-root`. Matching a command's text is no
 security boundary, which Claude Code says too; the sandbox is.
 
+A `deny` rule on one file, or on a whole folder (`dir/**`), also goes into
+the sandbox: `Read(./secrets/**)` hides `secrets/`, and `Edit(./go.mod)`
+makes `go.mod` read-only, so `cat` or `echo >` in Bash can't get around
+them either.
+
 `defaultMode: "plan"` starts the session in plan mode. `default`, `manual`
 and `acceptEdits` change nothing, and any other mode, `bypassPermissions`
 included, is ignored with a warning: settings never switch the sandbox off.
@@ -75,18 +80,22 @@ included, is ignored with a warning: settings never switch the sandbox off.
 
 ## What Path Rules Don't Stop
 
-A path rule checks the path a tool call names, not every file the tool
-ends up reading. With `deny: ["Read(./secrets/**)"]`:
+The sandbox can hide or protect a path, not a pattern. A `deny` rule with
+a wildcard in a name, such as `Read(./**/*.pem)` or `Read(./.env*)`, or a
+bare name such as `Read(.env)`, which matches at any depth, only checks the
+path a file tool names, and caretz warns about it at startup:
 
-| Call | Result |
+| With `deny: ["Read(.env)"]` | Result |
 |---|---|
-| `Read secrets/api.key` | denied |
-| `Grep KEY` in `secrets/sub` | denied: the search starts inside `secrets/` |
-| `Grep KEY` with no path, or in `.` or `secrets` | **not denied**: the search starts above or at `secrets/`, so its matches include `secrets/api.key` |
-| `Glob`/`LS` the same way | **not denied**; they show file names, not contents |
-| `SendFile`, `LocalImage` on `secrets/api.key` | **not denied**: Read rules don't cover them |
-| `cat secrets/api.key` in Bash | **not denied** |
+| `Read .env`, `Read app/.env` | denied |
+| `cat .env` in Bash | **not denied** |
+| `Grep KEY` over the project | **not denied**: the search starts above `.env` |
+| `SendFile`, `LocalImage` on `.env` | **not denied**: Read rules don't cover them |
 
-To keep a file from every tool, hide it in the sandbox
-([files](../sandboxing/files.md)); a hidden path is unreadable to all of
-them.
+Write `Read(./.env)` instead to hide that one file everywhere. `ask` rules
+stay with the file tools too, since the sandbox can't ask.
+
+A hidden path also hides what's under it from a search: a `Grep` over the
+project skips `secrets/` and says some paths were protected. On Linux, a
+denied path that doesn't exist yet is hidden once it does
+([files](../sandboxing/files.md#protected-paths)).
