@@ -84,6 +84,23 @@ Feature: Checking caretz's work with hooks
     And caretz's answer contains "Tests pass. Finished."
     And the user message in request 2 contains "run the tests before you stop"
 
+  # Test: TestHooksStopHookThatCantBeSatisfiedEndsTheTurn (e2e/hooks_test.go)
+  Scenario: a Stop hook the assistant can't satisfy ends the turn after two tries
+    The hook always blocks and the assistant has nothing to run, as in read-only plan mode. After two answers in a row with no tool call, caretz stops asking the hook, ends the turn, and tells me why.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"hooks": {"Stop": [{"hooks": [{"type": "command",
+        "command": "echo 'make test-unit fails' >&2; exit 2"}]}]}}}}
+      """
+    And the assistant replies "I can't write files here."
+    And the assistant replies "Still can't."
+    And the assistant replies "Nothing I can do."
+    When I ask caretz "fix the tests"
+    Then caretz finishes successfully
+    And caretz contacted the assistant 3 times
+    And caretz's answer contains "Nothing I can do."
+    And caretz's error output contains "Stop hooks skipped: they sent the assistant back 2 times in a row without a tool call"
+
   # Test: TestHooksUserPromptSubmitBlocksAPrompt (e2e/hooks_test.go)
   Scenario: a UserPromptSubmit hook blocks my message before it reaches the assistant
     Given my caretz config is:

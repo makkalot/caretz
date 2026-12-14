@@ -78,6 +78,23 @@ func TestHooksStopKeepsTheAssistantWorking(t *testing.T) {
 		Request(2).User(story.Contains("run the tests before you stop"))
 }
 
+func TestHooksStopHookThatCantBeSatisfiedEndsTheTurn(t *testing.T) {
+	s := hookStories.Scenario(t, "a Stop hook the assistant can't satisfy ends the turn after two tries")
+	s.Describe("The hook always blocks and the assistant has nothing to run, as in read-only plan mode. After two answers in a row with no tool call, caretz stops asking the hook, ends the turn, and tells me why.")
+	s.Given().
+		Config(`{"profiles": {"general": {"hooks": {"Stop": [{"hooks": [{"type": "command",
+  "command": "echo 'make test-unit fails' >&2; exit 2"}]}]}}}}`).
+		Model(story.Replies("I can't write files here.")).
+		Model(story.Replies("Still can't.")).
+		Model(story.Replies("Nothing I can do."))
+	s.When().Ask("fix the tests")
+	s.Then().
+		Succeeds().
+		RequestCount(3).
+		Stdout(story.Contains("Nothing I can do.")).
+		Stderr(story.Contains("Stop hooks skipped: they sent the assistant back 2 times in a row without a tool call"))
+}
+
 func TestHooksUserPromptSubmitBlocksAPrompt(t *testing.T) {
 	s := hookStories.Scenario(t, "a UserPromptSubmit hook blocks my message before it reaches the assistant")
 	s.Given().

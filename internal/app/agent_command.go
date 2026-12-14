@@ -593,7 +593,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		if err := cliOutput.RegisterHandlers(session); err != nil {
 			panic(fmt.Sprintf("failed to register cli output handlers: %v", err))
 		}
-	} else if err := output.NewPromptOutput(stdout).RegisterHandlers(session); err != nil {
+	} else if err := output.NewPromptOutput(stdout, stderr).RegisterHandlers(session); err != nil {
 		panic(fmt.Sprintf("failed to register prompt output handlers: %v", err))
 	}
 
@@ -613,12 +613,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 
 	_, err = session.Call(context.Background(), prompt)
 	if agent.IsHookStop(err) {
-		// The turn ended as the hook asked. With -v the hooks status already
-		// showed the reason.
-		var stopped *agent.HookStopError
-		if logger.Verbosity() == 0 && errors.As(err, &stopped) {
-			output.Notef(stderr, "%s", stopped.Notice())
-		}
+		// The turn ended as the hook asked; the hooks status already showed
+		// the reason, in -p output too.
 		return waitForBackgroundSubagents(ctx, session)
 	}
 	if err != nil {

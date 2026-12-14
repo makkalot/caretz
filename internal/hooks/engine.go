@@ -75,9 +75,12 @@ const (
 	promptSubmitTimeout = 30 * time.Second
 )
 
-// MaxStopContinuations is how many Stop blocks in a row, with no tool call
-// between them, a turn honors before it ends anyway.
-const MaxStopContinuations = 8
+// MaxIdleStopContinuations is how many Stop blocks in a row, with no tool
+// call between them, a turn honors before it ends anyway. A model that
+// answers again without a tool call has changed nothing a check could see,
+// so a third identical block would only spend another request; a tool call
+// starts the count again.
+const MaxIdleStopContinuations = 2
 
 // caretzInfo is the caretz field of a hook's input, so a script can tell
 // which client runs it. toolName is the caretz tool name, if any.

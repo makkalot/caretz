@@ -20,11 +20,14 @@ import (
 	"github.com/makkalot/caretz/lib/types"
 )
 
-const hooksStatusSource = "hooks"
+// HooksStatusSource is the status source of hook messages a user needs to
+// see, such as a hook's systemMessage or why hooks ended a turn. Even the
+// quiet -p output shows them.
+const HooksStatusSource = "hooks"
 
 // HookRunStatusSource is the status source of the line published for each
 // hook command that ran. It's routine, so clients show it only when asked
-// for detail; messages a user needs come from source "hooks".
+// for detail; messages a user needs come from HooksStatusSource.
 const HookRunStatusSource = "hook-run"
 
 // PermissionCapabilityRule is the approval a permission ask rule or a
@@ -107,7 +110,7 @@ func (a *AgentSession) SetHooks(policy *hooks.Policy, projectDir string) {
 		agentType:  agentType,
 		subagent:   a.childSession,
 		notify: func(message string) {
-			if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, hooksStatusSource, message)); err != nil {
+			if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, HooksStatusSource, message)); err != nil {
 				a.logger.Warn("hooks: %s", message)
 			}
 		},
@@ -150,7 +153,7 @@ func (a *AgentSession) AddAgentHooks(path string, agentHooks json.RawMessage) {
 	policy, projectDir := a.HookPolicy()
 	withAgent, warning := policy.ForAgent(path, agentHooks, a.childSession)
 	if warning != "" {
-		if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, hooksStatusSource, warning)); err != nil {
+		if err := a.PublishAuditEvent(eventing.NewStatusUpdated(a.channelId, HooksStatusSource, warning)); err != nil {
 			a.logger.Warn("hooks: %s", warning)
 		}
 	}
@@ -348,12 +351,17 @@ func (a *AgentLoop) postToolUse(ctx context.Context, tc llm.ToolCall, content st
 // as a hooks status; callers treat the error as a clean stop.
 func (a *AgentLoop) hookStopped(reason string) error {
 	stopped := &HookStopError{Reason: reason}
-	if _, env, _ := a.hookEnv(context.Background()); env.Notify != nil {
-		env.Notify(stopped.Notice())
-	} else {
-		a.logger.Warn("hooks: %s", stopped.Notice())
-	}
+	a.notifyHooks(stopped.Notice())
 	return stopped
+}
+
+// notifyHooks tells the user, not the model, about something hooks did.
+func (a *AgentLoop) notifyHooks(message string) {
+	if _, env, _ := a.hookEnv(context.Background()); env.Notify != nil {
+		env.Notify(message)
+	} else {
+		a.logger.Warn("hooks: %s", message)
+	}
 }
 
 // stopHook runs Stop (SubagentStop in a child) hooks for a final answer and
@@ -370,8 +378,9 @@ func (a *AgentLoop) stopHook(ctx context.Context, answer string, active bool) (b
 // stopState tracks Stop hook blocks over one turn.
 type stopState struct {
 	// inARow counts blocks with no tool call between them. Past
-	// hooks.MaxStopContinuations the hooks no longer run, so a hook can't
-	// loop forever; a tool call is progress and starts the count again.
+	// hooks.MaxIdleStopContinuations the hooks no longer run, so a hook the
+	// model can't satisfy (say, tests in read-only plan mode) ends the turn
+	// instead of looping; a tool call is progress and starts the count again.
 	inARow int
 	// active is set once a Stop hook has kept the turn going; hooks see it
 	// as stop_hook_active for the rest of the turn, as in Claude Code.
@@ -385,7 +394,11 @@ func (s *stopState) progressed() { s.inARow = 0 }
 // the turn going, returns the user note with its reason. Summaries never fire
 // Stop hooks.
 func (a *AgentLoop) stopHookFeedback(ctx context.Context, summary bool, answer string, state *stopState) (llm.Message, bool) {
-	if summary || state.inARow >= hooks.MaxStopContinuations {
+	if summary {
+		return llm.Message{}, false
+	}
+	if state.inARow >= hooks.MaxIdleStopContinuations {
+		a.notifyHooks(fmt.Sprintf("Stop hooks skipped: they sent the assistant back %d times in a row without a tool call, so the turn ends here", state.inARow))
 		return llm.Message{}, false
 	}
 	block, reason := a.stopHook(ctx, answer, state.active)

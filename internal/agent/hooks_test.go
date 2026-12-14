@@ -363,7 +363,7 @@ func TestHookStopBlockContinuesUntilCap(t *testing.T) {
 	if response.Content != "done" {
 		t.Fatalf("response = %q", response.Content)
 	}
-	limit := hooks.MaxStopContinuations
+	limit := hooks.MaxIdleStopContinuations
 	if got := len(provider.requests); got != limit+1 {
 		t.Fatalf("LLM requests = %d, want %d (first answer plus one per honored block)", got, limit+1)
 	}
@@ -472,7 +472,7 @@ func TestHookStopCapRestartsAfterToolCalls(t *testing.T) {
 	if _, err := session.Call(context.Background(), "finish"); err != nil {
 		t.Fatal(err)
 	}
-	limit := hooks.MaxStopContinuations
+	limit := hooks.MaxIdleStopContinuations
 	calls := runner.calls("tests")
 	if len(calls) != limit+1 {
 		t.Fatalf("Stop hook ran %d times, want %d: one block before the tool call, then a full run of %d", len(calls), limit+1, limit)

@@ -38,12 +38,17 @@ A Stop hook that won't let the turn end while tests fail:
   "profiles": {
     "general": {
       "hooks": {
-        "Stop": [{"hooks": [{"type": "command", "command": "go test ./... >/dev/null 2>&1 || { echo 'go test fails; fix it before you stop' >&2; exit 2; }"}]}]
+        "Stop": [{"hooks": [{"type": "command", "command": "[ \"$(jq -r .permission_mode)\" = plan ] && exit 0; go test ./... >/dev/null 2>&1 || { echo 'go test fails; fix it before you stop' >&2; exit 2; }"}]}]
       }
     }
   }
 }
 ```
+
+Stop hooks fire in [plan mode](../cli/plan-mode.md) too, as in Claude Code,
+and there the sandbox is read-only, so the assistant can't fix what a check
+finds. The example skips plan mode by reading `permission_mode` from its
+input; do the same in any Stop hook that runs tests or builds.
 
 Hooks run in the same [sandbox](../sandboxing/_index.md) as Bash: they can
 write in the workspace and reach only allowlisted hosts. A notification hook
@@ -58,7 +63,7 @@ that posts to a chat service needs that host in the
 | `PostToolUse` | after a tool succeeds | add context for the assistant, or replace the output |
 | `PostToolUseFailure` | after a tool fails | add context |
 | `UserPromptSubmit` | before your message is sent | block it, or add context (plain stdout counts) |
-| `Stop` / `SubagentStop` | the assistant gives its final answer | keep it working, up to 8 times in a row without a tool call |
+| `Stop` / `SubagentStop` | the assistant gives its final answer | keep it working; twice in a row without a tool call, then the turn ends |
 | `SessionStart` | the first prompt of a run (`startup` or `resume`) | add context |
 | `SessionEnd` | caretz closes a session that had a prompt | clean up; can't stop it |
 
@@ -75,7 +80,15 @@ You see what hooks do as `[hooks]` lines: context a hook added, a Stop hook
 keeping the assistant working, a hook that failed or replied with a
 `systemMessage`. The assistant gets the same text as part of the
 conversation. With `--output detailed` there's also a line for every hook
-that ran, with its exit code and how long it took.
+that ran, with its exit code and how long it took. With `-p`, stdout stays
+the bare answer and stderr shows only the lines you need to act on: a hook
+that failed, a `systemMessage`, or why hooks ended the turn. Add `-v` to see
+the rest.
+
+A Stop hook can send the assistant back to work again and again while it
+makes tool calls. If the assistant answers twice in a row without one, it
+can't change what the hook checks, so caretz stops running Stop hooks for
+that turn, ends it, and says so in a `[hooks]` line.
 
 A handler with `"async": true` runs in the background and the turn doesn't
 wait for it. Unlike Claude Code, caretz never passes its reply on to the
