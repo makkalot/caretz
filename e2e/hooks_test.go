@@ -209,6 +209,23 @@ func TestHooksSessionEndRunsWhenCaretzExits(t *testing.T) {
 		File("ended.json", story.Contains(`"reason":"other"`))
 }
 
+func TestHooksResumeWarnsAboutDroppedDenyRules(t *testing.T) {
+	s := hookStories.Scenario(t, "resuming a session with fewer deny rules says which no longer apply")
+	s.Describe("The current settings decide; the warning names the rules the session had before.")
+	s.Given().
+		Config(`{"profiles": {"general": {"permissions": {"deny": ["Read(./secrets/**)", "Bash(rm *)"]}}}}`).
+		Model(story.Replies("First.")).
+		Model(story.Replies("Second."))
+	s.When().Ask("first", "-s", "work")
+	s.Given().
+		Config(`{"profiles": {"general": {"permissions": {"deny": ["Bash(rm *)"]}}}}`)
+	s.When().Ask("second", "-s", "work")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("no longer apply: Read(./secrets/**)")).
+		Stderr(story.Not(story.Contains("Bash(rm *)")))
+}
+
 const builderAgentWithHook = "---\n" +
 	"description: Builds the project.\n" +
 	"mode: subagent\n" +

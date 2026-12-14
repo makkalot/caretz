@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ type sessionRuntimeState struct {
 	// means "unchanged": saveSessionRuntime keeps the grants already saved,
 	// so a model switch does not drop them.
 	Sandbox *sessionSandboxGrants `json:"sandbox,omitempty"`
+	// DenyRules are the permission deny rules the session last ran with, so
+	// resuming it with fewer can say which no longer apply.
+	DenyRules []string `json:"denyRules,omitempty"`
 }
 
 // sessionSandboxGrants records the sandbox flags the user typed, so that
@@ -212,6 +216,22 @@ func terminalSandboxRestoreConfirm(in io.Reader, out io.Writer) func([]string) (
 		_, _ = fmt.Fprintln(w)
 		return choice == 0, nil
 	}
+}
+
+// droppedDenyRulesWarning names the deny rules a session saved with that the
+// rules it resumes with lack, or returns "" when none were dropped. The
+// current settings decide; this only says what changed.
+func droppedDenyRulesWarning(saved, current []string) string {
+	var dropped []string
+	for _, rule := range saved {
+		if !slices.Contains(current, rule) {
+			dropped = append(dropped, rule)
+		}
+	}
+	if len(dropped) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("this session ran with deny rules the current settings don't have, so they no longer apply: %s", strings.Join(dropped, ", "))
 }
 
 func sessionRuntimePath(sessionsDir, adapterType, sessionID string) string {

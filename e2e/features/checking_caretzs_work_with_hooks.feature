@@ -248,6 +248,25 @@ Feature: Checking caretz's work with hooks
     And the file "ended.json" contains "\"hook_event_name\":\"SessionEnd\""
     And the file "ended.json" contains "\"reason\":\"other\""
 
+  # Test: TestHooksResumeWarnsAboutDroppedDenyRules (e2e/hooks_test.go)
+  Scenario: resuming a session with fewer deny rules says which no longer apply
+    The current settings decide; the warning names the rules the session had before.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"deny": ["Read(./secrets/**)", "Bash(rm *)"]}}}}
+      """
+    And the assistant replies "First."
+    And the assistant replies "Second."
+    When I ask caretz "first" with -s work
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"permissions": {"deny": ["Bash(rm *)"]}}}}
+      """
+    When I ask caretz "second" with -s work
+    Then caretz finishes successfully
+    And caretz's error output contains "no longer apply: Read(./secrets/**)"
+    And caretz's error output does not contain "Bash(rm *)"
+
   # Test: TestHooksAgentFrontmatterHooksRunOnlyForThatAgent (e2e/hooks_test.go)
   Scenario: an agent's own hooks run only while that agent works
     hooks: in an agent file is one line of JSON, as Claude Code reads it too.

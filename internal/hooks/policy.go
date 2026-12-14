@@ -399,6 +399,20 @@ func (p *Policy) DisabledTools() []string {
 // PlanMode reports whether a settings file asked to start in plan mode.
 func (p *Policy) PlanMode() bool { return p != nil && p.planMode }
 
+// DenyRules returns the deny rules as written, without duplicates.
+func (p *Policy) DenyRules() []string {
+	if p == nil {
+		return nil
+	}
+	var rules []string
+	for _, rule := range p.deny {
+		if !containsString(rules, rule.Raw) {
+			rules = append(rules, rule.Raw)
+		}
+	}
+	return rules
+}
+
 // DontAsk reports whether a settings file set defaultMode "dontAsk", so
 // approval requests are denied instead of asked.
 func (p *Policy) DontAsk() bool { return p != nil && p.dontAsk }

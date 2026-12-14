@@ -573,11 +573,25 @@ stacked on `feat/claude-compatible-hooks`):
 - Trusted `allow` rules and `additionalDirectories` widening the sandbox:
   dropped (see Decisions).
 
-Gaps found while writing the docs (the docs describe the code as it is):
-`SessionEnd` is parsed and skipped, not fired (the plan's table says v1);
-`defaultMode: dontAsk` gets the "never relax the sandbox" warning although it
-is stricter (the plan maps it to `nonInteractivePermissions`); peer messages
-don't send `caretz.peer` / `agent_type` to hooks yet.
+Follow-ups (branch `feat/hooks-followups`, stacked on step 4), all
+committed on 2026-12-14 with verify passing:
+- Edit uses Claude's shape: `Edit {file_path, old_string, new_string,
+  replace_all}` and a new `MultiEdit`; the old `edits[].old_text` fields fail
+  with a hint. The Edit translation in `names.go` is gone.
+- Peer messages send `caretz.peer` (and `agent_type`) to hooks. Agent
+  frontmatter takes a one-line JSON `hooks:`; config-root agents are trusted,
+  workspace `.caretz/agents` ones need `--trust-workspace-hooks` (they're in
+  the trust hash). A subagent's `Stop` hooks run as `SubagentStop`.
+- `SessionEnd` fires once when a top-level session that had a prompt closes,
+  before its sandbox session ends; reason is always `other`.
+- `defaultMode: dontAsk` denies approval requests at once (resolver
+  `dont-ask`); questions still reach the user.
+- The Stop cap counts blocks with no tool call between them;
+  `stop_hook_active` stays true for the rest of the turn.
+- A `sandbox` block in a Claude settings file is ignored with a warning.
+- `runtime.json` stores the session's deny rules. Resuming with a set that
+  lacks some warns once (stderr in the CLI, a notice in ACP) and names them;
+  the new set is saved, so the next resume is quiet.
 
 Read rules only check the path a call names (review R4-SEC-1/R4-SEC-2,
 dismissed for this branch on 2026-12-14). A Grep/Glob/LS that starts at or
@@ -587,8 +601,7 @@ SendFile/LocalImage aren't covered at all. The gaps are documented under
 (above) closes them for rules that name a path; pattern and bare-name rules
 still have them, and the docs say so.
 
-Known gaps to decide or document: Stop cap doesn't reset on tool calls
-(Claude's does); `continue:false` ends the turn as a failed turn with a
+Known gaps to decide or document: `continue:false` ends the turn as a failed turn with a
 recovery ending; `additionalDirectories` and allow rules don't widen the
 sandbox yet; async hook results aren't delivered to the model.
 

@@ -1360,10 +1360,14 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	runtimePath := sessionRuntimePath(s.rt.SessionsDir, adapter, id)
 	restoredSession := false
 	droppedModel := ""
+	droppedDeny := ""
 	if !s.rt.Incognito {
 		state, found, err := loadSessionRuntime(runtimePath)
 		if err != nil {
 			return nil, err
+		}
+		if found {
+			droppedDeny = droppedDenyRulesWarning(state.DenyRules, s.rt.Hooks.DenyRules())
 		}
 		if found && s.peer != nil {
 			if runtimeSettings, droppedModel, err = restorePeerSession(fileConfig, policy, runtimeSettings, state, s.allowedModels); err != nil {
@@ -1394,6 +1398,9 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	if notice != "" {
 		switches = append(switches, notice)
+	}
+	if droppedDeny != "" {
+		switches = append(switches, droppedDeny)
 	}
 	s.logInfo("%s", modelSummary(runtimeSettings, modelSource(s.rt.ExplicitModelSource, restoredSession, runtimeSettings)))
 	s.logInfo("session %s adapter=%s workspace=%s", id, adapter, cwd)
@@ -1445,6 +1452,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if !s.rt.Incognito {
 		state := sessionRuntimeStateFromSettings(runtimeSettings, s.fileConfig().Profile)
 		state.WorkspaceDir = cwd
+		state.DenyRules = s.rt.Hooks.DenyRules()
 		if err := saveSessionRuntime(runtimePath, state); err != nil {
 			_ = session.Close()
 			return nil, err
@@ -1918,7 +1926,7 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 		return slashcmd.ModelSwitchResult{}, err
 	}
 	if !s.rt.Incognito {
-		state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, WorkspaceDir: session.WorkspaceDir(), Profile: switched.Profile}
+		state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, WorkspaceDir: session.WorkspaceDir(), Profile: switched.Profile, DenyRules: s.rt.Hooks.DenyRules()}
 		path := sessionRuntimePath(session.BaseDir(), session.AdapterType(), session.ChannelID())
 		if err := saveSessionRuntime(path, state); err != nil {
 			return slashcmd.ModelSwitchResult{}, err
