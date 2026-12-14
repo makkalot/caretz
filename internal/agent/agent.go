@@ -531,7 +531,11 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 			panic(recovered)
 		}
 	}()
-	newEvent, converted, err := a.convertToContextEvent(e)
+	newEvent, converted, err := a.convertToContextEvent(ctx, e)
+	var blocked *PromptBlockedError
+	if errors.As(err, &blocked) {
+		return nil, blocked
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert event to context event: %w", err)
 	}
@@ -794,6 +798,7 @@ func (a *AgentSession) NewSiblingSession(channelID string) (*AgentSession, error
 	sibling.SetAllowedAgents(a.AllowedAgents())
 	sibling.SetSubagentModelResolver(a.subagentModelResolver)
 	sibling.SetLoopGuard(a.LoopGuard())
+	sibling.inheritHooks(a)
 	a.integrationMu.Lock()
 	factories := append([]sessiontools.Factory(nil), a.integrationFactories...)
 	a.integrationMu.Unlock()
@@ -873,6 +878,7 @@ func (a *AgentSession) NewChildSessionWithOptions(opts ChildSessionOptions) (*Ag
 	child.SetAllowedAgents(a.AllowedAgents())
 	child.SetSubagentModelResolver(a.subagentModelResolver)
 	child.SetLoopGuard(a.LoopGuard())
+	child.inheritHooks(a)
 	return child, nil
 }
 
@@ -971,6 +977,8 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 	}
 	consecutiveEmptyResponses := 0
 	contextSizeRecoveries := 0
+	// stopContinuations counts Stop hook blocks in a row this turn.
+	stopContinuations := 0
 	loopGuard := a.newTurnLoopGuard(messages, summary)
 	for iteration := 1; ; iteration++ {
 		if err := ctx.Err(); err != nil {
@@ -1173,6 +1181,19 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				a.setActiveMessages(messages)
 			}
 
+			// A Stop hook can keep the turn going: the answer stays as an
+			// ordinary assistant message and the hook's reason goes to the
+			// model as the next user message. After a run of blocks the turn
+			// ends anyway, so a hook can't loop forever.
+			if note, ok := a.stopHookFeedback(ctx, summary, result.Message.Content, &stopContinuations); ok {
+				a.appendStopContinuation(
+					eventing.NewLLMAgentMessageWithReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, result.Message, result.Usage, cumulativeTotal, result.ReasoningSummary, speed, a.tokenEstimateMultiplier()),
+					eventing.NewLLMUserMessage(originatorID, parentOriginatorID, parentOriginatorVersion, note))
+				messages = append(messages, note)
+				a.setActiveMessages(messages)
+				continue
+			}
+
 			// save at this point the response to the context store
 			var agentResponseEvent *types.Event
 			if !summary {
@@ -1213,6 +1234,17 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			grantedPermissions := map[string]bool{}
 			var toolCallRes llm.Message
 			var err error
+			// Permission rules and PreToolUse hooks run once per call, before
+			// the sandbox; a sandbox refusal is still asked about below.
+			runCall, hookContext, hookErr := tc, "", error(nil)
+			hooksApply := !summary && !loopGuard.wrappingUp() && (a.toolRegistry == nil || a.toolRegistry.IsToolEnabled(tc.Name))
+			if hooksApply {
+				runCall, hookContext, hookErr = a.preToolUse(ctx, tc)
+				var stopErr *HookStopError
+				if errors.As(hookErr, &stopErr) {
+					return nil, hookErr
+				}
+			}
 			for {
 				if err := ctx.Err(); err != nil {
 					return nil, err
@@ -1227,12 +1259,17 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 						offered = a.llmToolDefinitions
 					}
 					err = a.toolRegistry.UnavailableToolError(tc.Name, offered)
+				} else if hookErr != nil {
+					err = hookErr
 				} else if !summary && tc.Name == updateTasksToolName {
-					toolCallRes, err = a.handleUpdateTasksToolCall(originatorID, parentOriginatorID, parentOriginatorVersion, tc)
+					toolCallRes, err = a.handleUpdateTasksToolCall(originatorID, parentOriginatorID, parentOriginatorVersion, runCall)
 				} else if !summary && tc.Name == listTasksToolName {
-					toolCallRes, err = a.handleListTasksToolCall(tc)
+					toolCallRes, err = a.handleListTasksToolCall(runCall)
 				} else {
-					toolCallRes, err = a.toolRegistry.HandleToolCallContext(toolCtx, tc)
+					toolCallRes, err = a.toolRegistry.HandleToolCallContext(toolCtx, runCall)
+				}
+				if hookErr != nil {
+					break
 				}
 				permissionErr, approvable := tools.AsPermissionError(err)
 				if !approvable || summary {
@@ -1278,7 +1315,11 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 					return nil, errors.Join(ctx.Err(), err)
 				}
 				a.logger.Info("%s tool %s error %s %s: %v", modelTag, tc.Name, formatDuration(time.Since(toolStart)), toolArgSummary(tc.Arguments), err)
-				contentErr := fmt.Sprintf("error: %v", err)
+				contentErr := withHookContext(fmt.Sprintf("error: %v", err), hookContext)
+				var hookStopErr error
+				if hooksApply && hookErr == nil {
+					contentErr, hookStopErr = a.postToolUse(ctx, runCall, contentErr, true)
+				}
 				toolCallMessage := llm.Message{
 					Role:       llm.RoleTool,
 					Content:    contentErr,
@@ -1297,6 +1338,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				if _, err := a.contextSessionStore.AppendToolResult(toolCallResultErrEvent); err != nil {
 					a.logger.Warn("Failed to append tool call result to context store: %v", err)
 				}
+				if hookStopErr != nil {
+					return nil, hookStopErr
+				}
 				if stopRequested(stop) {
 					return nil, ErrGracefulStop
 				}
@@ -1304,6 +1348,11 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			}
 
 			a.logger.Info("%s tool %s ok %s %dB %s", modelTag, tc.Name, formatDuration(time.Since(toolStart)), len(toolCallRes.Content), toolArgSummary(tc.Arguments))
+			toolCallRes.Content = withHookContext(toolCallRes.Content, hookContext)
+			var hookStopErr error
+			if hooksApply {
+				toolCallRes.Content, hookStopErr = a.postToolUse(ctx, runCall, toolCallRes.Content, false)
+			}
 			loopGuard.afterToolResult(ctx, a, tc, toolCallRes.Content, false, lastInBatch)
 			if !summary {
 				toolCallRes.Content = a.dates.stamp(toolCallRes.Content)
@@ -1316,6 +1365,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			toolCallResultEvent := eventing.NewLLMToolCallResult(originatorID, parentOriginatorID, parentOriginatorVersion, tc, "", "", toolCallRes)
 			if _, err := a.contextSessionStore.AppendToolResult(toolCallResultEvent); err != nil {
 				a.logger.Warn("Failed to append tool call result to context store: %v", err)
+			}
+			if hookStopErr != nil {
+				return nil, hookStopErr
 			}
 			if stopRequested(stop) {
 				return nil, ErrGracefulStop
@@ -1551,6 +1603,10 @@ func classifyRecoveryReason(err error) string {
 	if errors.Is(err, ErrGracefulStop) {
 		return "graceful_stop"
 	}
+	var hookStop *HookStopError
+	if errors.As(err, &hookStop) {
+		return "hook_stopped"
+	}
 	return "provider_error"
 }
 
@@ -1631,7 +1687,7 @@ func stopRequested(stop <-chan struct{}) bool {
 	}
 }
 
-func (a *AgentSession) convertToContextEvent(e *types.Event) (*types.Event, bool, error) {
+func (a *AgentSession) convertToContextEvent(ctx context.Context, e *types.Event) (*types.Event, bool, error) {
 	if e.EventType != eventing.LogMessageUserCreated {
 		return nil, false, nil
 	}
@@ -1645,14 +1701,20 @@ func (a *AgentSession) convertToContextEvent(e *types.Event) (*types.Event, bool
 	// A retried or restored turn must reuse the stored copy exactly, mode
 	// notice and date stamp included, so context matching by content still
 	// finds it, even on a later day when a new stamp would read differently.
+	// Hook context is stripped too, so a retried turn reuses the stored copy
+	// instead of running its prompt hooks again.
 	variants := modeNoticeVariants(logMessage.Content)
-	stored, ok, err := a.StoredUserMessage(e.Originator.Version, func(s string) string { return StripToolsNotice(StripDateStamp(s)) }, variants...)
+	stored, ok, err := a.StoredUserMessage(e.Originator.Version, func(s string) string { return StripHookContext(StripToolsNotice(StripDateStamp(s))) }, variants...)
 	if err != nil {
 		a.logger.Debug("Could not read context events to find the stored copy of a restored message; stamping it with today's date instead: %v", err)
 	}
 	content := stored
 	if !ok {
-		content = a.dates.stamp(a.withToolsNotice(a.withModeNotice(logMessage.Content)))
+		hookContext, err := a.promptHooks(ctx, logMessage.Content)
+		if err != nil {
+			return nil, false, err
+		}
+		content = a.dates.stamp(withHookContext(a.withToolsNotice(a.withModeNotice(logMessage.Content)), hookContext))
 	}
 	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content}), true, nil
 }

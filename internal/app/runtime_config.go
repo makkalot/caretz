@@ -411,6 +411,7 @@ type baseFlagValues struct {
 	AllowDocker            bool           `flag:"allow-docker" help:"Allow sandboxed Bash commands to use the host Docker daemon" group:"Execution and sandbox"`
 	AskSandboxOff          bool           `flag:"ask-sandbox-off" help:"Ask before rerunning a sandbox-blocked Bash command outside the sandbox" group:"Execution and sandbox"`
 	PermissionTimeout      time.Duration  `flag:"permission-timeout" default:"0" help:"Deny an unanswered permission request after this long; 0 waits until answered" group:"Execution and sandbox"`
+	TrustWorkspaceHooks    bool           `flag:"trust-workspace-hooks" help:"Trust this workspace's hooks and permission allow rules as they are now, and remember it until they change" group:"Execution and sandbox"`
 	SessionExec            bool           `flag:"session-exec" help:"Use persistent native execution state for Bash commands (default true; false runs each command on its own)" group:"Execution and sandbox"`
 	PlanMode               bool           `flag:"plan" help:"Run in plan mode: disable file mutation tools and make Bash sandbox read-only" group:"Execution and sandbox"`
 	ReadableRoots          stringListFlag `flag:"read-root" help:"Additional directory that tools and the sandbox may read from. Can be specified multiple times." group:"Execution and sandbox"`

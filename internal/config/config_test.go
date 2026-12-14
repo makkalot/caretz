@@ -1340,3 +1340,92 @@ func TestWorkspaceConfigCanDisableMemory(t *testing.T) {
 		t.Fatal("workspace config should be able to turn memory off")
 	}
 }
+
+func TestLoadPolicySourcesAppendAcrossLayers(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{"profiles":{
+		"general":{"permissions":{"deny":["Bash(git push *)"]}},
+		"ops":{"permissions":{"ask":["Bash(kubectl delete *)"]}},
+		"review":{"permissions":{"deny":["Edit"]}}}}`)
+	// The workspace sets an empty deny list and its own hook: an empty
+	// list must not clear the home rule, as it would for readRoots.
+	writeFile(t, project, `{"profile":"ops","profiles":{
+		"general":{"permissions":{"deny":[]},"hooks":{"Stop":[]}},
+		"ops":{"disableAllHooks":true}}}`)
+
+	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type source struct {
+		path, profile string
+		trusted       bool
+		permissions   string
+		hooks         string
+		disable       bool
+	}
+	var got []source
+	for _, s := range cfg.PolicySources {
+		got = append(got, source{s.Path, s.Profile, s.Trusted, string(s.Permissions), string(s.Hooks), s.DisableAllHooks != nil && *s.DisableAllHooks})
+	}
+	want := []source{
+		{home, "general", true, `{"deny":["Bash(git push *)"]}`, "", false},
+		{home, "ops", true, `{"ask":["Bash(kubectl delete *)"]}`, "", false},
+		{project, "general", false, `{"deny":[]}`, `{"Stop":[]}`, false},
+		{project, "ops", false, "", "", true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("PolicySources =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// A --config-root project layer is trusted.
+	cfg, err = LoadProfileWithTrust(home, project, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PolicySources[2].Trusted {
+		t.Fatal("trusted project layer marked untrusted")
+	}
+}
+
+func TestLoadClaudeCompatOnlyFromTrustedConfig(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{"claudeCompat":{"settings":true}}`)
+	writeFile(t, project, `{}`)
+	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.ClaudeSettingsEnabled() {
+		t.Fatal("home claudeCompat.settings not honored")
+	}
+
+	writeFile(t, project, `{"claudeCompat":{"settings":false}}`)
+	if _, err := LoadProfileWithTrust(home, project, "", false); err == nil || !strings.Contains(err.Error(), "claudeCompat is not allowed in workspace config") {
+		t.Fatalf("workspace claudeCompat error = %v", err)
+	}
+	cfg, err = LoadProfileWithTrust(home, project, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClaudeSettingsEnabled() {
+		t.Fatal("a --config-root config should be able to override claudeCompat")
+	}
+}
+
+func TestLoadRejectsTopLevelHooksAndPermissions(t *testing.T) {
+	for _, field := range []string{"hooks", "permissions", "disableAllHooks"} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		value := `{}`
+		if field == "disableAllHooks" {
+			value = `true`
+		}
+		writeFile(t, path, `{"`+field+`":`+value+`}`)
+		_, err := Load(path, "")
+		if err == nil || !strings.Contains(err.Error(), field+" belongs in a profile, such as profiles.general."+field) {
+			t.Fatalf("%s: err = %v", field, err)
+		}
+	}
+}

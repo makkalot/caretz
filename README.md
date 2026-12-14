@@ -184,6 +184,9 @@ The docs are split into small pages; browse them at
   [Profiles](docs/profiles/_index.md) ·
   [Instructions, skills, subagents](docs/customization/_index.md) ·
   [Memory](docs/customization/memory.md) ·
+  [Hooks](docs/customization/hooks.md) ·
+  [Permission rules](docs/customization/permissions.md) ·
+  [Share settings with Claude Code](docs/customization/claude-code.md) ·
   [Tools and web search](docs/tools/_index.md) ·
   [Add your own tools](docs/tools/custom-cli.md) ·
   [Loop guard](docs/loop-guard.md)

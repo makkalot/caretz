@@ -53,6 +53,10 @@ type AgentLoop struct {
 	loopGuardMu sync.RWMutex
 	loopGuard   *loopGuardHooks
 
+	// hooks holds user hooks and permission rules; nil when none are set.
+	hooksMu sync.RWMutex
+	hooks   *sessionHooks
+
 	// dates stamps new messages with the current date; nil when the date is
 	// turned off.
 	dates              *dateStamper

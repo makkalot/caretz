@@ -303,6 +303,7 @@ func (a *AgentSession) NewSubagentChildSession(ctx context.Context, def subagent
 	if err != nil {
 		return nil, err
 	}
+	child.SetHookAgentType(def.Name)
 
 	modelRef := strings.TrimSpace(opts.ModelRefOverride)
 	if modelRef == "" {
