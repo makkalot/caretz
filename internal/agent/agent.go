@@ -1329,7 +1329,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				contentErr := withHookContext(fmt.Sprintf("error: %v", err), hookContext)
 				var hookStopErr error
 				if hooksApply && hookErr == nil {
-					contentErr, hookStopErr = a.postToolUse(ctx, runCall, contentErr, true)
+					contentErr, hookStopErr = a.postToolUse(ctx, runCall, contentErr, true, time.Since(toolStart))
 				}
 				toolCallMessage := llm.Message{
 					Role:       llm.RoleTool,
@@ -1362,7 +1362,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			toolCallRes.Content = withHookContext(toolCallRes.Content, hookContext)
 			var hookStopErr error
 			if hooksApply {
-				toolCallRes.Content, hookStopErr = a.postToolUse(ctx, runCall, toolCallRes.Content, false)
+				toolCallRes.Content, hookStopErr = a.postToolUse(ctx, runCall, toolCallRes.Content, false, time.Since(toolStart))
 			}
 			loopGuard.afterToolResult(ctx, a, tc, toolCallRes.Content, false, lastInBatch)
 			if !summary {
@@ -1721,7 +1721,7 @@ func (a *AgentSession) convertToContextEvent(ctx context.Context, e *types.Event
 	}
 	content := stored
 	if !ok {
-		hookContext, err := a.promptHooks(ctx, logMessage.Content, logMessage.Origin)
+		hookContext, err := a.promptHooks(ctx, logMessage.Content, logMessage.MessageID, logMessage.Origin)
 		if err != nil {
 			return nil, false, err
 		}

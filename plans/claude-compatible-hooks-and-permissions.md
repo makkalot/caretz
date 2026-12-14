@@ -393,7 +393,32 @@ scratch repo whose `.claude/settings.json` sets a `cat > $DIR/$EVENT.json`
 recorder hook on every v1 event. Prompt it so it uses Bash, Read, Edit (one
 edit and several edits), Write, Glob, Grep and WebFetch, gets blocked by an
 exit 2, and stops. Commit the captured stdin JSON under
-`internal/claudecompat/testdata/claude/<version>/`.
+`internal/hooks/testdata/claude/<version>/`.
+
+Done on 2026-12-14 with Claude Code 2.1.346 (34 payloads in
+`internal/hooks/testdata/claude/2.1.346/`). That version has no MultiEdit
+and fetches the web through a subagent. The recording found, and caretz
+now sends: `prompt_id`, `model`, `effort`, `context_window`, `duration_ms`,
+`is_interrupt`, Bash's `tool_response` as Claude's object (decided with the
+user: Bash only, `stdout` holds the one output stream), and
+`run_in_background` for caretz's `background`. Kept as known differences:
+other tools' `tool_response` (text), Bash `description`, WebFetch `prompt`,
+`background_tasks`, `session_crons`, `agent_transcript_path`.
+
+How it was built:
+`scripts/record-claude-hooks.sh` does the run above (scratch repo, recorder
+on every v1 event, a Bash hook that blocks with exit 2, `--allowedTools`
+rather than skipping permissions) and scrubs `$HOME` and the scratch path.
+`TestClaudeGoldenHookInput` (`internal/hooks`) fires each recorded event
+through caretz and checks every field Claude sends is there with the same
+JSON type. `TestClaudeGoldenToolInputFields` (`internal/tools`) checks each
+recorded `tool_input` field has a caretz tool argument under that name.
+Both skip without recordings. Differences to keep go in their
+`knownDifferences` / `knownToolInputDifferences` table with a reason, and in
+`docs/customization/claude-code.md`. A dry run on hand-written payloads in
+Claude's documented shape flagged `tool_response` (an object in Claude, text
+in caretz), Bash `description`, and Grep's `output_mode` and `-n`; expect
+those from the first real recording.
 
 - **Input test**: caretz builds the payload for the same tool call, and the
   test compares it field by field with the golden file. It skips

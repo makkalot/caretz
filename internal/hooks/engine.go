@@ -33,7 +33,14 @@ type Env struct {
 	// AgentType names the subagent or peer bot the session runs as.
 	AgentType string
 	AgentID   string
-	PromptID  string
+	// PromptID identifies the user message the current turn answers.
+	PromptID string
+	// Model, Effort and ContextWindow describe the model the session runs
+	// on; hooks see them as model, effort.level and
+	// context_window.context_window_size. Empty or 0 leaves a field out.
+	Model         string
+	Effort        string
+	ContextWindow int
 	// Peer describes the peer bot whose message started this prompt (from,
 	// messageId, and for a reply inReplyTo and status); hooks see it as
 	// caretz.peer. Empty for a message a person typed.
@@ -364,6 +371,15 @@ func commonInput(env Env, event Event) map[string]any {
 	if env.AgentID != "" {
 		input["agent_id"] = env.AgentID
 	}
+	if env.Model != "" {
+		input["model"] = env.Model
+	}
+	if env.Effort != "" {
+		input["effort"] = map[string]any{"level": env.Effort}
+	}
+	if env.ContextWindow > 0 {
+		input["context_window"] = map[string]any{"context_window_size": env.ContextWindow}
+	}
 	return input
 }
 
@@ -450,9 +466,27 @@ type PostToolUseResult struct {
 	StopReason string
 }
 
+// toolResponse is the tool_response a PostToolUse hook sees. For Bash it has
+// Claude Code's shape, so a hook reading .tool_response.stdout works; caretz
+// keeps one output stream, so stdout holds everything the command printed,
+// as the model saw it, and stderr is empty. Other tools send their result
+// text, where Claude Code sends a per-tool object.
+func toolResponse(toolName, result string) any {
+	if toolName != "Bash" {
+		return result
+	}
+	return map[string]any{
+		"stdout":           result,
+		"stderr":           "",
+		"interrupted":      false,
+		"isImage":          false,
+		"noOutputExpected": false,
+	}
+}
+
 // PostToolUse runs PostToolUse hooks, or PostToolUseFailure ones when
-// failed, for a finished call.
-func (p *Policy) PostToolUse(ctx context.Context, env Env, toolName, toolCallID, arguments, result string, failed bool) PostToolUseResult {
+// failed, for a finished call that took duration.
+func (p *Policy) PostToolUse(ctx context.Context, env Env, toolName, toolCallID, arguments, result string, failed bool, duration time.Duration) PostToolUseResult {
 	event := PostToolUse
 	if failed {
 		event = PostToolUseFailure
@@ -466,12 +500,15 @@ func (p *Policy) PostToolUse(ctx context.Context, env Env, toolName, toolCallID,
 		"tool_name":   claudeName,
 		"tool_input":  call.Input,
 		"tool_use_id": toolCallID,
+		"duration_ms": duration.Milliseconds(),
 		"caretz":      p.caretzInfo(toolName),
 	}
 	if failed {
 		payload["error"] = result
+		// Hooks don't run for a call the user interrupted.
+		payload["is_interrupt"] = false
 	} else {
-		payload["tool_response"] = result
+		payload["tool_response"] = toolResponse(toolName, result)
 	}
 	out := p.run(ctx, env, event, claudeName, &call, payload)
 	contexts := append([]string(nil), out.blockReason...)
