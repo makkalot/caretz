@@ -136,6 +136,14 @@ func (a *AgentSession) AddAgentHooks(path string, agentHooks json.RawMessage) {
 	}
 }
 
+// hooksDontAsk reports whether the session's settings set defaultMode
+// dontAsk.
+func (a *AgentLoop) hooksDontAsk() bool {
+	a.hooksMu.RLock()
+	defer a.hooksMu.RUnlock()
+	return a.hooks != nil && a.hooks.policy.DontAsk()
+}
+
 func (a *AgentSession) inheritHooks(parent *AgentSession) {
 	policy, projectDir := parent.HookPolicy()
 	a.SetHooks(policy, projectDir)
@@ -305,20 +313,33 @@ func (a *AgentLoop) stopHook(ctx context.Context, answer string, active bool) (b
 	return result.Block, result.Reason
 }
 
+// stopState tracks Stop hook blocks over one turn.
+type stopState struct {
+	// inARow counts blocks with no tool call between them. Past
+	// hooks.MaxStopContinuations the hooks no longer run, so a hook can't
+	// loop forever; a tool call is progress and starts the count again.
+	inARow int
+	// active is set once a Stop hook has kept the turn going; hooks see it
+	// as stop_hook_active for the rest of the turn, as in Claude Code.
+	active bool
+}
+
+// progressed records that the model made tool calls since the last block.
+func (s *stopState) progressed() { s.inARow = 0 }
+
 // stopHookFeedback runs Stop hooks for a final answer and, when one keeps
-// the turn going, returns the user note with its reason. continuations
-// counts blocks in a row this turn; past hooks.MaxStopContinuations the
-// hooks no longer run, so a hook can't loop forever. Summaries never fire
+// the turn going, returns the user note with its reason. Summaries never fire
 // Stop hooks.
-func (a *AgentLoop) stopHookFeedback(ctx context.Context, summary bool, answer string, continuations *int) (llm.Message, bool) {
-	if summary || *continuations >= hooks.MaxStopContinuations() {
+func (a *AgentLoop) stopHookFeedback(ctx context.Context, summary bool, answer string, state *stopState) (llm.Message, bool) {
+	if summary || state.inARow >= hooks.MaxStopContinuations() {
 		return llm.Message{}, false
 	}
-	block, reason := a.stopHook(ctx, answer, *continuations > 0)
+	block, reason := a.stopHook(ctx, answer, state.active)
 	if !block {
 		return llm.Message{}, false
 	}
-	*continuations++
+	state.inARow++
+	state.active = true
 	return llm.Message{Role: llm.RoleUser, Content: stopHookNote(reason)}, true
 }
 
@@ -376,6 +397,21 @@ func (a *AgentSession) promptHooks(ctx context.Context, prompt string, origin *e
 		contexts = append(contexts, submitted.AdditionalContext)
 	}
 	return strings.Join(contexts, "\n\n"), nil
+}
+
+// sessionEndHooks runs SessionEnd hooks as a top-level session closes, if
+// its SessionStart fired in this process. A subagent's end is SubagentStop.
+func (a *AgentSession) sessionEndHooks(reason string) {
+	policy, env, state := a.hookEnv()
+	if policy == nil || state.subagent {
+		return
+	}
+	a.hooksMu.RLock()
+	started := state.started
+	a.hooksMu.RUnlock()
+	if started {
+		policy.SessionEnd(context.Background(), env, reason)
+	}
 }
 
 // stopHookNote is the user-role message that gives the model a Stop hook's

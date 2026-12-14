@@ -237,6 +237,24 @@ func TestHookAskRuleRequestsApproval(t *testing.T) {
 			t.Fatalf("tool result = %q, want a denial", result)
 		}
 	})
+	t.Run("defaultMode dontAsk", func(t *testing.T) {
+		provider := &scriptedProvider{}
+		dontAsk := `{"Permissions":{"ask":["Read(./notes.txt)"],"defaultMode":"dontAsk"}}`
+		session, workspace := newHookSession(t, dontAsk, provider, &hookRunner{})
+		path := writeWorkspaceFile(t, workspace, "notes.txt", "the notes")
+		provider.responses = []llm.Response{toolCallResponse("read-notes", "Read", map[string]any{"file_path": path}), finalResponse("ok")}
+
+		// Someone could answer, but dontAsk denies without asking: the call
+		// returns without a pending request to resolve.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := session.CallUntilStopWithPermissions(ctx, "read notes", nil); err != nil {
+			t.Fatalf("dontAsk should deny at once, not wait for an answer: %v", err)
+		}
+		if result := toolResult(t, provider.lastRequest(), "read-notes"); strings.Contains(result, "the notes") {
+			t.Fatalf("tool result = %q, want a denial", result)
+		}
+	})
 }
 
 func TestHookPostToolUseContextReachesModel(t *testing.T) {
@@ -359,5 +377,55 @@ func TestHookStopBlockContinuesUntilCap(t *testing.T) {
 	second := provider.requests[1]
 	if note := second[len(second)-1]; note.Role != llm.RoleUser || !strings.Contains(note.Content, "go test fails: TestX") {
 		t.Fatalf("feedback message = %+v", note)
+	}
+}
+
+func TestHookSessionEndFiresOnClose(t *testing.T) {
+	settings := `{"Hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"bye"}]}]}}`
+	t.Run("after a prompt", func(t *testing.T) {
+		runner := &hookRunner{}
+		session, _ := newHookSession(t, settings, &scriptedProvider{responses: []llm.Response{finalResponse("hi")}}, runner)
+		if _, err := session.Call(context.Background(), "hello"); err != nil {
+			t.Fatal(err)
+		}
+		_ = session.Close()
+		_ = session.Close()
+		calls := runner.calls("bye")
+		if len(calls) != 1 || calls[0]["reason"] != "other" || calls[0]["hook_event_name"] != "SessionEnd" {
+			t.Fatalf("SessionEnd inputs = %v, want one with reason other", calls)
+		}
+	})
+	t.Run("a session that never started", func(t *testing.T) {
+		runner := &hookRunner{}
+		session, _ := newHookSession(t, settings, &scriptedProvider{}, runner)
+		_ = session.Close()
+		if calls := runner.calls("bye"); len(calls) != 0 {
+			t.Fatalf("SessionEnd ran without a SessionStart: %v", calls)
+		}
+	})
+}
+
+func TestHookStopCapRestartsAfterToolCalls(t *testing.T) {
+	// The model answers, is sent back, does some work, then keeps answering.
+	provider := &scriptedProvider{responses: []llm.Response{
+		finalResponse("first try"),
+		toolCallResponse("look", "Ls", map[string]any{}),
+		finalResponse("done"),
+	}}
+	runner := &hookRunner{replies: map[string]hooks.CommandResult{
+		"tests": {ExitCode: 2, Stderr: "go test fails"},
+	}}
+	session, _ := newHookSession(t, `{"Hooks":{"Stop":[{"hooks":[{"type":"command","command":"tests"}]}]}}`, provider, runner)
+
+	if _, err := session.Call(context.Background(), "finish"); err != nil {
+		t.Fatal(err)
+	}
+	limit := hooks.MaxStopContinuations()
+	calls := runner.calls("tests")
+	if len(calls) != limit+1 {
+		t.Fatalf("Stop hook ran %d times, want %d: one block before the tool call, then a full run of %d", len(calls), limit+1, limit)
+	}
+	if calls[1]["stop_hook_active"] != true {
+		t.Fatalf("stop_hook_active after the tool call = %v, want true for the rest of the turn", calls[1]["stop_hook_active"])
 	}
 }

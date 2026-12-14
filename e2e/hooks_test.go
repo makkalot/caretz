@@ -197,6 +197,18 @@ func TestHooksUntrustedWorkspaceHookDoesNotRun(t *testing.T) {
 		Stderr(story.Contains("--trust-workspace-hooks"))
 }
 
+func TestHooksSessionEndRunsWhenCaretzExits(t *testing.T) {
+	s := hookStories.Scenario(t, "a SessionEnd hook runs when caretz finishes")
+	s.Given().
+		Config(`{"profiles": {"general": {"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": "cat > ended.json"}]}]}}}}`).
+		Model(story.Replies("Hi."))
+	s.When().Ask("hello")
+	s.Then().
+		Succeeds().
+		File("ended.json", story.Contains(`"hook_event_name":"SessionEnd"`)).
+		File("ended.json", story.Contains(`"reason":"other"`))
+}
+
 const builderAgentWithHook = "---\n" +
 	"description: Builds the project.\n" +
 	"mode: subagent\n" +

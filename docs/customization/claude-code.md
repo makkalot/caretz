@@ -52,10 +52,12 @@ by surprise. The same blocks also work inside a caretz profile, as
   sandbox allows, so there is no prompt for `allow` to skip
   ([permission rules](permissions.md#rules-and-the-sandbox)).
 - **Settings never turn the sandbox off.** `defaultMode: bypassPermissions`
-  is ignored with a warning.
+  is ignored with a warning, and so is a `sandbox` block: caretz's sandbox
+  is set in its own profiles ([sandboxing](../sandboxing/_index.md)).
 - **Fewer events.** Caretz fires `PreToolUse`, `PostToolUse`,
-  `PostToolUseFailure`, `UserPromptSubmit`, `Stop`, `SubagentStop` and
-  `SessionStart`, and runs `command` handlers. Other events and handler types
+  `PostToolUseFailure`, `UserPromptSubmit`, `Stop`, `SubagentStop`,
+  `SessionStart` and `SessionEnd` (always with reason `other`), and runs
+  `command` handlers. Other events and handler types
   are skipped with a warning.
 - **The transcript differs.** `transcript_path` points at caretz's session
   file, so a hook that parses Claude Code's transcript won't work.

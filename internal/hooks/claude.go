@@ -48,6 +48,7 @@ func ClaudeSources(home, workspace string) ([]Source, error) {
 			Hooks           json.RawMessage `json:"hooks"`
 			Permissions     json.RawMessage `json:"permissions"`
 			DisableAllHooks *bool           `json:"disableAllHooks"`
+			Sandbox         json.RawMessage `json:"sandbox"`
 		}
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return nil, fmt.Errorf("parse Claude settings %s: %w", file.Path, err)
@@ -59,6 +60,7 @@ func ClaudeSources(home, workspace string) ([]Source, error) {
 		sources = append(sources, Source{
 			Path: file.Path, Scope: file.Scope, Anchor: anchor,
 			Hooks: raw.Hooks, Permissions: raw.Permissions, DisableAllHooks: raw.DisableAllHooks,
+			IgnoredSandbox: hasContent(raw.Sandbox),
 		})
 	}
 	return sources, nil

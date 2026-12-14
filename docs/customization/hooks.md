@@ -58,8 +58,9 @@ that posts to a chat service needs that host in the
 | `PostToolUse` | after a tool succeeds | add context for the assistant, or replace the output |
 | `PostToolUseFailure` | after a tool fails | add context |
 | `UserPromptSubmit` | before your message is sent | block it, or add context (plain stdout counts) |
-| `Stop` / `SubagentStop` | the assistant gives its final answer | keep it working, up to 8 times in a row |
+| `Stop` / `SubagentStop` | the assistant gives its final answer | keep it working, up to 8 times in a row without a tool call |
 | `SessionStart` | the first prompt of a run (`startup` or `resume`) | add context |
+| `SessionEnd` | caretz closes a session that had a prompt | clean up; can't stop it |
 
 Other Claude Code events, and handler types other than `command`, are read
 and skipped with a warning. Exit codes and JSON replies follow Claude Code's

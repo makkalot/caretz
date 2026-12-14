@@ -977,8 +977,8 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 	}
 	consecutiveEmptyResponses := 0
 	contextSizeRecoveries := 0
-	// stopContinuations counts Stop hook blocks in a row this turn.
-	stopContinuations := 0
+	// stops tracks Stop hook blocks this turn.
+	var stops stopState
 	loopGuard := a.newTurnLoopGuard(messages, summary)
 	for iteration := 1; ; iteration++ {
 		if err := ctx.Err(); err != nil {
@@ -1173,6 +1173,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			return nil, err
 		}
 		messages = append(messages, result.Message)
+		if len(result.ToolCalls) > 0 {
+			stops.progressed()
+		}
 
 		if len(result.ToolCalls) == 0 {
 			// Update llmMessages BEFORE emitting the event so that TUI handlers
@@ -1185,7 +1188,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			// ordinary assistant message and the hook's reason goes to the
 			// model as the next user message. After a run of blocks the turn
 			// ends anyway, so a hook can't loop forever.
-			if note, ok := a.stopHookFeedback(ctx, summary, result.Message.Content, &stopContinuations); ok {
+			if note, ok := a.stopHookFeedback(ctx, summary, result.Message.Content, &stops); ok {
 				a.appendStopContinuation(
 					eventing.NewLLMAgentMessageWithReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, result.Message, result.Usage, cumulativeTotal, result.ReasoningSummary, speed, a.tokenEstimateMultiplier()),
 					eventing.NewLLMUserMessage(originatorID, parentOriginatorID, parentOriginatorVersion, note))
@@ -1294,6 +1297,10 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				}
 				if !allowed && permissionsAutoDenied(ctx) {
 					err = fmt.Errorf("permission denied: %s (background subagents cannot ask for approval; work without it or report what you need)", permissionErr.Target)
+					break
+				}
+				if !allowed && a.hooksDontAsk() {
+					err = fmt.Errorf("permission denied: %s (defaultMode dontAsk denies anything that needs approval; work without it or report what you need)", permissionErr.Target)
 					break
 				}
 				if !allowed {
