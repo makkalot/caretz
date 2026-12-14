@@ -570,8 +570,8 @@ stacked on `feat/claude-compatible-hooks`):
   symlinked spelling), a root Grep/Find skips the folder, Edit deny makes a
   file read-only to Bash. Mutation-checked: each fails with its wiring
   removed.
-- Not done: trusted `allow` rules and `additionalDirectories` widening the
-  sandbox (needs the open question on `allow: Bash(cmd)` settled first).
+- Trusted `allow` rules and `additionalDirectories` widening the sandbox:
+  dropped (see Decisions).
 
 Gaps found while writing the docs (the docs describe the code as it is):
 `SessionEnd` is parsed and skipped, not fired (the plan's table says v1);
@@ -592,33 +592,34 @@ Known gaps to decide or document: Stop cap doesn't reset on tool calls
 recovery ending; `additionalDirectories` and allow rules don't widen the
 sandbox yet; async hook results aren't delivered to the model.
 
-## Open questions
-- **Default for `.claude/settings.json`**: opt-in (proposed) or on by default
-  like `.claude/skills`?
-- **Hook sandbox default**: sandboxed (proposed) or Claude-like unsandboxed for
-  home-config hooks? Sandboxed breaks notification hooks unless the network is
-  allowed.
-- **`allow: Bash(cmd)`**: keep it a no-op, or let trusted rules pre-approve
-  `sandbox_off` for that exact command (like Claude's `excludedCommands`)?
-  That would be user-written and never model-visible, but it widens escalation.
-  Leaning no-op in v1.
-- **Claude `sandbox` block** (`filesystem.allowWrite/denyRead`,
-  `network.allowedDomains`): map it into caretz sandbox config too (Phase 5),
-  or leave it to caretz's own `profiles.*.sandbox`? Mapping is cheap, but it
-  makes `.claude/settings.json` able to widen caretz's sandbox, so trusted
-  sources only.
-- **Edit input shape for hooks**: translate to Claude's (proposed), or change
-  caretz's `Edit` schema to `old_string/new_string` (plus a MultiEdit-style
-  array) so no translation is needed?
-- **A bot that wants a clean slate**: should a trusted bot be able to opt out
-  of inherited `general` *hooks*, for example a cheap local bot that shouldn't
-  run the main session's slow test-gate Stop hook? Deny/ask rules would always
-  be inherited. Without an opt-out, the hook script branches on `agent_type`.
-  Leaning: no opt-out in v1.
-- **Frontmatter YAML**: nested YAML parser (a new dependency) or one-line
-  JSON `hooks:`?
-- **Resumed session with a different profile**: should the hooks and rules
-  come from the profile the session was started with, or from the profile
-  chosen on resume? Deny rules from either should apply.
-- **Trust granularity**: hash the whole hooks+allow block (re-prompt on any
-  change), or per handler?
+## Decisions (were open questions; decided by the user on 2026-12-14)
+- **`.claude/settings.json`**: opt-in through `claudeCompat.settings`, as
+  built. Not read by default like `.claude/skills`.
+- **Hook sandbox**: every hook runs sandboxed, home-config hooks included, as
+  built. No unsandboxed switch; a notification hook needs the normal sandbox
+  settings (network allowlist) to reach its host.
+- **`allow` rules**: stay a no-op, as built. They never pre-approve
+  `sandbox_off`, and path/domain allows and `additionalDirectories` don't
+  widen the sandbox either (keep the warning). Step 4's "trusted allow →
+  roots/allowlist" is dropped.
+- **Claude `sandbox` block**: ignored, with a warning; sandboxing stays in
+  caretz's `profiles.*.sandbox`. Phase 5 mapping is dropped. (Check that
+  `.claude/settings.json` parsing warns about it.)
+- **Edit input shape**: change caretz's tools to Claude's shape, so hooks
+  need no Edit translation: `Edit {file_path, old_string, new_string,
+  replace_all}` plus a separate `MultiEdit {file_path, edits: [{old_string,
+  new_string, replace_all}]}`. A call with the old fields
+  (`edits[].old_text/new_text`) fails with an error naming the new fields;
+  no dual format. Remove the Edit translation in `names.go` and update
+  prompts, e2e story helpers (`story.Edits`) and docs.
+- **Bot opt-out of inherited hooks**: none. A hook that shouldn't run for a
+  bot checks `agent_type` and exits 0.
+- **Frontmatter hooks**: one-line JSON `hooks:` in agent frontmatter, parsed
+  with the existing reader; no YAML dependency.
+- **Resumed session with a different profile**: the profile chosen on resume
+  decides hooks and rules (its denies only). Store the session's deny rules
+  (or their hash) with the session, and on resume with a different set warn
+  once, listing the dropped rules.
+- **Trust granularity**: one hash for the whole workspace block, as built;
+  any change to hooks, allow rules or `disableAllHooks` needs
+  `--trust-workspace-hooks` again.
