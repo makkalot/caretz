@@ -328,6 +328,14 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 			message += "\nQuestion: " + state.Question + "\nAnswer with `/goal:answer <your answer>` to revise the proposal."
 		}
 	case goal.AwaitingInput:
+		if state.AwaitingBudget() {
+			message = "Goal is out of budget and asks whether to continue.\n" + state.Question +
+				"\nSpent: " + goal.BudgetLine(state, goalLimits, time.Now()) + "\nNext:\n" +
+				"- /goal:answer continue — keep going where it paused with another budget\n" +
+				"- /goal:answer <guidance> — continue with another budget and pass this on\n" +
+				"- /goal:answer stop — end the goal"
+			break
+		}
 		if state.PendingEvidence != nil {
 			message = "Goal is awaiting your decision on an evidence change.\n" + state.Question + "\n" + goal.QuestionRouteLines(state) + "\nNext:\n" +
 				"- /goal:answer accept — use the proposed evidence and continue\n" +
@@ -382,7 +390,11 @@ func goalStatusMessage(state goal.State, stateFile string) string {
 		message += fmt.Sprintf("\nSpent: %s", goal.BudgetLine(state, goalLimits, time.Now()))
 	case goal.Stalled, goal.Stopped, goal.OverBudget:
 		message = fmt.Sprintf("Goal %s: %s", state.Stage, goal.Preview(goal.FirstSentence(state.ExitReason), 240))
-		if state.EvidenceFailureIDs(state.Failures) != nil {
+		if state.Stage == goal.OverBudget {
+			message += "\nSpent: " + goal.BudgetLine(state, goalLimits, time.Now()) + "\nNext:\n" +
+				"- /goal:resume — continue where it stopped with another budget\n" +
+				"- /goal:retry [feedback] — plan the remaining work again"
+		} else if state.EvidenceFailureIDs(state.Failures) != nil {
 			message += "\nOnly approved evidence fails, which a retry cannot change.\nNext: /goal:evidence --edit \"CHANGES\" if the check is wrong; otherwise /goal:retry"
 		} else {
 			// A stopped goal continues with a retry; /goal:resume refuses it.

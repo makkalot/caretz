@@ -89,4 +89,6 @@ An unattended goal still pauses for things only you can decide:
 - A planner question with no default answer.
 
 The [budget](models-and-budget.md) and the no-progress stop end a run that
-goes in circles, as they do for any goal.
+goes in circles. An attended goal asks whether to continue when its budget
+runs out; an unattended one ends as `over_budget`, and `/goal:resume`
+continues it with another budget.

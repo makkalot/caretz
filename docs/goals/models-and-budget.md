@@ -28,9 +28,15 @@ the same flags.
 
 ## Give Long Goals a Bigger Budget
 
-A goal stops as `over_budget` after 10 million tokens (completion plus uncached
-prompt tokens across all roles) or 120 minutes by default. Raise the limits, or
-set role defaults, in a profile; `0` disables the token limit:
+A goal's budget is 10 million tokens (completion plus uncached prompt tokens
+across all roles) and 12 hours by default. When it runs out, the goal pauses
+and asks whether to continue: `/goal:answer continue` grants another budget of
+the same size and picks up where it paused, `/goal:answer <guidance>` does the
+same and passes your note on, and `/goal:answer stop` ends it. An
+[unattended](unattended.md) goal has nobody to ask, so it ends as
+`over_budget`; `/goal:resume` continues it from there with another budget.
+Raise the limits, or set role defaults, in a profile; `0`
+disables the token limit:
 
 ```json
 {
@@ -38,7 +44,7 @@ set role defaults, in a profile; `0` disables the token limit:
     "general": {
       "goal": {
         "maxTokens": 25000000,
-        "maxDuration": "4h",
+        "maxDuration": "24h",
         "planner": {"model": "anthropic/claude-opus-5-5", "reasoning": "high"},
         "worker": {"model": "local/qwen-code"},
         "verifier": {"model": "anthropic/claude-opus-5-5", "reasoning": "high"}
@@ -50,4 +56,4 @@ set role defaults, in a profile; `0` disables the token limit:
 
 A role you leave out uses the session's current model. `/goal:status` and the
 final message show what a goal spent, for example
-`Spent: 1.2M/25.0M tokens, 38/240 min`.
+`Spent: 1.2M/25.0M tokens, 38/1440 min`.

@@ -264,13 +264,69 @@ func TestReplayUsesLatestGoalAndFlagsLegacy(t *testing.T) {
 	}
 }
 
-func TestEngineStopsWhenTokenBudgetIsSpent(t *testing.T) {
+func TestEngineAsksToContinueWhenTokenBudgetIsSpent(t *testing.T) {
 	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), onePlan("check-2")}, verdicts: []Verdict{{Done: false, Reason: "gap", Gaps: []string{"x"}}}}
 	engine, _, _ := newTestEngine(roles, &fakeExec{})
 	engine.Limits.MaxTokens = 500
 	state, err := engine.Step(context.Background(), start(true))
-	if err != nil || state.Stage != OverBudget || !strings.Contains(state.ExitReason, "token budget") || roles.workers != 1 {
-		t.Fatalf("state = %s %q, workers %d, %v", state.Stage, state.ExitReason, roles.workers, err)
+	if err != nil || !state.AwaitingBudget() || !strings.Contains(state.Question, "token budget") || roles.workers != 1 {
+		t.Fatalf("state = %s %q, workers %d, %v", state.Stage, state.Question, roles.workers, err)
+	}
+	if _, err := engine.Step(context.Background(), Answer{Text: "continue", Defer: true}); err == nil || !strings.Contains(err.Error(), "only the user") {
+		t.Fatalf("deferred answer = %v; want refused", err)
+	}
+	state, err = engine.Step(context.Background(), Answer{Text: "continue"})
+	if err != nil || state.BudgetGrants != 1 || state.Answer != "" || roles.workers != 2 {
+		t.Fatalf("continue: stage %s, grants %d, answer %q, workers %d, %v", state.Stage, state.BudgetGrants, state.Answer, roles.workers, err)
+	}
+	if limits := state.BudgetLimits(engine.Limits); limits.MaxTokens != 1000 {
+		t.Fatalf("BudgetLimits = %+v; want 1000 tokens after one grant", limits)
+	}
+}
+
+func TestEngineStopsAtBudgetWhenUserSaysStop(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), onePlan("check-2")}, verdicts: []Verdict{{Done: false, Reason: "gap", Gaps: []string{"x"}}}}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	engine.Limits.MaxTokens = 500
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil || !state.AwaitingBudget() {
+		t.Fatalf("state = %s, %v", state.Stage, err)
+	}
+	state, err = engine.Step(context.Background(), Answer{Text: "stop"})
+	if err != nil || state.Stage != Stopped || state.BudgetGrants != 0 {
+		t.Fatalf("stop: stage %s, grants %d, %v", state.Stage, state.BudgetGrants, err)
+	}
+}
+
+func TestEngineUnattendedEndsOverBudget(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), onePlan("check-2")}, verdicts: []Verdict{{Done: false, Reason: "gap", Gaps: []string{"x"}}}}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	engine.Limits.MaxTokens = 500
+	in := start(true)
+	in.Created.Unattended = true
+	state, err := engine.Step(context.Background(), in)
+	if err != nil || state.Stage != OverBudget || !strings.Contains(state.ExitReason, "token budget") || state.NextCommand() != "/goal:resume" {
+		t.Fatalf("state = %s %q, next %q, %v", state.Stage, state.ExitReason, state.NextCommand(), err)
+	}
+	workers := roles.workers
+	// /goal:resume continues where the goal stopped, with another budget.
+	state, err = engine.Step(context.Background(), Resume{})
+	if err != nil || state.BudgetGrants != 1 || roles.workers <= workers || len(roles.requests) != 2 {
+		t.Fatalf("resume: stage %s %q, grants %d, workers %d->%d, plans %d, %v", state.Stage, state.ExitReason, state.BudgetGrants, workers, roles.workers, len(roles.requests), err)
+	}
+}
+
+func TestBudgetGrantOnlyAfterOverBudget(t *testing.T) {
+	state := State{Stage: Working, PausedFrom: Working}
+	if err := state.applyRunStarted(RunStartedData{BudgetGranted: true}, time.Now()); err == nil {
+		t.Fatal("granted a budget to a running goal")
+	}
+	state = State{Stage: OverBudget, PausedFrom: Replanning}
+	if err := state.applyRunStarted(RunStartedData{}, time.Now()); err == nil {
+		t.Fatal("ran an over_budget goal without a grant")
+	}
+	if err := state.applyRunStarted(RunStartedData{BudgetGranted: true}, time.Now()); err != nil || state.Stage != Replanning || state.BudgetGrants != 1 {
+		t.Fatalf("grant: stage %s, grants %d, %v", state.Stage, state.BudgetGrants, err)
 	}
 }
 

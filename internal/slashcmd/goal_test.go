@@ -1028,8 +1028,13 @@ func TestGoalBudgetStopsBeforeAnotherWorker(t *testing.T) {
 	goalLimits.MaxActiveTime = time.Nanosecond
 	result := runGoalCommand(t, session, GoalApproveCommand{}, "")
 	state := mustLoadGoal(t, session)
-	if result.ExitCode != 5 || provider.workerCalls != 0 || provider.judgeCalls != 0 || state.Stage != goal.OverBudget || !strings.Contains(state.ExitReason, "time budget") {
+	if result.ExitCode != 4 || provider.workerCalls != 0 || provider.judgeCalls != 0 || !state.AwaitingBudget() || !strings.Contains(result.Message, "/goal:answer continue") {
 		t.Fatalf("budget = %+v, calls %v", result, provider.calls)
+	}
+	goalLimits.MaxActiveTime = time.Hour
+	result = runGoalCommand(t, session, GoalAnswerCommand{}, "continue")
+	if state := mustLoadGoal(t, session); result.ExitCode != 0 || provider.workerCalls != 1 || state.BudgetGrants != 1 {
+		t.Fatalf("continue = %+v, grants %d, calls %v", result, state.BudgetGrants, provider.calls)
 	}
 }
 

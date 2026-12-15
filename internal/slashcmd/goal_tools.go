@@ -260,7 +260,9 @@ func goalNextCommand(state goal.State) string {
 	switch state.Stage {
 	case goal.Interrupted:
 		return "/goal:resume continues where it stopped"
-	case goal.Stopped, goal.Stalled, goal.OverBudget, goal.Done:
+	case goal.OverBudget:
+		return "/goal:resume continues where it stopped with another budget; /goal:retry [feedback] plans the remaining work again"
+	case goal.Stopped, goal.Stalled, goal.Done:
 		return "/goal:retry [feedback] plans the remaining work again (/goal:resume does not apply)"
 	case goal.AwaitingApproval:
 		return "/goal:approve, or /goal:answer to revise the plan"
@@ -281,6 +283,8 @@ func goalAmendAllowed(state goal.State) error {
 		return fmt.Errorf("evidence files changed after they were frozen; only the user can accept that with /goal:answer. Show them the diff and the files listed by GoalStatus")
 	case state.Stage == goal.AwaitingInput && state.PendingEvidence != nil:
 		return fmt.Errorf("the planner proposed an evidence change; only the user can decide with /goal:answer accept, keep, or their own change. Explain the change and what it would stop proving")
+	case state.AwaitingBudget():
+		return fmt.Errorf("the goal ran out of budget; only the user can grant another with /goal:answer continue, or end it with /goal:answer stop. Report what the goal spent and how far it got")
 	case state.Stage == goal.AwaitingInput && len(state.Blocked) > 0:
 		return fmt.Errorf("the sandbox blocked a check; only the user can resolve that (grant access and /goal:answer, or /goal:evidence --edit). Explain what was refused and suggest the command")
 	}

@@ -1,6 +1,9 @@
 package goal
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Who asks a paused goal's question.
 const (
@@ -9,7 +12,41 @@ const (
 	// AskerHarness is the goal itself: evidence that changed, a check the
 	// sandbox refused, or checks that keep failing.
 	AskerHarness = "harness"
+	// AskerBudget is the goal's budget running out: the user grants
+	// another budget or stops the goal.
+	AskerBudget = "budget"
 )
+
+// Answers to a budget question (see BudgetDecision).
+const (
+	BudgetContinue = "continue"
+	BudgetStop     = "stop"
+)
+
+// BudgetQuestion asks the user whether a goal that spent its budget
+// (reason) should go on with another one of limits.
+func BudgetQuestion(reason string, limits Limits) string {
+	var budget []string
+	if limits.MaxTokens > 0 {
+		budget = append(budget, humanCount(limits.MaxTokens)+" tokens")
+	}
+	if limits.MaxActiveTime > 0 {
+		budget = append(budget, limits.MaxActiveTime.String())
+	}
+	return fmt.Sprintf("The goal ran out of budget (%s). Continue with another %s?", reason, strings.Join(budget, " and "))
+}
+
+// BudgetDecision reads an answer to a budget question: continue, stop, or
+// "" for any other text, which continues with the text as guidance.
+func BudgetDecision(answer string) string {
+	switch strings.ToLower(strings.Trim(strings.TrimSpace(answer), ".!\"'`")) {
+	case "continue", "yes", "y", "go on", "keep going":
+		return BudgetContinue
+	case "stop", "no", "n":
+		return BudgetStop
+	}
+	return ""
+}
 
 // answerStage is where an answer to the pending question sends the goal.
 func (s State) answerStage() Stage {
@@ -39,6 +76,8 @@ func QuestionRoute(s State) (asker, next string) {
 		asker = "the planner"
 	case s.QuestionFrom == AskerHarness:
 		asker = "the goal harness"
+	case s.QuestionFrom == AskerBudget:
+		return "the goal's budget", "the goal, which continues where it paused with another budget"
 	}
 	switch s.answerStage() {
 	case Planning:

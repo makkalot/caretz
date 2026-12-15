@@ -32,7 +32,7 @@ fail?" first. Other commands:
 /goal:why        every failing check with its full output, and the review behind a review failure
 /goal:status     what it is doing and what it needs
 /goal:report     what it decided without you (--yes, --auto)
-/goal:resume     continue after an interruption, or after an answer from chat
+/goal:resume     continue after an interruption, an answer from chat, or with another budget
 /goal:stop       end a paused run
 ```
 

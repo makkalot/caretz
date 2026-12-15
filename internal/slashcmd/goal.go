@@ -74,7 +74,7 @@ func (GoalEvidenceCommand) Usage() string       { return `/goal:evidence --edit 
 func (GoalEvidenceCommand) Aliases() []string   { return nil }
 
 func (GoalResumeCommand) Name() string        { return "goal:resume" }
-func (GoalResumeCommand) Description() string { return "Resume an interrupted goal run" }
+func (GoalResumeCommand) Description() string { return "Resume an interrupted or over-budget goal" }
 func (GoalResumeCommand) Usage() string       { return "/goal:resume" }
 func (GoalResumeCommand) Aliases() []string   { return nil }
 

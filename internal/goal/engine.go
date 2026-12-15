@@ -176,7 +176,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		if found && state.AnswerAwaitsPlan() {
 			return e.planThenRun(ctx, nil, "plan after user answer")
 		}
-		if !found || (!state.Stage.Running() && state.Stage != Interrupted) {
+		if !found || (!state.Stage.Running() && state.Stage != Interrupted && state.Stage != OverBudget) {
 			return state, resumeError(state, found)
 		}
 		return e.run(ctx)
@@ -241,6 +241,9 @@ func (e *Engine) answer(ctx context.Context, state State, found bool, in Answer)
 	if state.PendingEvidence != nil {
 		return e.decideEvidence(ctx, state, in)
 	}
+	if state.AwaitingBudget() {
+		return e.decideBudget(ctx, state, in)
+	}
 	data := AnsweredData{Answer: in.Text}
 	if len(state.TamperedEvidence) > 0 {
 		// The user reviewed the changed evidence; accept it as the new baseline.
@@ -292,7 +295,7 @@ func (e *Engine) retry(ctx context.Context, state State, found bool, in Retry) (
 func resumeError(state State, found bool) error {
 	if found {
 		switch state.Stage {
-		case Stalled, Stopped, OverBudget:
+		case Stalled, Stopped:
 			return fmt.Errorf("goal is %s; use /goal:retry", state.Stage)
 		case AwaitingApproval:
 			return fmt.Errorf("goal is awaiting approval; use /goal:approve")
@@ -454,20 +457,63 @@ func (e *Engine) run(ctx context.Context) (State, error) {
 	}
 }
 
-// startRun starts the clock and freezes evidence files that exist now.
+// startRun starts the clock and freezes evidence files that exist now. A
+// run started over budget is the user's /goal:resume: it grants another
+// budget and continues where the goal stopped.
 func (e *Engine) startRun() error {
-	return e.emit(EventRunStarted, "Goal execution started", "", RunStartedData{Frozen: Freeze(e.Exec, e.state, false)})
+	data := RunStartedData{Frozen: Freeze(e.Exec, e.state, false), BudgetGranted: e.state.Stage == OverBudget}
+	summary := "Goal execution started"
+	if data.BudgetGranted {
+		summary = "Goal resumed with another budget"
+	}
+	return e.emit(EventRunStarted, summary, "", data)
 }
 
 // overBudget explains an exhausted budget, or returns "".
 func (e *Engine) overBudget() string {
-	if e.Limits.MaxTokens > 0 && e.state.TokensUsed >= e.Limits.MaxTokens {
-		return fmt.Sprintf("token budget exhausted: %d of %d tokens used", e.state.TokensUsed, e.Limits.MaxTokens)
+	limits := e.state.BudgetLimits(e.Limits)
+	if limits.MaxTokens > 0 && e.state.TokensUsed >= limits.MaxTokens {
+		return fmt.Sprintf("token budget exhausted: %d of %d tokens used", e.state.TokensUsed, limits.MaxTokens)
 	}
-	if e.Limits.MaxActiveTime > 0 && e.state.Active(e.now()) >= e.Limits.MaxActiveTime {
-		return fmt.Sprintf("time budget exhausted: ran %s of %s", e.state.Active(e.now()).Round(time.Minute), e.Limits.MaxActiveTime)
+	if limits.MaxActiveTime > 0 && e.state.Active(e.now()) >= limits.MaxActiveTime {
+		return fmt.Sprintf("time budget exhausted: ran %s of %s", e.state.Active(e.now()).Round(time.Minute), limits.MaxActiveTime)
 	}
 	return ""
+}
+
+// budgetSpent asks the user whether to continue with another budget; an
+// unattended goal has nobody to ask and ends over budget.
+func (e *Engine) budgetSpent(reason string) error {
+	if e.state.Unattended {
+		_, err := e.end(EventBudgetExceeded, reason)
+		return err
+	}
+	question := BudgetQuestion(reason, e.Limits)
+	return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: AskerBudget})
+}
+
+// decideBudget applies the user's answer to a budget question: stop ends
+// the goal; anything else grants another budget and continues, passing
+// text other than a plain yes on as guidance.
+func (e *Engine) decideBudget(ctx context.Context, state State, in Answer) (State, error) {
+	if in.Defer {
+		return state, fmt.Errorf("only the user can grant the goal another budget; suggest /goal:answer continue or /goal:answer stop")
+	}
+	text := strings.TrimSpace(in.Text)
+	if text == "" {
+		return state, fmt.Errorf("answer continue, stop, or guidance to continue with")
+	}
+	data := AnsweredData{BudgetGranted: true}
+	switch BudgetDecision(text) {
+	case BudgetStop:
+		return e.end(EventStopped, "the user stopped the goal when it ran out of budget")
+	case "":
+		data.Answer = text
+	}
+	if err := e.emit(EventAnswered, "User granted another budget", "", data); err != nil {
+		return e.state, err
+	}
+	return e.run(ctx)
 }
 
 func (e *Engine) work(ctx context.Context) error {
@@ -487,8 +533,7 @@ func (e *Engine) work(ctx context.Context) error {
 		return e.checkTask(ctx, index)
 	}
 	if reason := e.overBudget(); reason != "" {
-		_, err := e.end(EventBudgetExceeded, reason)
-		return err
+		return e.budgetSpent(reason)
 	}
 	checkValid := false
 	if strings.HasPrefix(task.CheckStatus, "pending-") && task.CheckStatus != "pending-self" {
@@ -843,8 +888,7 @@ func (e *Engine) stuckEvidence(failures []Failure, data *VerificationData) []Fai
 
 func (e *Engine) replan(ctx context.Context) error {
 	if reason := e.overBudget(); reason != "" {
-		_, err := e.end(EventBudgetExceeded, reason)
-		return err
+		return e.budgetSpent(reason)
 	}
 	if e.state.NoProgressPasses >= 2 {
 		_, err := e.end(EventStalled, "no progress: the same failures repeated across two passes: "+SummarizeFailures(e.state.Failures))

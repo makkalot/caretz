@@ -338,6 +338,7 @@ func VerdictProgress(summary string, review Review, verdict Verdict) string {
 
 // BudgetLine shows what the goal spent of its budget.
 func BudgetLine(state State, limits Limits, now time.Time) string {
+	limits = state.BudgetLimits(limits)
 	tokens := fmt.Sprintf("%s tokens", humanCount(state.TokensUsed))
 	if limits.MaxTokens > 0 {
 		tokens = fmt.Sprintf("%s/%s tokens", humanCount(state.TokensUsed), humanCount(limits.MaxTokens))
