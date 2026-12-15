@@ -40,6 +40,8 @@ type ModelOptions struct {
 	SummaryTokens    int
 	Timeout          time.Duration
 	MaxAttempts      int
+	// OnContextOverflow receives the reported token limit, or zero if absent.
+	OnContextOverflow func(int)
 }
 
 type ToolMode string
@@ -244,6 +246,7 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 			Params:                model.Params,
 			Protocol:              model.Protocol,
 			Logf:                  logger.Info,
+			OnContextOverflow:     model.OnContextOverflow,
 		})
 	}
 	stateDir := strings.TrimSpace(opts.State.Dir)
@@ -417,6 +420,7 @@ func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
 			Params:                model.Params,
 			Protocol:              model.Protocol,
 			Logf:                  c.logger.Info,
+			OnContextOverflow:     model.OnContextOverflow,
 		})
 	}
 	key := adapter + "\x00" + sessionID + "\x00" + absWorkspace
@@ -686,7 +690,8 @@ func hasModelOptions(opts ModelOptions) bool {
 		opts.KeepRecentTokens != 0 ||
 		opts.SummaryTokens != 0 ||
 		opts.Timeout != 0 ||
-		opts.MaxAttempts != 0
+		opts.MaxAttempts != 0 ||
+		opts.OnContextOverflow != nil
 }
 
 func defaultModelOptions(opts ModelOptions) ModelOptions {

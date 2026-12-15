@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -339,16 +340,22 @@ func applyExplicitSessionRuntimeOverrides(settings *runtimeSettings, selected ru
 	if flags.ReasoningEffort != "" || getenv("OPENAI_REASONING") != "" {
 		settings.ReasoningEffort = selected.ReasoningEffort
 	}
-	if flags.ContextWindow > 0 || getenv("CARETZ_CONTEXT_WINDOW") != "" {
+	envContextWindow, _ := strconv.Atoi(getenv("CARETZ_CONTEXT_WINDOW"))
+	if flags.ContextWindow > 0 || envContextWindow > 0 {
 		settings.ContextWindow = selected.ContextWindow
+		settings.contextSource = selected.contextSource
 	}
 	if flags.ReservedTokens > 0 || getenv("CARETZ_RESERVED_TOKENS") != "" {
 		settings.ReservedTokens = selected.ReservedTokens
+		settings.defaultReserved = selected.defaultReserved
 	}
 	if flags.KeepRecentTokens > 0 || getenv("CARETZ_KEEP_RECENT_TOKENS") != "" {
 		settings.KeepRecentTokens = selected.KeepRecentTokens
+		settings.defaultRecent = selected.defaultRecent
 	}
 	if flags.SummaryTokens > 0 || getenv("CARETZ_SUMMARY_TOKENS") != "" {
 		settings.SummaryTokens = selected.SummaryTokens
+		settings.defaultSummary = selected.defaultSummary
 	}
+	settings.deriveContextBudgets()
 }

@@ -263,6 +263,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if notice != "" {
 		rt.ModelNotices = append(rt.ModelNotices, notice)
 	}
+	runtimeConfig.discoverContext(ctx, fileConfig, rt.contextDiscovery)
 	rt.Settings = runtimeConfig
 	if notice := hostedModelRuleNotice(fileConfig, rt.ModelPolicy, runtimeConfig.ActiveModelRef, runtimeConfig.BaseURL); notice != "" {
 		rt.ModelNotices = append(rt.ModelNotices, notice)
@@ -337,18 +338,19 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		WorkspaceDir:      workspaceDir,
 		PermissionTimeout: rt.PermissionTimeout,
 		Model: &caretz.ModelOptions{
-			APIKey:           runtimeConfig.APIKey,
-			BaseURL:          runtimeConfig.BaseURL,
-			Model:            runtimeConfig.Model,
-			Protocol:         runtimeConfig.Protocol,
-			ReasoningEffort:  runtimeConfig.ReasoningEffort,
-			Params:           runtimeConfig.Params,
-			ContextWindow:    runtimeConfig.ContextWindow,
-			ReservedTokens:   runtimeConfig.ReservedTokens,
-			KeepRecentTokens: runtimeConfig.KeepRecentTokens,
-			SummaryTokens:    runtimeConfig.SummaryTokens,
-			Timeout:          runtimeConfig.LLMTimeout,
-			MaxAttempts:      runtimeConfig.LLMMaxAttempts,
+			APIKey:            runtimeConfig.APIKey,
+			BaseURL:           runtimeConfig.BaseURL,
+			Model:             runtimeConfig.Model,
+			Protocol:          runtimeConfig.Protocol,
+			ReasoningEffort:   runtimeConfig.ReasoningEffort,
+			Params:            runtimeConfig.Params,
+			OnContextOverflow: runtimeConfig.contextOverflowHandler(),
+			ContextWindow:     runtimeConfig.ContextWindow,
+			ReservedTokens:    runtimeConfig.ReservedTokens,
+			KeepRecentTokens:  runtimeConfig.KeepRecentTokens,
+			SummaryTokens:     runtimeConfig.SummaryTokens,
+			Timeout:           runtimeConfig.LLMTimeout,
+			MaxAttempts:       runtimeConfig.LLMMaxAttempts,
 		},
 	})
 	if err != nil {
@@ -370,7 +372,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 		return fileConfig.PolicyForWorkspace(workspace)
 	}
-	session.SetSubagentModelResolver(subagentModelResolver{fileConfig: fileConfig, policyFor: policyFor, llmTimeout: runtimeConfig.LLMTimeout, llmMaxAttempts: runtimeConfig.LLMMaxAttempts, logger: logger})
+	session.SetSubagentModelResolver(subagentModelResolver{fileConfig: fileConfig, policyFor: policyFor, llmTimeout: runtimeConfig.LLMTimeout, llmMaxAttempts: runtimeConfig.LLMMaxAttempts, logger: logger, contextDiscovery: rt.contextDiscovery})
 	session.SetLoopGuard(rt.LoopGuard)
 	if err := session.ValidateLoopGuard(ctx); err != nil {
 		output.Errorf(stderr, "loop guard judge: %v", err)
@@ -404,6 +406,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	}
 	modelChoices := currentModelChoices()
 	currentModelRef := runtimeConfig.ActiveModelRef
+	currentContextSource := runtimeConfig.contextSource
 	modelSwitcher := func(ctx context.Context, session *agent.AgentSession, ref, reasoningEffort string) (slashcmd.ModelSwitchResult, error) {
 		warn := func(message string) { _, _ = fmt.Fprintln(stderr, message) }
 		targetURL := modelSwitchBaseURL(fileConfig, ref)
@@ -427,6 +430,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		if strings.TrimSpace(reasoningEffort) != "" {
 			settings.ReasoningEffort = strings.TrimSpace(reasoningEffort)
 		}
+		settings.ActiveModelRef = ref
+		settings.discoverContext(ctx, fileConfig, rt.contextDiscovery)
 		provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
 			RequestTimeout:        runtimeConfig.LLMTimeout,
 			DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,
@@ -435,6 +440,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			Params:                settings.Params,
 			Protocol:              settings.Protocol,
 			Logf:                  logger.Info,
+			OnContextOverflow:     settings.contextOverflowHandler(),
 		})
 		if err := session.SwitchModel(provider, settings.ContextWindow, settings.ReservedTokens, settings.KeepRecentTokens, settings.SummaryTokens); err != nil {
 			return slashcmd.ModelSwitchResult{}, err
@@ -443,6 +449,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return slashcmd.ModelSwitchResult{}, err
 		}
 		currentModelRef = ref
+		currentContextSource = settings.contextSource
 		if !baseFlags.Incognito {
 			state := sessionRuntimeState{ModelRef: ref, Model: settings.Model, ReasoningEffort: settings.ReasoningEffort, Profile: fileConfig.Profile}
 			path := sessionRuntimePath(session.BaseDir(), session.AdapterType(), session.ChannelID())
@@ -462,7 +469,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		rt.StartupResources.ModelRulePath = rt.ModelPolicy.Rule.Path
 	}
 	modelsCommand := slashcmd.ModelsCommand{
-		ChoicesFunc: currentModelChoices,
+		ChoicesFunc:   currentModelChoices,
+		ContextSource: func() string { return currentContextSource },
 		RulesReport: func() string {
 			// Re-read config so rules saved during the session are listed.
 			current, err := config.LoadProfileWithTrust(rt.HomeConfigPath, projectConfigPath, fileConfig.Profile, rt.ConfigRootSupplied)

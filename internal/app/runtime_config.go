@@ -77,6 +77,9 @@ func modelSummary(settings runtimeSettings, source string) string {
 	}
 	if settings.ContextWindow > 0 {
 		fmt.Fprintf(&b, " ctx=%d", settings.ContextWindow)
+		if settings.contextSource != "" {
+			fmt.Fprintf(&b, " (%s)", settings.contextSource)
+		}
 	}
 	return b.String()
 }
@@ -107,6 +110,11 @@ type runtimeSettings struct {
 	// to ActiveModelRef, so a raw --model or OPENAI_API_MODEL clears them.
 	Params           map[string]json.RawMessage
 	ContextWindow    int
+	contextSource    string
+	defaultReserved  bool
+	defaultRecent    bool
+	defaultSummary   bool
+	contextCachePath string
 	ReservedTokens   int
 	KeepRecentTokens int
 	SummaryTokens    int
@@ -120,8 +128,7 @@ type runtimeSettings struct {
 }
 
 // cachedProviderModels adds the models that caretz setup or caretz models
-// --refresh last fetched from each provider. Startup never contacts providers,
-// so it stays fast offline and sends no key anywhere but the chat request.
+// --refresh last fetched from each provider.
 func cachedProviderModels(cfg config.Config, cachePath string, flags baseFlagValues, stderr io.Writer) config.Config {
 	if flags.DisableModelDiscovery {
 		return cfg.WithDiscoveredModels(nil)
@@ -135,10 +142,11 @@ func cachedProviderModels(cfg config.Config, cachePath string, flags baseFlagVal
 
 // providerProbe is the result of asking one provider for its /models list.
 type providerProbe struct {
-	Key      string
-	Provider config.Provider
-	Models   []string
-	Err      error
+	Key            string
+	Provider       config.Provider
+	Models         []string
+	ContextWindows map[string]int
+	Err            error
 }
 
 // probeProviders lists every provider's models concurrently and returns the
@@ -165,6 +173,12 @@ func probeProviders(ctx context.Context, cfg config.Config, timeout time.Duratio
 				return
 			}
 			apiKey := cmp.Or(cfg.ProviderAPIKey(probe.Key), config.NoAPIKey)
+			if cfg.IsLocalModel(probe.Key+"/", baseURL) {
+				probeCtx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				probe.Models, probe.ContextWindows, probe.Err = llm.DiscoverOpenAIModels(probeCtx, apiKey, baseURL)
+				return
+			}
 			probe.Models, probe.Err = chatgptauth.ListModels(ctx, apiKey, baseURL, llm.OpenAIProviderOptions{
 				RequestTimeout: timeout,
 				MaxAttempts:    1,
@@ -225,12 +239,13 @@ func providerProbeReason(probe providerProbe) string {
 type subagentModelResolver struct {
 	// policyFor returns the current policy for a workspace, including rules
 	// added during the session; nil leaves models unrestricted by rules.
-	policyFor      func(workspace string) (config.ModelPolicy, error)
-	fileConfig     config.Config
-	llmTimeout     time.Duration
-	llmMaxAttempts int
-	logger         *log.Logger
-	allowedModels  map[string]bool
+	policyFor        func(workspace string) (config.ModelPolicy, error)
+	fileConfig       config.Config
+	contextDiscovery modelContextDiscovery
+	llmTimeout       time.Duration
+	llmMaxAttempts   int
+	logger           *log.Logger
+	allowedModels    map[string]bool
 }
 
 type publicSubagentModelResolver struct {
@@ -262,7 +277,6 @@ func (r publicSubagentModelResolver) ResolveSubagentModel(ctx context.Context, r
 }
 
 func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request agent.SubagentModelRequest) (agent.SubagentModelResolution, error) {
-	_ = ctx
 	ref := strings.TrimSpace(request.Ref)
 	// A subagent or goal role model was named by the user, a definition or
 	// the model; a blocked one is refused, never replaced.
@@ -291,6 +305,10 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 	if err != nil {
 		return agent.SubagentModelResolution{}, err
 	}
+	settings.ActiveModelRef = ref
+	if !request.ValidateOnly {
+		settings.discoverContext(ctx, r.fileConfig, r.contextDiscovery)
+	}
 	if reasoningEffort := strings.TrimSpace(request.ReasoningEffort); reasoningEffort != "" {
 		settings.ReasoningEffort = reasoningEffort
 	}
@@ -309,6 +327,7 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 		Params:                settings.Params,
 		Protocol:              settings.Protocol,
 		Logf:                  logf,
+		OnContextOverflow:     settings.contextOverflowHandler(),
 	})
 	return agent.SubagentModelResolution{
 		Ref:              ref,
@@ -1217,27 +1236,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 	if envReasoningEffort := getenv("OPENAI_REASONING"); envReasoningEffort != "" {
 		settings.ReasoningEffort = strings.TrimSpace(envReasoningEffort)
 	}
-	if envCW := getenv("CARETZ_CONTEXT_WINDOW"); envCW != "" {
-		if n, err := strconv.Atoi(envCW); err == nil && n > 0 {
-			settings.ContextWindow = n
-		}
-	}
-	if envRT := getenv("CARETZ_RESERVED_TOKENS"); envRT != "" {
-		if n, err := strconv.Atoi(envRT); err == nil && n > 0 {
-			settings.ReservedTokens = n
-		}
-	}
-	if envKRT := getenv("CARETZ_KEEP_RECENT_TOKENS"); envKRT != "" {
-		if n, err := strconv.Atoi(envKRT); err == nil && n > 0 {
-			settings.KeepRecentTokens = n
-		}
-	}
-	if envST := getenv("CARETZ_SUMMARY_TOKENS"); envST != "" {
-		if n, err := strconv.Atoi(envST); err == nil && n > 0 {
-			settings.SummaryTokens = n
-		}
-	}
-
+	var explicitModelConfig config.Resolved
 	if flags.Model != "" {
 		if strings.Contains(flags.Model, "/") {
 			modelConfig, ok, err := fileConfig.ResolveExplicitModelRef(flags.Model)
@@ -1245,6 +1244,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 				return runtimeSettings{}, fmt.Errorf("failed to resolve --model %q: %w", flags.Model, err)
 			}
 			if ok {
+				explicitModelConfig = modelConfig
 				overlayResolvedModelConfig(&settings, modelConfig)
 				settings.ActiveModelRef = flags.Model
 				usesProvider = modelConfig.BaseURL != ""
@@ -1277,6 +1277,18 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 	}
 	if flags.ReasoningEffort != "" {
 		settings.ReasoningEffort = strings.TrimSpace(flags.ReasoningEffort)
+	}
+	if n, err := strconv.Atoi(getenv("CARETZ_CONTEXT_WINDOW")); err == nil && n > 0 && explicitModelConfig.ContextWindow <= 0 {
+		settings.ContextWindow = n
+	}
+	if n, err := strconv.Atoi(getenv("CARETZ_RESERVED_TOKENS")); err == nil && n > 0 && explicitModelConfig.ReservedTokens <= 0 {
+		settings.ReservedTokens = n
+	}
+	if n, err := strconv.Atoi(getenv("CARETZ_KEEP_RECENT_TOKENS")); err == nil && n > 0 && explicitModelConfig.KeepRecentTokens <= 0 {
+		settings.KeepRecentTokens = n
+	}
+	if n, err := strconv.Atoi(getenv("CARETZ_SUMMARY_TOKENS")); err == nil && n > 0 && explicitModelConfig.SummaryTokens <= 0 {
+		settings.SummaryTokens = n
 	}
 	if flags.ContextWindow > 0 {
 		settings.ContextWindow = flags.ContextWindow
@@ -1311,18 +1323,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 	if settings.BaseURL == "" {
 		return runtimeSettings{}, fmt.Errorf("OPENAI_API_BASE_URL not set (run caretz setup, or configure it with config, an env var, or --base-url)")
 	}
-	if settings.ContextWindow <= 0 {
-		settings.ContextWindow = 200000
-	}
-	if settings.ReservedTokens <= 0 {
-		settings.ReservedTokens = int(math.Max(8192, float64(settings.ContextWindow)*0.08))
-	}
-	if settings.KeepRecentTokens <= 0 {
-		settings.KeepRecentTokens = int(math.Max(8192, float64(settings.ContextWindow)*0.15))
-	}
-	if settings.SummaryTokens <= 0 {
-		settings.SummaryTokens = defaultSummaryTokens(settings.KeepRecentTokens)
-	}
+	settings.setContextDefaults()
 	if settings.LLMMaxAttempts <= 0 {
 		settings.LLMMaxAttempts = llm.DefaultMaxAttempts
 	}
@@ -1347,17 +1348,12 @@ func overlayResolvedModelConfig(settings *runtimeSettings, resolved config.Resol
 	if resolved.ReasoningEffort != "" {
 		settings.ReasoningEffort = resolved.ReasoningEffort
 	}
-	if resolved.ContextWindow > 0 {
-		settings.ContextWindow = resolved.ContextWindow
-	}
-	if resolved.ReservedTokens > 0 {
-		settings.ReservedTokens = resolved.ReservedTokens
-	}
-	if resolved.KeepRecentTokens > 0 {
-		settings.KeepRecentTokens = resolved.KeepRecentTokens
-	}
-	if resolved.SummaryTokens > 0 {
-		settings.SummaryTokens = resolved.SummaryTokens
+	settings.ContextWindow = resolved.ContextWindow
+	settings.ReservedTokens = resolved.ReservedTokens
+	settings.KeepRecentTokens = resolved.KeepRecentTokens
+	settings.SummaryTokens = resolved.SummaryTokens
+	if settings.contextSource != "" {
+		settings.setContextDefaults()
 	}
 }
 
@@ -1393,19 +1389,41 @@ func runtimeSettingsForModelSwitch(resolved config.Resolved) (runtimeSettings, e
 	if settings.Model == "" {
 		return runtimeSettings{}, fmt.Errorf("model config model is required")
 	}
-	if settings.ContextWindow <= 0 {
-		settings.ContextWindow = 200000
-	}
-	if settings.ReservedTokens <= 0 {
-		settings.ReservedTokens = int(math.Max(8192, float64(settings.ContextWindow)*0.08))
-	}
-	if settings.KeepRecentTokens <= 0 {
-		settings.KeepRecentTokens = int(math.Max(8192, float64(settings.ContextWindow)*0.15))
-	}
-	if settings.SummaryTokens <= 0 {
-		settings.SummaryTokens = defaultSummaryTokens(settings.KeepRecentTokens)
-	}
+	settings.setContextDefaults()
 	return settings, nil
+}
+
+func (s *runtimeSettings) setContextDefaults() {
+	s.contextSource = "config"
+	if s.ContextWindow <= 0 {
+		s.ContextWindow = fallbackContextWindow
+		s.contextSource = "fallback"
+	}
+	s.defaultReserved = s.ReservedTokens <= 0
+	s.defaultRecent = s.KeepRecentTokens <= 0
+	s.defaultSummary = s.SummaryTokens <= 0
+	s.deriveContextBudgets()
+}
+
+func (s *runtimeSettings) deriveContextBudgets() {
+	if s.defaultReserved {
+		s.ReservedTokens = int(math.Max(8192, float64(s.ContextWindow)*0.08))
+		if s.contextSource == "server" {
+			s.ReservedTokens = min(s.ReservedTokens, max(1, s.ContextWindow/4))
+		}
+	}
+	if s.defaultRecent {
+		s.KeepRecentTokens = int(math.Max(8192, float64(s.ContextWindow)*0.15))
+		if s.contextSource == "server" {
+			s.KeepRecentTokens = min(s.KeepRecentTokens, max(1, s.ContextWindow/2))
+		}
+	}
+	if s.defaultSummary {
+		s.SummaryTokens = defaultSummaryTokens(s.KeepRecentTokens)
+		if s.contextSource == "server" {
+			s.SummaryTokens = min(s.SummaryTokens, s.ReservedTokens)
+		}
+	}
 }
 
 func defaultSummaryTokens(keepRecentTokens int) int {

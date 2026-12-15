@@ -11,10 +11,49 @@ import (
 )
 
 // ModelCache is the content of models.json: the model IDs each provider's
-// /models endpoint advertised when caretz setup or caretz models --refresh last
-// asked. Startup reads it instead of contacting every provider.
+// /models endpoint advertised, plus context limits learned from local servers.
 type ModelCache struct {
-	Provider map[string]CachedProviderModels `json:"provider,omitempty"`
+	Provider map[string]CachedProviderModels          `json:"provider,omitempty"`
+	Context  map[string]map[string]CachedModelContext `json:"context,omitempty"`
+}
+
+type CachedModelContext struct {
+	Window    int       `json:"window"`
+	FetchedAt time.Time `json:"fetchedAt"`
+}
+
+const ModelContextTTL = 10 * time.Minute
+
+func (c ModelCache) ModelContext(baseURL, model string, now time.Time) (int, bool) {
+	entry, ok := c.Context[normalizeSetupBaseURL(baseURL)][model]
+	if entry.Window < 0 {
+		return 0, false
+	}
+	ttl := ModelContextTTL
+	if entry.Window <= 0 {
+		ttl = 30 * time.Second
+	}
+	return entry.Window, ok && now.Sub(entry.FetchedAt) < ttl
+}
+
+// SetModelContext records an observed limit or a short-lived miss.
+func (c *ModelCache) SetModelContext(baseURL, model string, window int, now time.Time) {
+	baseURL = normalizeSetupBaseURL(baseURL)
+	if c.Context == nil {
+		c.Context = make(map[string]map[string]CachedModelContext)
+	}
+	if c.Context[baseURL] == nil {
+		c.Context[baseURL] = make(map[string]CachedModelContext)
+	}
+	entries := c.Context[baseURL]
+	if !entries[model].FetchedAt.After(now) {
+		entries[model] = CachedModelContext{Window: window, FetchedAt: now.UTC()}
+	}
+}
+
+func (c *ModelCache) ForgetModelContext(baseURL, model string, now time.Time) {
+	// Keep a timestamp so an older in-flight probe cannot restore this entry.
+	c.SetModelContext(baseURL, model, -1, now)
 }
 
 type CachedProviderModels struct {
@@ -50,6 +89,11 @@ func LoadModelCache(path string) (ModelCache, error) {
 // UpdateModelCache rewrites path after update changes the loaded cache. A
 // corrupt cache is replaced rather than blocking the update.
 func UpdateModelCache(path string, update func(*ModelCache)) error {
+	unlock, err := lockFile(path + ".lock")
+	if err != nil {
+		return fmt.Errorf("lock model cache %s: %w", path, err)
+	}
+	defer unlock()
 	cache, err := LoadModelCache(path)
 	if err != nil {
 		cache = ModelCache{}
