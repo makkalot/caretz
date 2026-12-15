@@ -285,7 +285,7 @@ func (r *goalReview) ValidateStructuredCandidate(candidate any) error {
 	return r.validate(review.Review)
 }
 
-// reviewGoal inspects the change with read-only tools on the verifier model.
+// reviewGoal inspects the change with read-only tools on the reviewer model.
 // It runs only after every check passed; its report goes to the judge.
 func reviewGoal(ctx context.Context, session *agent.AgentSession, state goal.State, checks string) (goal.Review, error) {
 	changes, err := goalChangeSet(ctx, session, state)
@@ -320,7 +320,7 @@ Changes since the goal started:
 		}
 		return validateReviewCitations(workspace, changes, candidate)
 	}}
-	stats, err := callGoalJSON(ctx, session, "reviewer", "Review goal changes", prompt, goalWorkspaceTools(session, goalReviewTools...), state.Models.Verifier, &review)
+	stats, err := callGoalJSON(ctx, session, "reviewer", "Review goal changes", prompt, goalWorkspaceTools(session, goalReviewTools...), state.Models.ReviewerModel(), &review)
 	if err != nil {
 		return goal.Review{}, err
 	}

@@ -1080,6 +1080,17 @@ func TestGoalModelsFromOptions(t *testing.T) {
 	if _, err := goalModelsFromOptions(map[string]string{"planner-reasoning": "high"}, nil, nil); err == nil || !strings.Contains(err.Error(), "--planner-reasoning needs a model") {
 		t.Fatalf("reasoning without a model = %v", err)
 	}
+	// --model leaves the reviewer, prover and judge to follow the verifier;
+	// their own flags override it, and reasoning alone keeps its model.
+	models, err = goalModelsFromOptions(map[string]string{"model": "a/all", "verifier-model": "a/v", "prover-model": "a/p", "judge-reasoning": "low"}, nil, current)
+	if err != nil || models.Reviewer != (goal.RoleModel{}) || models.ReviewerModel() != (goal.RoleModel{Model: "a/v"}) ||
+		models.ProverModel() != (goal.RoleModel{Model: "a/p"}) || models.JudgeModel() != (goal.RoleModel{Model: "a/v", Reasoning: "low"}) {
+		t.Fatalf("verifier roles = %+v, %v", models, err)
+	}
+	models, err = goalModelsFromOptions(map[string]string{"reviewer-reasoning": "high"}, nil, current)
+	if err != nil || models.Reviewer != (goal.RoleModel{Model: "local/current", Reasoning: "high"}) || models.Verifier.Model != "" {
+		t.Fatalf("reviewer reasoning on the current model = %+v, %v", models, err)
+	}
 	if models, err := goalModelsFromOptions(map[string]string{"yes": "true"}, nil, current); models != nil || err != nil {
 		t.Fatalf("no model flags = %+v, %v", models, err)
 	}
@@ -1109,28 +1120,28 @@ func TestGoalRunsEachRoleOnItsModel(t *testing.T) {
 	if _, err := (GoalCommand{}).Run(context.Background(), session, "--yes --planner-model bad/p export rows"); err == nil || !strings.Contains(err.Error(), "planner model bad/p") || provider.planCalls != 0 {
 		t.Fatalf("unknown model = %v, plan calls %d", err, provider.planCalls)
 	}
-	result := runGoalCommand(t, session, GoalCommand{}, "--yes --planner-model a/p --planner-reasoning high --worker-model a/w --verifier-model a/v export rows")
+	result := runGoalCommand(t, session, GoalCommand{}, "--yes --planner-model a/p --planner-reasoning high --worker-model a/w --verifier-model a/v --judge-model a/j export rows")
 	if result.ExitCode != 0 {
 		t.Fatalf("result = %+v", result)
 	}
-	// Three validations, then one child per role call; the reviewer and the
-	// judge both run on the verifier model.
-	want := []string{"a/p@high", "a/v@", "a/w@", "a/p@high", "a/w@", "a/v@", "a/v@"}
+	// Four validations, then one child per role call; the reviewer runs on
+	// the verifier model and the judge on its own.
+	want := []string{"a/j@", "a/p@high", "a/v@", "a/w@", "a/p@high", "a/w@", "a/v@", "a/j@"}
 	if !reflect.DeepEqual(resolver.refs, want) {
 		t.Fatalf("model requests = %v, want %v", resolver.refs, want)
 	}
 	state := mustLoadGoal(t, session)
-	if state.Models.Line() != "planner a/p (high) · worker a/w · verifier a/v" {
+	if state.Models.Line() != "planner a/p (high) · worker a/w · verifier a/v · judge a/j" {
 		t.Fatalf("models = %s", state.Models.Line())
 	}
 	// Retry escalates only the worker; the choice survives in the events.
 	resolver.refs = nil
 	retry := runGoalCommand(t, session, GoalRetryCommand{}, "--worker-model a/x")
-	if !strings.Contains(retry.Message, "Models: planner a/p (high) · worker a/x · verifier a/v") {
+	if !strings.Contains(retry.Message, "Models: planner a/p (high) · worker a/x · verifier a/v · judge a/j") {
 		t.Fatalf("retry approval lacks the models:\n%s", retry.Message)
 	}
 	markdown, err := os.ReadFile(goalStateFile(session))
-	if err != nil || !strings.Contains(string(markdown), "models: planner a/p (high) · worker a/x · verifier a/v") {
+	if err != nil || !strings.Contains(string(markdown), "models: planner a/p (high) · worker a/x · verifier a/v · judge a/j") {
 		t.Fatalf("state.md models = %q, %v", markdown, err)
 	}
 	if !reflect.DeepEqual(resolver.refs, []string{"a/x@", "a/p@high"}) {

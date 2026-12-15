@@ -315,7 +315,7 @@ func (w *goalProofWorktree) prove(ctx context.Context, session *agent.AgentSessi
 		}
 		return nil
 	}}
-	stats, err := callGoalJSON(ctx, session, "prover", fmt.Sprintf("Prove finding F%d", index), goalProverPrompt(ctx, session, state, w.dir, checks, finding), goalChildTools{registry: goalRegistry(session).WithWorkspaceDir(w.dir).WithOnlyTools(goalProverTools...), isolated: true}, state.Models.Verifier, &answer)
+	stats, err := callGoalJSON(ctx, session, "prover", fmt.Sprintf("Prove finding F%d", index), goalProverPrompt(ctx, session, state, w.dir, checks, finding), goalChildTools{registry: goalRegistry(session).WithWorkspaceDir(w.dir).WithOnlyTools(goalProverTools...), isolated: true}, state.Models.ProverModel(), &answer)
 	tokens := goal.BillableTokens(stats)
 	if err != nil {
 		if ctx.Err() != nil {

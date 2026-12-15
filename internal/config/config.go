@@ -195,10 +195,15 @@ type Goal struct {
 	MaxTokens   *int64   `json:"maxTokens"`
 	MaxDuration Duration `json:"maxDuration"`
 	// Planner, Worker and Verifier pick the model each /goal role runs on;
-	// an unset role uses the session's current model.
+	// an unset role uses the session's current model. Verifier covers the
+	// reviewer, prover and judge; Reviewer, Prover and Judge override it
+	// for one of them.
 	Planner  *GoalRole `json:"planner"`
 	Worker   *GoalRole `json:"worker"`
 	Verifier *GoalRole `json:"verifier"`
+	Reviewer *GoalRole `json:"reviewer"`
+	Prover   *GoalRole `json:"prover"`
+	Judge    *GoalRole `json:"judge"`
 }
 
 type GoalRole struct {
@@ -1105,6 +1110,15 @@ func mergeProfile(base, override Profile) Profile {
 	}
 	if override.Goal.Verifier != nil {
 		base.Goal.Verifier = override.Goal.Verifier
+	}
+	if override.Goal.Reviewer != nil {
+		base.Goal.Reviewer = override.Goal.Reviewer
+	}
+	if override.Goal.Prover != nil {
+		base.Goal.Prover = override.Goal.Prover
+	}
+	if override.Goal.Judge != nil {
+		base.Goal.Judge = override.Goal.Judge
 	}
 	base.LoopGuard = mergeLoopGuard(base.LoopGuard, override.LoopGuard)
 	if override.Schedules != nil {

@@ -380,7 +380,7 @@ func removeProfileModels(raw map[string]json.RawMessage, usesRemoved func(string
 				return err
 			}
 			goalChanged := false
-			for _, role := range []string{"planner", "worker", "verifier"} {
+			for _, role := range []string{"planner", "worker", "verifier", "reviewer", "prover", "judge"} {
 				if roleJSON, ok := goal[role]; ok && usesRemoved(modelOf(roleJSON)) {
 					delete(goal, role)
 					goalChanged = true
