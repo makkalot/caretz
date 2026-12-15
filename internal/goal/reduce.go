@@ -463,6 +463,11 @@ func (s *State) applyRetryRequested(data RetryData) {
 		s.note(EntryFeedback, "", Compact("retry requested: "+data.Feedback, 500))
 		s.PlanMode = EvidenceRetry
 	}
+	if !s.Approved {
+		// No plan was ever approved, so there is no evidence to lock: the
+		// retry proposes evidence as the first plan would have.
+		s.PlanMode = EvidenceProposal
+	}
 	s.Stage = Planning
 }
 

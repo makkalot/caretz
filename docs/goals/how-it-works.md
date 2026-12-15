@@ -106,7 +106,9 @@ final result, so "failed before, passes now" counts as proof.
 ## Review, Proof and Judge
 
 Once the tasks pass, Caretz reruns the approved goal evidence and each distinct
-task check to catch regressions. Only when every check passes, an independent
+work task check to catch regressions. Check tasks' own checks aren't rerun:
+they often pass only while the new tests still fail, which the work then
+changes. Only when every check passes, an independent
 reviewer reads the files the goal changed (with read-only tools) and answers
 two questions: was the plan implemented, citing the code for each criterion,
 and does the evidence test the right thing, so that a check would fail if its

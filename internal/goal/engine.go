@@ -691,8 +691,11 @@ type evidenceReport struct {
 }
 
 // runEvidence runs every approved evidence check, then each distinct check
-// of a done task as a regression. A task check that runs the same script as
-// an evidence check runs once.
+// of a done work task as a regression. A task check that runs the same
+// script as an evidence check runs once. A check task's check is not rerun:
+// it shows the verification was written, often by passing while that
+// verification still fails, and the work that follows rightly breaks it;
+// the checks of the work tasks guard the behavior.
 func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 	type namedCheck struct {
 		source string
@@ -707,7 +710,7 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 	}
 	evidenceTotal := len(checks)
 	for _, task := range e.state.Tasks {
-		if task.Status != TaskDone || task.Check.Empty() || seen[task.Check.ScriptKey()] {
+		if task.Status != TaskDone || task.Kind == KindCheck || task.Check.Empty() || seen[task.Check.ScriptKey()] {
 			continue
 		}
 		seen[task.Check.ScriptKey()] = true

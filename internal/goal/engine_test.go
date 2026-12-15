@@ -193,6 +193,39 @@ func TestEngineFailedPlannerLeavesGoalUnchanged(t *testing.T) {
 	}
 }
 
+// A first plan that never got approved leaves no evidence to lock, so a
+// retry must let the planner propose evidence again.
+func TestRetryBeforeFirstApprovalProposesEvidence(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}, planErr: errors.New("structured output invalid")}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	if _, err := engine.Step(context.Background(), start(true)); err == nil {
+		t.Fatal("first plan succeeded; want it to fail")
+	}
+	roles.planErr = nil
+	state, err := engine.Step(context.Background(), Retry{})
+	if err != nil || roles.requests[len(roles.requests)-1].Mode != EvidenceProposal || len(state.Evidence.Items) != 1 {
+		t.Fatalf("retry: mode %v, evidence %d, stage %s, %v", roles.requests[len(roles.requests)-1].Mode, len(state.Evidence.Items), state.Stage, err)
+	}
+}
+
+// A check task's check that passes only while its tests fail is broken by
+// the work it prepares; the final verification must not rerun it.
+func TestCheckTaskChecksAreNotRerunAsRegressions(t *testing.T) {
+	plan := onePlan("unused")
+	plan.Ops = []PlanOp{
+		{Op: OpAdd, Ref: "tests", Kind: KindCheck, Title: "write tests", NextAction: "write", Validation: []string{"ok"}, Check: &Check{Shell: "./run_tests.sh; test $? -ne 0"}},
+		{Op: OpAdd, Ref: "impl", Title: "implement", NextAction: "do", Validation: []string{"ok"}, Check: &Check{Shell: "./run_tests.sh", WrittenBy: "tests"}},
+	}
+	failed := CheckOutcome{Status: CheckFailed, Reason: "exit 1: tests pass now"}
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{"./run_tests.sh; test $? -ne 0": {{Status: CheckPassed, Reason: "exit 0"}, failed}}}
+	roles := &fakeRoles{plans: []Proposal{plan}, verdicts: []Verdict{done}}
+	engine, _, _ := newTestEngine(roles, exec)
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil || state.Stage != Done || state.Checks.RegressionTotal != 1 {
+		t.Fatalf("stage %s %q, regressions %d, ran %v, %v", state.Stage, state.ExitReason, state.Checks.RegressionTotal, exec.ran, err)
+	}
+}
+
 func TestEngineRetriesTaskCheckThenEscalates(t *testing.T) {
 	failed := CheckOutcome{Status: CheckFailed, Reason: "exit 1: mismatch after 0.12s", Tail: "mismatch"}
 	slower := CheckOutcome{Status: CheckFailed, Reason: "exit 1: mismatch after 0.31s", Tail: "mismatch"}
