@@ -67,9 +67,9 @@ A check with a typo fails before the work just like a good one, and would only
 show up once the work is finished. So the plan you approve contains evidence
 that already ran: before Caretz accepts a plan, it runs each new evidence
 check and sends a broken one back to the planner with its output. These runs
-happen before you approve the plan, in a read-only sandbox, so nothing changes
-your workspace yet. A check that fails only because it writes files, such as
-a build into `bin/`, is left to the run before the work.
+use the same sandbox as investigators, workers and grading, so tests that
+write fixtures, databases or caches behave as they will in the real run.
+Frozen evidence stays read-only.
 
 The planner gets three forms of each check, and ten minutes for all of them. A
 check that needs more than five minutes is left to the run before the work,

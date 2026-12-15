@@ -115,7 +115,7 @@ func formatGoalFailures(failures []goal.Failure) string {
 // session, so the planner corrects its own mistakes.
 func planGoal(ctx context.Context, session *agent.AgentSession, state goal.State, request goal.PlanRequest) (goal.Proposal, error) {
 	registry := goalRegistry(session)
-	validator, trials := newGoalCheckValidator(registry), newGoalTrials(registry)
+	validator, trials := newGoalCheckValidator(registry), newGoalTrials(registry, state.ProtectedFiles()...)
 	plan := goalPlanResponse{validate: func(candidate goal.Proposal) error {
 		if err := goal.ValidatePlan(ctx, validator, state, candidate, request.Mode); err != nil {
 			return err
