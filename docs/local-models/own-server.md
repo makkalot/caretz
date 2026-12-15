@@ -24,8 +24,9 @@ llama-server \
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Custom local | `http://127.0.0.1:8080/v1` |
 
-Leave the API token empty unless the server requires one, then enter the same
-context window used by the server. Caretz tests `/models` before saving. If the
+Leave the API token empty unless the server requires one. Caretz tests
+`/models` before saving and fills in the context window when the server reports
+it. If setup asks for a window, enter the size your server uses. If the
 server is unavailable, requires authentication, uses a different URL, or has no
 loaded models, setup explains the failure and lets you retry or edit the
 connection. You can deliberately save an unverified model ID after confirming
@@ -72,10 +73,16 @@ workspaces, or in a `--config-root` directory for a project-specific setup:
 }
 ```
 
-The 60k context size is a field-tested example, not a universal recommendation.
-Match the configured value to the server's real limit. When the other limits
-are omitted, caretz derives reserved, recent-history, and summary budgets from
-the context window; see [Compaction budgets](../config/compaction.md).
+An explicit `limit.context` takes precedence. Omit it to let caretz read the
+window from the local server. Caretz prefers llama.cpp's running context size
+from `/props` over the model's advertised capacity. It caches detected windows
+for ten minutes. Run `caretz models --refresh` after changing a server's context
+size to update the cache immediately. With no configured or detected window,
+caretz uses 200,000 tokens. Run `/models` in the terminal UI to see the effective
+window and its source.
+
+When the other limits are omitted, caretz derives reserved, recent-history, and
+summary budgets from the window. See [Compaction budgets](../config/compaction.md).
 
 A repository can make this model its default with a `.caretz/config.json`
 holding only `{"activeModel": "local/qwen-code"}`. A workspace config can pick
