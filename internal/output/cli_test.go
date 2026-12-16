@@ -946,6 +946,35 @@ func TestHandleSubagentProgressShowsLoopGuard(t *testing.T) {
 	}
 }
 
+func TestHandleSubagentProgressShowsCompactions(t *testing.T) {
+	out := NewCLIOutput(ModeCompact)
+	for _, name := range []string{"reviewer", "goal-worker"} {
+		events := []*types.Event{
+			eventing.NewSubagentInvocationProgress("session", name, "child-"+name, "parent-456", "subagent "+name+" context compacted: 183400 → 12000 tokens", llm.Usage{}, 0, 100, 200),
+			eventing.NewSubagentInvocationProgress("session", name, "child-"+name, "parent-456", "subagent "+name+" context compacted: 150000 → 14100 tokens", llm.Usage{}, 0, 100, 200),
+		}
+		got := captureStderr(t, func() {
+			for _, event := range events {
+				if err := out.HandleSubagentInvocation(event); err != nil {
+					t.Fatalf("HandleSubagentInvocation() error = %v", err)
+				}
+			}
+		})
+		for _, want := range []string{
+			"[" + name + "] context compacted #1: 183.4k → 12.0k tokens",
+			"[" + name + "] context compacted #2: 150.0k → 14.1k tokens",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("%s: compaction progress missing %q: %q", name, want, got)
+			}
+		}
+	}
+	got := formatTaskStats(&tasks.Stats{TotalTokens: 900, PromptTokens: 800, CompletionTokens: 100, Compactions: 2})
+	if !strings.HasSuffix(got, " · compactions: 2") {
+		t.Fatalf("stats lack compactions: %q", got)
+	}
+}
+
 func TestHandleGoalWorkerProgressSummarizesLongArguments(t *testing.T) {
 	out := NewCLIOutput(ModeCompact)
 	name := "loop-cc62c8d1-task-6-attempt-6"

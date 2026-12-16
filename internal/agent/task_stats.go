@@ -31,6 +31,11 @@ func aggregateSessionStats(events []*types.Event) *tasks.Stats {
 func addEventStats(stats *tasks.Stats, e *types.Event) {
 	switch e.EventType {
 	case eventing.LLMAgentMessageCreated, eventing.LLMAgentResponseCreated, eventing.LLMAgentSummaryResponseCreated:
+		// Every compaction, ordinary or mid tool chain, ends in one summary
+		// response.
+		if e.EventType == eventing.LLMAgentSummaryResponseCreated {
+			stats.Compactions++
+		}
 		var p eventing.LLMAgentResponse
 		if json.Unmarshal([]byte(e.Payload), &p) != nil || invalidUsage(p.Usage) {
 			return

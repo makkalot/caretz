@@ -546,6 +546,7 @@ func finishGoalChild(session, child *agent.AgentSession, name string, callErr er
 		eventStats = &eventing.SubagentStats{
 			PromptTokens: stats.PromptTokens, CachedPromptTokens: stats.CachedPromptTokens,
 			CompletionTokens: stats.CompletionTokens, TotalTokens: stats.TotalTokens, ToolCalls: stats.ToolCalls,
+			Compactions: stats.Compactions,
 		}
 	}
 	var event *types.Event

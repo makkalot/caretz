@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/makkalot/caretz/internal/tasks"
@@ -33,6 +34,25 @@ func TestAggregateTaskStatsAcrossActiveWindows(t *testing.T) {
 	}
 	if stats.ToolCalls["Read"] != 2 || stats.ToolCalls["Bash"] != 1 || stats.ToolCalls["CallSubagent"] != 1 || stats.ToolCalls["UpdateTasks"] != 0 {
 		t.Fatalf("tool calls = %#v", stats.ToolCalls)
+	}
+	// The one summary response inside T1's windows is one compaction.
+	if stats.Compactions != 1 {
+		t.Fatalf("compactions = %d, want 1", stats.Compactions)
+	}
+}
+
+func TestSubagentCompactionActivityRoundTrips(t *testing.T) {
+	raw, _ := json.Marshal(eventing.CompactionCompleted{BeforeTokens: 183400, AfterTokens: 12000})
+	lines, err := subagentActivityFor("goal-worker", eventing.CompactionCompletedCreated, raw)
+	if err != nil || len(lines) != 1 {
+		t.Fatalf("lines = %+v, %v", lines, err)
+	}
+	before, after, ok := SubagentCompactionProgress("goal-worker", lines[0].message)
+	if !ok || before != 183400 || after != 12000 {
+		t.Fatalf("parsed %q = %d, %d, %v", lines[0].message, before, after, ok)
+	}
+	if _, _, ok := SubagentCompactionProgress("goal-worker", "subagent goal-worker tool call Read({})"); ok {
+		t.Fatal("a tool call parsed as a compaction")
 	}
 }
 

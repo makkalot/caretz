@@ -499,6 +499,7 @@ type SubagentStats struct {
 	CompletionTokens   int64          `json:"completion_tokens"`
 	TotalTokens        int64          `json:"total_tokens"`
 	ToolCalls          map[string]int `json:"tool_calls,omitempty"`
+	Compactions        int            `json:"compactions,omitempty"`
 }
 
 func NewSubagentInvocationStarted(originatorID, name, childSessionID, parentSessionID, task string, contextWindow int) *types.Event {

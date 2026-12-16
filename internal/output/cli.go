@@ -44,6 +44,8 @@ type CLIOutput struct {
 	stderrMarkdown *MarkdownRenderer
 	stderrWidth    func() int
 	renderers      []MessageRenderer
+	// subagentCompactions counts compactions per subagent child session.
+	subagentCompactions map[string]int
 }
 
 // MessageRenderer draws a user or tool message itself, for content an
@@ -917,6 +919,9 @@ func formatTaskStats(stats *tasks.Stats) string {
 		}
 		line += " · tools: " + strings.Join(parts, ", ")
 	}
+	if stats.Compactions > 0 {
+		line += fmt.Sprintf(" · compactions: %d", stats.Compactions)
+	}
 	return line
 }
 
@@ -1053,6 +1058,10 @@ func (o *CLIOutput) HandleSubagentInvocation(e *types.Event) error {
 			o.renderSubagentLoopGuard(payload.Name, text)
 			return nil
 		}
+		if before, after, ok := agent.SubagentCompactionProgress(payload.Name, payload.Message); ok {
+			o.renderSubagentCompaction(payload, before, after)
+			return nil
+		}
 	}
 	if strings.HasPrefix(payload.Name, "goal-") && e.EventType != eventing.SubagentInvocationProgress {
 		o.renderGoalInvocation(e.EventType, payload)
@@ -1107,6 +1116,18 @@ func (o *CLIOutput) renderSubagentLoopGuard(name, text string) {
 	_, _ = fmt.Fprintf(os.Stderr, "%s %s\n", prefix, styled)
 }
 
+// renderSubagentCompaction shows a subagent's context being compacted, with
+// how many times this run has compacted so far: repeated compactions say the
+// task is too big for the model's context or the model is going in circles.
+func (o *CLIOutput) renderSubagentCompaction(payload eventing.SubagentInvocation, before, after int) {
+	if o.subagentCompactions == nil {
+		o.subagentCompactions = map[string]int{}
+	}
+	o.subagentCompactions[payload.ChildSessionID]++
+	text := fmt.Sprintf("context compacted #%d: %s → %s tokens", o.subagentCompactions[payload.ChildSessionID], compactTokenCount(int64(before)), compactTokenCount(int64(after)))
+	_, _ = fmt.Fprintf(os.Stderr, "%s %s\n", o.stderrStyle.Agent(subagentPrefix(payload.Name)), o.stderrStyle.Warning(text))
+}
+
 // subagentFailure is the one wording for a failed subagent run in block
 // layouts (goal children and replayed subagents).
 func subagentFailure(reason string) string {
@@ -1153,7 +1174,7 @@ func (o *CLIOutput) renderGoalInvocation(eventType string, payload eventing.Suba
 			stats := &tasks.Stats{
 				PromptTokens: payload.Stats.PromptTokens, CachedPromptTokens: payload.Stats.CachedPromptTokens,
 				CompletionTokens: payload.Stats.CompletionTokens, TotalTokens: payload.Stats.TotalTokens,
-				ToolCalls: payload.Stats.ToolCalls,
+				ToolCalls: payload.Stats.ToolCalls, Compactions: payload.Stats.Compactions,
 			}
 			_, _ = fmt.Fprintf(os.Stderr, "  %s\n", o.stderrStyle.Muted(formatTaskStats(stats)))
 		}
