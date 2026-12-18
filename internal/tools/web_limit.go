@@ -45,6 +45,7 @@ func (r *Registry) WithWebSearchTurn(ctx context.Context) (context.Context, erro
 
 func takeWebSearch(ctx context.Context) (notice string, err error) {
 	turn, _ := ctx.Value(webSearchTurnKey{}).(*webSearchTurn)
+	// Every agent turn installs a counter. Direct registry calls outside a turn are unlimited.
 	if turn == nil || turn.max == 0 {
 		return "", nil
 	}
