@@ -154,6 +154,35 @@ func TestRepetitionInAnswerText(t *testing.T) {
 		ContextHistory(story.Not(story.Contains(recoveryNote)))
 }
 
+func TestRepetitionEnabledForHostedModelWithCustomAnswerThreshold(t *testing.T) {
+	s := repetitionGuard.Scenario(t, "a hosted model's short repeating answer is cut at the configured threshold")
+	s.Given().Config(`{
+  "provider": {
+    "hosted": {
+      "local": false,
+      "options": {"baseURL": "$MODEL_URL"},
+      "models": {"assistant": {}}
+    }
+  },
+  "profiles": {
+    "general": {
+      "loopGuard": {
+        "repetition": {"mode": "on", "answer": {"repeats": 3, "characters": 100}}
+      }
+    }
+  }
+}`).
+		Model(story.RepeatsAnswer(repeatedAnswer, 3)).
+		Model(story.Replies("The configuration is valid"))
+	s.When().Ask("check the configuration", "--model", "hosted/assistant")
+	s.Then().Succeeds().RequestCount(2).
+		Stdout(story.Equals("The configuration is valid\n")).
+		Stderr(story.Contains("[loop-guard] repetition detected (answer), retrying with a recovery note")).
+		That("the retry appends the note to the last message", checkRepetitionRetry(1, 2)).
+		ContextHistory(story.Not(story.Contains(repeatedAnswer))).
+		ContextHistory(story.Not(story.Contains(recoveryNote)))
+}
+
 func TestRepetitionReportedByProvider(t *testing.T) {
 	s := repetitionGuard.Scenario(t, "caretz retries when the provider reports a repetition stop")
 	const partial = "I started checking the configuration."

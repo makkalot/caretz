@@ -147,6 +147,38 @@ Feature: Recovering from repetition in a reply
     And the session history does not contain "The configuration still needs to be checked. "
     And the session history does not contain "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."
 
+  # Test: TestRepetitionEnabledForHostedModelWithCustomAnswerThreshold (e2e/repetition_test.go)
+  Scenario: a hosted model's short repeating answer is cut at the configured threshold
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "hosted": {
+            "local": false,
+            "options": {"baseURL": "$MODEL_URL"},
+            "models": {"assistant": {}}
+          }
+        },
+        "profiles": {
+          "general": {
+            "loopGuard": {
+              "repetition": {"mode": "on", "answer": {"repeats": 3, "characters": 100}}
+            }
+          }
+        }
+      }
+      """
+    And the assistant repeats "The configuration still needs to be checked. " 3 times in its answer
+    And the assistant replies "The configuration is valid"
+    When I ask caretz "check the configuration" with --model hosted/assistant
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And caretz's answer is "The configuration is valid\n"
+    And caretz's error output contains "[loop-guard] repetition detected (answer), retrying with a recovery note"
+    And the retry appends the note to the last message
+    And the session history does not contain "The configuration still needs to be checked. "
+    And the session history does not contain "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."
+
   # Test: TestRepetitionReportedByProvider (e2e/repetition_test.go)
   Scenario: caretz retries when the provider reports a repetition stop
     Given the assistant replies "I started checking the configuration."

@@ -330,11 +330,12 @@ func (g *Given) HomeFile(rel, content string) *Given {
 	return g
 }
 
-// Config writes the config root's config.json.
+// Config writes the config root's config.json. $MODEL_URL expands to the fake model's base URL.
 func (g *Given) Config(json string) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, "my caretz config is:", &json)
-	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), g.s.expand(json))
+	config := strings.ReplaceAll(g.s.expand(json), "$MODEL_URL", g.s.LLM.URL)
+	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), config)
 	return g
 }
 
