@@ -47,3 +47,28 @@ Both tools run in the Caretz process, not in the Bash sandbox, so
 [network rules](../sandboxing/network.md) for commands don't apply to them. To
 turn them off, use `--disable-tool WebFetch,WebSearch`. For setup problems, see
 [Missing tools and web search](../troubleshooting/tools.md).
+
+## Limit searches per turn
+
+Caretz limits `WebSearch` to 15 searches per turn by default. To set a
+different limit for a profile, add this to your config and change `maxPerTurn`.
+
+```json
+{
+  "profiles": {
+    "general": {
+      "toolConfig": {
+        "webSearch": {
+          "maxPerTurn": 15
+        }
+      }
+    }
+  }
+}
+```
+
+Set `maxPerTurn` to `0` for unlimited searches. Each turn starts with a fresh
+budget. Each foreground or background subagent run gets its own budget with
+the same limit. A failed search uses one search, including when Caretz tries
+both Brave and Tavily. Other tools, including `WebFetch`, keep working when
+the search budget runs out.
