@@ -65,3 +65,34 @@ Feature: Searching the web
     And what the assistant saw from the "WebSearch" tool contains "USAGE_LIMIT_EXCEEDED"
     And what the assistant saw from the "WebSearch" tool contains "status 503"
     And what the assistant saw from the "WebSearch" tool does not contain "Go 1.30 Release Notes"
+
+  # Test: TestWebSearchStopsAtTheProfileLimit (e2e/websearch_test.go)
+  Scenario: after using the turn's search budget, caretz can still read local files
+    Given my caretz config is:
+      """
+      {"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":1}}}}}
+      """
+    And the brave search service answers with status 200:
+      """
+      {"web":{"results":[{"title":"Go 1.30 Release Notes","url":"https://go.dev/doc/go1.30","description":"What is new in Go 1.30"}]}}
+      """
+    And a file "notes.txt" containing:
+      """
+      Local release notes
+      """
+    And the assistant uses the "WebSearch" tool with:
+      """
+      {"query":"go 1.30 release notes"}
+      """
+    And the assistant uses the "WebSearch" tool with:
+      """
+      {"query":"go 1.30 migration guide"}
+      """
+    And the assistant reads "notes.txt"
+    And the assistant replies "I checked the release notes and could not verify the migration guide."
+    When I ask caretz "check the Go release, migration guide, and my local notes"
+    Then caretz finishes successfully
+    And what the assistant saw from reading "notes.txt" contains "Local release notes"
+    And the tool result for "first-search" in the last request contains "Go 1.30 Release Notes"
+    And the tool result for "first-search" in the last request contains "[0 web searches left this turn]"
+    And the tool result for "over-budget" in the last request contains "web search limit reached (1 this turn)"
