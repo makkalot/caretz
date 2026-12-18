@@ -70,7 +70,7 @@ Feature: Searching the web
   Scenario: after using the turn's search budget, caretz can still read local files
     Given my caretz config is:
       """
-      {"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":1}}}}}
+      {"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":2}}}}}
       """
     And the brave search service answers with status 200:
       """
@@ -86,6 +86,10 @@ Feature: Searching the web
       """
     And the assistant uses the "WebSearch" tool with:
       """
+      {"query":"go 1.30 compatibility"}
+      """
+    And the assistant uses the "WebSearch" tool with:
+      """
       {"query":"go 1.30 migration guide"}
       """
     And the assistant reads "notes.txt"
@@ -94,5 +98,16 @@ Feature: Searching the web
     Then caretz finishes successfully
     And what the assistant saw from reading "notes.txt" contains "Local release notes"
     And the tool result for "first-search" in the last request contains "Go 1.30 Release Notes"
-    And the tool result for "first-search" in the last request contains "[0 web searches left this turn]"
-    And the tool result for "over-budget" in the last request contains "web search limit reached (1 this turn)"
+    And the tool result for "first-search" in the last request contains "[1 web search left this turn]"
+    And the tool result for "second-search" in the last request contains "[0 web searches left this turn]"
+    And the tool result for "over-budget" in the last request contains "web search limit reached (2 this turn)"
+
+  # Test: TestWebSearchRejectsNegativeProfileLimit (e2e/websearch_test.go)
+  Scenario: a negative search limit prevents caretz from starting
+    Given my caretz config is:
+      """
+      {"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":-1}}}}}
+      """
+    When I ask caretz "hello"
+    Then caretz exits with code 2
+    And caretz's error output contains "tools.webSearch.maxPerTurn must be non-negative"

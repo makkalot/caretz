@@ -66,10 +66,11 @@ func TestWebSearchReportsEveryFailedService(t *testing.T) {
 func TestWebSearchStopsAtTheProfileLimit(t *testing.T) {
 	s := websearch.Scenario(t, "after using the turn's search budget, caretz can still read local files")
 	s.Given().
-		Config(`{"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":1}}}}}`).
+		Config(`{"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":2}}}}}`).
 		SearchProvider("brave", 200, braveResults).
 		File("notes.txt", "Local release notes").
 		Model(story.Calls("WebSearch", `{"query":"go 1.30 release notes"}`).ID("first-search")).
+		Model(story.Calls("WebSearch", `{"query":"go 1.30 compatibility"}`).ID("second-search")).
 		Model(story.Calls("WebSearch", `{"query":"go 1.30 migration guide"}`).ID("over-budget")).
 		Model(story.Reads("notes.txt")).
 		Model(story.Replies("I checked the release notes and could not verify the migration guide."))
@@ -79,6 +80,14 @@ func TestWebSearchStopsAtTheProfileLimit(t *testing.T) {
 		Saw(story.Contains("Local release notes")).
 		LastRequest().
 		ToolResult("first-search", story.Contains("Go 1.30 Release Notes")).
-		ToolResult("first-search", story.Contains("[0 web searches left this turn]")).
-		ToolResult("over-budget", story.Contains("web search limit reached (1 this turn)"))
+		ToolResult("first-search", story.Contains("[1 web search left this turn]")).
+		ToolResult("second-search", story.Contains("[0 web searches left this turn]")).
+		ToolResult("over-budget", story.Contains("web search limit reached (2 this turn)"))
+}
+
+func TestWebSearchRejectsNegativeProfileLimit(t *testing.T) {
+	s := websearch.Scenario(t, "a negative search limit prevents caretz from starting")
+	s.Given().Config(`{"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":-1}}}}}`)
+	s.When().Ask("hello")
+	s.Then().ExitCode(2).Stderr(story.Contains("tools.webSearch.maxPerTurn must be non-negative"))
 }

@@ -49,17 +49,23 @@ func TestWebSearchTurnLimit(t *testing.T) {
 			if searches == 0 {
 				searches = 20
 			}
+			notices := [...]string{
+				"\n[0 web searches left this turn]",
+				"\n[1 web search left this turn]",
+				"\n[2 web searches left this turn]",
+				"\n[3 web searches left this turn]",
+			}
 			for i := 1; i <= searches; i++ {
 				msg, err := r.HandleToolCallContext(ctx, call)
 				if err != nil {
 					t.Fatalf("search %d: %v", i, err)
 				}
 				left := tc.max - i
-				if tc.max > 0 && left <= 3 {
-					if want := fmt.Sprintf("\n[%d web searches left this turn]", left); !strings.HasSuffix(msg.Content, want) {
+				if tc.max > 0 && left < len(notices) {
+					if want := notices[left]; !strings.HasSuffix(msg.Content, want) {
 						t.Errorf("search %d = %q, want suffix %q", i, msg.Content, want)
 					}
-				} else if strings.Contains(msg.Content, "web searches left this turn") {
+				} else if strings.Contains(msg.Content, "left this turn]") {
 					t.Errorf("search %d has an unexpected notice: %q", i, msg.Content)
 				}
 			}
@@ -114,7 +120,7 @@ func TestWebSearchTurnCountsProviderAttempts(t *testing.T) {
 		t.Fatalf("search without provider = %v, want provider error", err)
 	}
 	call := makeToolCall("WebSearch", "search", map[string]any{"query": "Go"})
-	if _, err := r.HandleToolCallContext(ctx, call); err == nil || !strings.Contains(err.Error(), "all web search providers failed") || !strings.HasSuffix(err.Error(), "\n[1 web searches left this turn]") {
+	if _, err := r.HandleToolCallContext(ctx, call); err == nil || !strings.Contains(err.Error(), "all web search providers failed") || !strings.HasSuffix(err.Error(), "\n[1 web search left this turn]") {
 		t.Fatalf("failed search = %v, want provider failure and one search left", err)
 	}
 	msg, err := r.HandleToolCallContext(ctx, call)

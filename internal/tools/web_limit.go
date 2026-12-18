@@ -54,7 +54,11 @@ func takeWebSearch(ctx context.Context) (notice string, err error) {
 		return "", fmt.Errorf("web search limit reached (%d this turn). Answer with what you have and say what you could not verify.", turn.max)
 	}
 	turn.used++
-	if remaining := turn.max - turn.used; remaining <= 3 {
+	remaining := turn.max - turn.used
+	if remaining == 1 {
+		return "\n[1 web search left this turn]", nil
+	}
+	if remaining <= 3 {
 		return fmt.Sprintf("\n[%d web searches left this turn]", remaining), nil
 	}
 	return "", nil
