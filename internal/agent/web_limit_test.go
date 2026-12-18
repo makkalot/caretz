@@ -50,6 +50,39 @@ func expectWebLimitToolResult(messages []llm.Message, want string) error {
 	return nil
 }
 
+func TestAgentLoopRunInstallsFreshWebSearchBudget(t *testing.T) {
+	client := &webLimitTestClient{}
+	provider := &asyncSubagentProvider{chat: func(_ context.Context, messages []llm.Message) (llm.Response, error) {
+		last := messages[len(messages)-1]
+		switch {
+		case last.Role == llm.RoleUser:
+			return webLimitSearch(last.Content + "-search"), nil
+		case last.ToolCallID == "first-search" || last.ToolCallID == "second-search":
+			return webLimitSearch(last.ToolCallID + "-blocked"), expectWebLimitToolResult(messages, "[0 web searches left this turn]")
+		default:
+			return asyncTestResponse("done"), expectWebLimitToolResult(messages, "web search limit reached (1 this turn)")
+		}
+	}}
+	session := newBackgroundSessionWithRegistry(t, provider, nil, nil, webLimitTestRegistry(client))
+	for i, prompt := range []string{"first", "second"} {
+		resp, err := session.AgentLoop.Run(t.Context(), AgentTurn{
+			OriginatorID:            session.ChannelID(),
+			ParentOriginatorID:      "parent",
+			ParentOriginatorVersion: uint64(i + 1),
+			Message:                 llm.Message{Role: llm.RoleUser, Content: prompt},
+		})
+		if err != nil {
+			t.Fatalf("turn %q: %v", prompt, err)
+		}
+		if resp == nil || resp.Content != "done" {
+			t.Fatalf("turn %q response = %#v, want done", prompt, resp)
+		}
+	}
+	if got := client.calls.Load(); got != 2 {
+		t.Errorf("provider requests = %d, want one per turn", got)
+	}
+}
+
 func TestWebSearchBudgetResetsOnNextTurn(t *testing.T) {
 	client := &webLimitTestClient{}
 	var calls int

@@ -504,10 +504,6 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode user message: %w", err)
 	}
-	ctx, err = a.ToolRegistry().WithWebSearchTurn(ctx)
-	if err != nil {
-		return nil, err
-	}
 	turnID := uuid.NewV4().String()
 	if err := a.AppendAuditEvent(eventing.NewAgentTurnStarted(a.channelId, turnID, userMessage.MessageID)); err != nil {
 		return nil, fmt.Errorf("failed to append agent turn started event: %w", err)
@@ -954,6 +950,10 @@ func (a *AgentSession) childActive(id string) bool {
 func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	ctx, err := a.toolRegistry.WithWebSearchTurn(ctx)
+	if err != nil {
+		return nil, err
 	}
 	originatorID := turn.OriginatorID
 	parentOriginatorID := turn.ParentOriginatorID
