@@ -65,7 +65,7 @@ func TestAgentLoopRunInstallsFreshWebSearchBudget(t *testing.T) {
 	}}
 	session := newBackgroundSessionWithRegistry(t, provider, nil, nil, webLimitTestRegistry(client))
 	for i, prompt := range []string{"first", "second"} {
-		resp, err := session.AgentLoop.Run(t.Context(), AgentTurn{
+		resp, err := session.Run(t.Context(), AgentTurn{
 			OriginatorID:            session.ChannelID(),
 			ParentOriginatorID:      "parent",
 			ParentOriginatorVersion: uint64(i + 1),

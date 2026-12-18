@@ -52,7 +52,7 @@ func takeWebSearch(ctx context.Context) (notice string, err error) {
 	turn.mu.Lock()
 	defer turn.mu.Unlock()
 	if turn.used == turn.max {
-		return "", fmt.Errorf("web search limit reached (%d this turn). Answer with what you have and say what you could not verify.", turn.max)
+		return "", fmt.Errorf("web search limit reached (%d this turn). Answer with what you have and say what you could not verify", turn.max)
 	}
 	turn.used++
 	remaining := turn.max - turn.used
