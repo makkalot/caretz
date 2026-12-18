@@ -71,7 +71,7 @@ func TestWebSearchTurnLimit(t *testing.T) {
 			}
 			if tc.max > 0 {
 				_, err := r.HandleToolCallContext(ctx, call)
-				want := fmt.Sprintf("web search limit reached (%d this turn). Answer with what you have and say what you could not verify.", tc.max)
+				want := fmt.Sprintf("web search limit reached (%d this turn). Answer with what you have and say what you could not verify", tc.max)
 				if err == nil || err.Error() != want {
 					t.Errorf("search after limit = %v, want %q", err, want)
 				}
