@@ -17,26 +17,50 @@ type ModelCache struct {
 	Context  map[string]map[string]CachedModelContext `json:"context,omitempty"`
 }
 
+// CachedModelContext is one model's context window as a local server last
+// reported it. Window is the limit in tokens, ModelContextUnreported when the
+// server reported none, or ModelContextForgotten after a context overflow
+// without a limit invalidated the entry.
 type CachedModelContext struct {
 	Window    int       `json:"window"`
 	FetchedAt time.Time `json:"fetchedAt"`
 }
 
-const ModelContextTTL = 10 * time.Minute
+const (
+	// ModelContextUnreported records that the server reported no window, so
+	// caretz uses its fallback without probing again until
+	// ModelContextMissTTL passes.
+	ModelContextUnreported = 0
+	// ModelContextForgotten marks an entry that is never fresh, so the next
+	// run probes again. Its FetchedAt still keeps an older in-flight probe
+	// from restoring the entry it replaced.
+	ModelContextForgotten = -1
+)
 
+const (
+	// ModelContextTTL is how long a reported window is trusted.
+	ModelContextTTL = 10 * time.Minute
+	// ModelContextMissTTL is how long an unreported window is trusted. It is
+	// short so a server that is still loading is soon asked again.
+	ModelContextMissTTL = 30 * time.Second
+)
+
+// ModelContext returns the cached window for model at baseURL and whether it
+// is still fresh at now. An unreported window is returned as zero.
 func (c ModelCache) ModelContext(baseURL, model string, now time.Time) (int, bool) {
 	entry, ok := c.Context[normalizeSetupBaseURL(baseURL)][model]
-	if entry.Window < 0 {
+	if entry.Window <= ModelContextForgotten {
 		return 0, false
 	}
 	ttl := ModelContextTTL
-	if entry.Window <= 0 {
-		ttl = 30 * time.Second
+	if entry.Window == ModelContextUnreported {
+		ttl = ModelContextMissTTL
 	}
 	return entry.Window, ok && now.Sub(entry.FetchedAt) < ttl
 }
 
-// SetModelContext records an observed limit or a short-lived miss.
+// SetModelContext records an observed limit or, with
+// ModelContextUnreported, a short-lived miss.
 func (c *ModelCache) SetModelContext(baseURL, model string, window int, now time.Time) {
 	baseURL = normalizeSetupBaseURL(baseURL)
 	if c.Context == nil {
@@ -51,9 +75,11 @@ func (c *ModelCache) SetModelContext(baseURL, model string, window int, now time
 	}
 }
 
+// ForgetModelContext marks the model's window ModelContextForgotten, so the
+// next run probes the server again.
 func (c *ModelCache) ForgetModelContext(baseURL, model string, now time.Time) {
 	// Keep a timestamp so an older in-flight probe cannot restore this entry.
-	c.SetModelContext(baseURL, model, -1, now)
+	c.SetModelContext(baseURL, model, ModelContextForgotten, now)
 }
 
 type CachedProviderModels struct {

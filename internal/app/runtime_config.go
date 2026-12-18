@@ -115,6 +115,7 @@ type runtimeSettings struct {
 	defaultRecent    bool
 	defaultSummary   bool
 	contextCachePath string
+	contextLogf      func(string, ...any)
 	ReservedTokens   int
 	KeepRecentTokens int
 	SummaryTokens    int

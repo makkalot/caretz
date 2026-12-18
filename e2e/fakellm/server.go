@@ -26,10 +26,16 @@ type Turn struct {
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
 	Hang bool
+	// Overflow, when positive, rejects the request the way llama.cpp does when
+	// a prompt exceeds its context window, naming Overflow as the limit.
+	Overflow int
 }
 
 // Hang scripts a reply that never comes.
 func Hang() Turn { return Turn{Hang: true} }
+
+// Overflow scripts a rejection for exceeding an n-token context window.
+func Overflow(n int) Turn { return Turn{Overflow: n} }
 
 // ToolCall is a function call the fake model asks caretz to run.
 type ToolCall struct {
@@ -204,6 +210,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if turn.Overflow > 0 {
+		writeOverflow(w, turn.Overflow)
+		return
+	}
 	turn.ToolCalls = append([]ToolCall(nil), turn.ToolCalls...)
 	for i := range turn.ToolCalls {
 		if s.Expand != nil {
@@ -218,6 +228,23 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCompletion(w, turn)
+}
+
+// writeOverflow sends llama.cpp's error for a prompt longer than its n-token
+// context window. The reported prompt is always larger than the window, so
+// caretz cannot just retry the same messages.
+func writeOverflow(w http.ResponseWriter, n int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"code":            http.StatusBadRequest,
+			"message":         "the request exceeds the available context size, try increasing it",
+			"type":            "exceed_context_size_error",
+			"n_prompt_tokens": 2 * n,
+			"n_ctx":           n,
+		},
+	})
 }
 
 func writeCompletion(w http.ResponseWriter, turn Turn) {

@@ -30,6 +30,9 @@ const (
 type modelContextDiscovery struct {
 	cachePath string
 	disabled  bool
+	// logf, when set, receives debug messages explaining why discovery fell
+	// back, such as a failed probe or an unreadable cache.
+	logf func(string, ...any)
 }
 
 // discoverContext resolves the context window of a local model ref that has
@@ -37,6 +40,7 @@ type modelContextDiscovery struct {
 // probing the server. It then re-derives the default token budgets.
 func (s *runtimeSettings) discoverContext(ctx context.Context, cfg config.Config, ref string, discovery modelContextDiscovery) {
 	s.contextCachePath = ""
+	s.contextLogf = discovery.logf
 	if discovery.disabled || !cfg.IsLocalModel(ref, s.BaseURL) {
 		return
 	}
@@ -58,13 +62,24 @@ func (s *runtimeSettings) discoverContext(ctx context.Context, cfg config.Config
 	s.applyContextWindow(window)
 }
 
+// logContext reports a discovery problem at debug level, so a "(fallback)"
+// window can be explained with -vv.
+func (s runtimeSettings) logContext(format string, args ...any) {
+	if s.contextLogf != nil {
+		s.contextLogf(format, args...)
+	}
+}
+
 // cachedContextWindow returns the cached window for the model and whether
 // the cache entry is still fresh.
 func (s runtimeSettings) cachedContextWindow(cachePath string, now time.Time) (int, bool) {
 	if cachePath == "" {
 		return 0, false
 	}
-	cache, _ := config.LoadModelCache(cachePath)
+	cache, err := config.LoadModelCache(cachePath)
+	if err != nil {
+		s.logContext("Context window discovery: ignoring model cache: %v", err)
+	}
 	return cache.ModelContext(s.BaseURL, s.Model, now)
 }
 
@@ -73,7 +88,12 @@ func (s runtimeSettings) cachedContextWindow(cachePath string, now time.Time) (i
 func (s runtimeSettings) probeContextWindow(ctx context.Context) (int, map[string]int) {
 	probeCtx, cancel := context.WithTimeout(ctx, modelContextProbeTimeout)
 	defer cancel()
-	_, windows, _ := llm.DiscoverOpenAIModels(probeCtx, s.APIKey, s.BaseURL, llm.OpenAIProviderOptions{})
+	_, windows, err := llm.DiscoverOpenAIModels(probeCtx, s.APIKey, s.BaseURL, llm.OpenAIProviderOptions{})
+	if err != nil {
+		s.logContext("Context window discovery: probing %s failed: %v", s.BaseURL, err)
+	} else if windows[s.Model] <= 0 {
+		s.logContext("Context window discovery: %s reported no context window for %s", s.BaseURL, s.Model)
+	}
 	return windows[s.Model], windows
 }
 
@@ -83,12 +103,15 @@ func (s runtimeSettings) cacheContextWindows(cachePath string, windows map[strin
 	if cachePath == "" {
 		return
 	}
-	_ = config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
+	err := config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
 		windows[s.Model] = window
 		for model, size := range windows {
 			cache.SetModelContext(s.BaseURL, model, size, now)
 		}
 	})
+	if err != nil {
+		s.logContext("Context window discovery: caching probed windows failed: %v", err)
+	}
 }
 
 // applyContextWindow sets a server-reported window, or the fallback when the
@@ -109,12 +132,15 @@ func (s runtimeSettings) contextOverflowHandler() func(int) {
 	}
 	return func(window int) {
 		now := time.Now()
-		_ = config.UpdateModelCache(s.contextCachePath, func(cache *config.ModelCache) {
+		err := config.UpdateModelCache(s.contextCachePath, func(cache *config.ModelCache) {
 			if window > 0 {
 				cache.SetModelContext(s.BaseURL, s.Model, window, now)
 			} else {
 				cache.ForgetModelContext(s.BaseURL, s.Model, now)
 			}
 		})
+		if err != nil {
+			s.logContext("Context window discovery: recording the overflow limit failed: %v", err)
+		}
 	}
 }

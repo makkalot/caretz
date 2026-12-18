@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,14 @@ func New(t testing.TB, baseURL, model string) *Env {
 	return e
 }
 
+// EnableModelDiscovery drops -no-model-discovery from BaseArgs, so caretz asks
+// a local model server for its context window as it does by default.
+func (e *Env) EnableModelDiscovery() {
+	e.BaseArgs = slices.DeleteFunc(e.BaseArgs, func(arg string) bool {
+		return arg == "-no-model-discovery"
+	})
+}
+
 // WorkDir is the folder caretz runs in: Dir when set, else Workspace.
 func (e *Env) WorkDir() string {
 	if e.Dir != "" {
@@ -155,6 +164,20 @@ func (e *Env) RunSubcommand(args ...string) *Result {
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()
 	full := append(append([]string{}, args...), e.locationArgs()...)
+	return e.run(ctx, full, "")
+}
+
+// RunConfigCommand runs a caretz command that reads only the config, such as
+// `models --refresh`: it takes neither model nor workspace flags, so only the
+// config root follows args.
+func (e *Env) RunConfigCommand(args ...string) *Result {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+	defer cancel()
+	full := append([]string{}, args...)
+	if !e.NoConfigRoot {
+		full = append(full, "-config-root", e.ConfigRoot)
+	}
 	return e.run(ctx, full, "")
 }
 

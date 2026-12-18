@@ -695,7 +695,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Tavily:             registry.TavilyAPIKey != "",
 	}))
 
-	contextDiscovery := modelContextDiscovery{disabled: baseFlags.DisableModelDiscovery}
+	contextDiscovery := modelContextDiscovery{disabled: baseFlags.DisableModelDiscovery, logf: logger.Debug}
 	if !baseFlags.Incognito {
 		contextDiscovery.cachePath = config.ModelCachePath(homeConfigPath)
 	}
