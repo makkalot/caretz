@@ -26,10 +26,16 @@ type Turn struct {
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
 	Hang bool
+	// Overflow, when positive, rejects the request the way llama.cpp does when
+	// a prompt exceeds its context window, naming Overflow as the limit.
+	Overflow int
 }
 
 // Hang scripts a reply that never comes.
 func Hang() Turn { return Turn{Hang: true} }
+
+// Overflow scripts a rejection for exceeding an n-token context window.
+func Overflow(n int) Turn { return Turn{Overflow: n} }
 
 // ToolCall is a function call the fake model asks caretz to run.
 type ToolCall struct {
@@ -63,6 +69,9 @@ type Server struct {
 	hung     chan struct{} // closed when a Hang turn is requested
 	hungOnce sync.Once
 	closing  chan struct{} // closed when the test ends, releasing hung requests
+
+	contextWindow int      // served by /props when set; see ReportContextWindow
+	probes        []string // paths of model metadata requests, in order
 }
 
 // New starts a fake server that replies with turns in order. The server is
@@ -72,6 +81,7 @@ func New(t testing.TB, turns ...Turn) *Server {
 	s := &Server{t: t, turns: turns, hung: make(chan struct{}), closing: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", s.handleModels)
+	mux.HandleFunc("GET /props", s.handleProps)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChat)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("fakellm: unhandled %s %s", r.Method, r.URL.Path)
@@ -118,10 +128,49 @@ func (s *Server) Request(i int) Request {
 	return reqs[i]
 }
 
-func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
+// ReportContextWindow makes the server look like a llama.cpp server running
+// with an n-token context window: /v1/models names llama.cpp as the owner and
+// /props reports n as n_ctx, as caretz's context-window probe expects.
+func (s *Server) ReportContextWindow(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.contextWindow = n
+}
+
+// Probes returns the paths of every model metadata request (GET /v1/models
+// and /props) received so far, in order.
+func (s *Server) Probes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.probes...)
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.probes = append(s.probes, r.URL.Path)
+	owner := "fakellm"
+	if s.contextWindow > 0 {
+		owner = "llamacpp"
+	}
+	s.mu.Unlock()
 	writeJSON(w, map[string]any{
 		"object": "list",
-		"data":   []map[string]any{{"id": Model, "object": "model", "owned_by": "fakellm"}},
+		"data":   []map[string]any{{"id": Model, "object": "model", "owned_by": owner}},
+	})
+}
+
+func (s *Server) handleProps(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.probes = append(s.probes, r.URL.Path)
+	window := s.contextWindow
+	s.mu.Unlock()
+	if window <= 0 {
+		s.t.Errorf("fakellm: unexpected %s %s; call ReportContextWindow to serve it", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"default_generation_settings": map[string]any{"n_ctx": window},
 	})
 }
 
@@ -161,6 +210,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if turn.Overflow > 0 {
+		writeOverflow(w, turn.Overflow)
+		return
+	}
 	turn.ToolCalls = append([]ToolCall(nil), turn.ToolCalls...)
 	for i := range turn.ToolCalls {
 		if s.Expand != nil {
@@ -175,6 +228,23 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCompletion(w, turn)
+}
+
+// writeOverflow sends llama.cpp's error for a prompt longer than its n-token
+// context window. The reported prompt is always larger than the window, so
+// caretz cannot just retry the same messages.
+func writeOverflow(w http.ResponseWriter, n int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"code":            http.StatusBadRequest,
+			"message":         "the request exceeds the available context size, try increasing it",
+			"type":            "exceed_context_size_error",
+			"n_prompt_tokens": 2 * n,
+			"n_ctx":           n,
+		},
+	})
 }
 
 func writeCompletion(w http.ResponseWriter, turn Turn) {

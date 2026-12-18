@@ -83,6 +83,7 @@ type Runtime struct {
 	EndpointOverride       string
 	EndpointOverrideSource string
 	RequestedSettings      *runtimeSettings
+	contextDiscovery       modelContextDiscovery
 	// ExplicitModelSource is "--model" or "OPENAI_API_MODEL" when the user
 	// named the model; new sessions then refuse it rather than fall back.
 	ExplicitModelSource string
@@ -211,6 +212,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 	if err := checkModelEndpoint(rt.FileConfig, policy, settings, rt.EndpointOverride, rt.EndpointOverrideSource); err != nil {
 		return nil, err
 	}
+	settings.discoverContext(rt.Ctx, rt.FileConfig, settings.ActiveModelRef, rt.contextDiscovery)
 	memoryChannel := strings.TrimSpace(opts.MemoryChannel)
 	if memoryChannel != "" && !libmemory.ValidName(memoryChannel) {
 		return nil, fmt.Errorf("invalid memory channel %q: must be a single path element", opts.MemoryChannel)
@@ -242,6 +244,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 			ContextWindow: settings.ContextWindow, ReservedTokens: settings.ReservedTokens,
 			KeepRecentTokens: settings.KeepRecentTokens, SummaryTokens: settings.SummaryTokens,
 			Timeout: settings.LLMTimeout, MaxAttempts: settings.LLMMaxAttempts,
+			OnContextOverflow: settings.contextOverflowHandler(),
 		},
 	})
 	if err != nil {
@@ -274,7 +277,8 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 		}
 	}
 	session.AgentSession().SetSubagentModelResolver(subagentModelResolver{
-		fileConfig: rt.FileConfig, policyFor: rt.FileConfig.PolicyForWorkspace, llmTimeout: settings.LLMTimeout,
+		contextDiscovery: rt.contextDiscovery,
+		fileConfig:       rt.FileConfig, policyFor: rt.FileConfig.PolicyForWorkspace, llmTimeout: settings.LLMTimeout,
 		llmMaxAttempts: settings.LLMMaxAttempts, logger: rt.Logger,
 	})
 	session.AgentSession().SetLoopGuard(rt.LoopGuard)
@@ -691,6 +695,11 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Tavily:             registry.TavilyAPIKey != "",
 	}))
 
+	contextDiscovery := modelContextDiscovery{disabled: baseFlags.DisableModelDiscovery, logf: logger.Debug}
+	if !baseFlags.Incognito {
+		contextDiscovery.cachePath = config.ModelCachePath(homeConfigPath)
+	}
+	runtimeConfig.discoverContext(ctx, fileConfig, runtimeConfig.ActiveModelRef, contextDiscovery)
 	provider := chatgptauth.NewProvider(runtimeConfig.APIKey, runtimeConfig.BaseURL, runtimeConfig.Model, llm.OpenAIProviderOptions{
 		RequestTimeout:        runtimeConfig.LLMTimeout,
 		DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,
@@ -699,6 +708,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Params:                runtimeConfig.Params,
 		Protocol:              runtimeConfig.Protocol,
 		Logf:                  logger.Info,
+		OnContextOverflow:     runtimeConfig.contextOverflowHandler(),
 	})
 
 	stateDir := configRoot
@@ -753,11 +763,12 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		DisableTasks:       disableTasks,
 		DisableCurrentDate: disableCurrentDate,
 		SubagentModelResolver: publicSubagentModelResolver{inner: subagentModelResolver{
-			fileConfig:     fileConfig,
-			policyFor:      fileConfig.PolicyForWorkspace,
-			llmTimeout:     runtimeConfig.LLMTimeout,
-			llmMaxAttempts: runtimeConfig.LLMMaxAttempts,
-			logger:         logger,
+			contextDiscovery: contextDiscovery,
+			fileConfig:       fileConfig,
+			policyFor:        fileConfig.PolicyForWorkspace,
+			llmTimeout:       runtimeConfig.LLMTimeout,
+			llmMaxAttempts:   runtimeConfig.LLMMaxAttempts,
+			logger:           logger,
 		}},
 	})
 	if err != nil {
@@ -766,6 +777,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 
 	return &Runtime{
+		contextDiscovery:    contextDiscovery,
 		Ctx:                 ctx,
 		CWD:                 cwd,
 		ConfigRoot:          configRoot,

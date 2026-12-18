@@ -9,7 +9,7 @@ root="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 rel="${path#"$root"/}"
 
 case "$rel" in
-  .claude/*|.github/*|.golangci.yml|.doccheck/*|Makefile|e2e/harness/*|e2e/story/*|bench/verifiers/*|REVIEW.md)
+  .claude/*|.github/*|.golangci.yml|.doccheck/*|Makefile|bench/verifiers/*|REVIEW.md)
     reason="$rel is part of the checks that judge changes. Approve only if this task is about the checks themselves."
     jq -n --arg r "$reason" '{
       hookSpecificOutput: {

@@ -16,19 +16,20 @@ import (
 )
 
 type openAIProvider struct {
-	apiKey          string
-	model           string
-	baseURL         string
-	httpClient      *http.Client
-	requestTimeout  time.Duration
-	reasoningEffort string
-	params          map[string]json.RawMessage
-	protocol        string
-	maxAttempts     int
-	initialBackoff  time.Duration
-	maxBackoff      time.Duration
-	logf            func(string, ...any)
-	chatGPTPlan     bool
+	apiKey            string
+	model             string
+	baseURL           string
+	httpClient        *http.Client
+	requestTimeout    time.Duration
+	reasoningEffort   string
+	params            map[string]json.RawMessage
+	protocol          string
+	maxAttempts       int
+	initialBackoff    time.Duration
+	maxBackoff        time.Duration
+	logf              func(string, ...any)
+	chatGPTPlan       bool
+	onContextOverflow func(int)
 
 	// streamIdleTimeout ends a chat stream silent this long after its
 	// first byte; 0 disables it.
@@ -57,6 +58,9 @@ type OpenAIProviderOptions struct {
 	Protocol   string
 	Logf       func(string, ...any)
 	HTTPClient *http.Client
+	// OnContextOverflow receives the context limit reported by a failed request,
+	// or zero when the server did not include a limit.
+	OnContextOverflow func(int)
 	// ChatGPTPlan shapes requests for ChatGPT plan usage ("Sign in with
 	// ChatGPT"): Responses API only, store:false, and developer instead of
 	// system items. HTTPClient must then supply the account's bearer token.
@@ -276,19 +280,20 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 		opts.Protocol = ProtocolResponses
 	}
 	return &openAIProvider{
-		apiKey:          apiKey,
-		model:           model,
-		baseURL:         strings.TrimRight(baseURL, "/"),
-		httpClient:      httpClient,
-		requestTimeout:  opts.RequestTimeout,
-		reasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
-		params:          opts.Params,
-		protocol:        normalizeProtocol(opts.Protocol),
-		maxAttempts:     opts.MaxAttempts,
-		initialBackoff:  opts.InitialBackoff,
-		maxBackoff:      opts.MaxBackoff,
-		logf:            opts.Logf,
-		chatGPTPlan:     opts.ChatGPTPlan,
+		apiKey:            apiKey,
+		model:             model,
+		baseURL:           strings.TrimRight(baseURL, "/"),
+		httpClient:        httpClient,
+		requestTimeout:    opts.RequestTimeout,
+		reasoningEffort:   strings.TrimSpace(opts.ReasoningEffort),
+		params:            opts.Params,
+		protocol:          normalizeProtocol(opts.Protocol),
+		maxAttempts:       opts.MaxAttempts,
+		initialBackoff:    opts.InitialBackoff,
+		maxBackoff:        opts.MaxBackoff,
+		logf:              opts.Logf,
+		chatGPTPlan:       opts.ChatGPTPlan,
+		onContextOverflow: opts.OnContextOverflow,
 
 		streamIdleTimeout: opts.StreamIdleTimeout,
 	}
@@ -298,10 +303,10 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 // provider's /models endpoint.
 func ListOpenAIModels(ctx context.Context, apiKey, baseURL string, opts OpenAIProviderOptions) ([]string, error) {
 	provider := NewOpenAIProviderWithOptions(apiKey, baseURL, "", opts).(*openAIProvider)
-	return provider.listModels(ctx)
+	return provider.listModels(ctx, nil)
 }
 
-func (p *openAIProvider) listModels(ctx context.Context) ([]string, error) {
+func (p *openAIProvider) getModelMetadata(ctx context.Context, endpoint string, payload any) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -312,9 +317,9 @@ func (p *openAIProvider) listModels(ctx context.Context) ([]string, error) {
 	}
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, p.endpoint("/models"), nil)
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	p.setOpenCodeHeaders(req, false)
@@ -323,16 +328,21 @@ func (p *openAIProvider) listModels(ctx context.Context) ([]string, error) {
 	}
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, readAPIError(resp)
+		return readAPIError(resp)
 	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(payload); err != nil {
+		return fmt.Errorf("decode models response: %w", err)
+	}
+	return nil
+}
+
+func (p *openAIProvider) listModels(ctx context.Context, metadata map[string]modelMetadata) ([]string, error) {
 	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []modelMetadata `json:"data"`
 		// Models is the ChatGPT plan usage shape; only "list" entries are
 		// meant to be offered, and their order is OpenAI's recommendation.
 		Models []struct {
@@ -340,13 +350,15 @@ func (p *openAIProvider) listModels(ctx context.Context) ([]string, error) {
 			Visibility string `json:"visibility"`
 		} `json:"models"`
 	}
-	decoder := json.NewDecoder(io.LimitReader(resp.Body, 10<<20))
-	if err := decoder.Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode models response: %w", err)
+	if err := p.getModelMetadata(ctx, p.endpoint("/models"), &payload); err != nil {
+		return nil, err
 	}
 	ids := make([]string, 0, len(payload.Data)+len(payload.Models))
 	for _, item := range payload.Data {
 		ids = append(ids, item.ID)
+		if id := strings.TrimSpace(item.ID); id != "" && metadata != nil {
+			metadata[id] = item
+		}
 	}
 	for _, item := range payload.Models {
 		if item.Visibility == "" || item.Visibility == "list" {
@@ -416,6 +428,11 @@ func (p *openAIProvider) ChatContext(ctx context.Context, systemPrompt string, m
 			return Response{}, ctx.Err()
 		}
 		lastErr = err
+		if p.onContextOverflow != nil {
+			if overflow, ok := ParseContextSizeError(err); ok {
+				p.onContextOverflow(overflow.ContextSize)
+			}
+		}
 		if isPermanentError(err) {
 			break
 		}

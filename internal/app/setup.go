@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -135,10 +134,11 @@ func (w *setupWizard) run(path string) error {
 		candidate := config.SetupProvider{Key: strings.TrimSpace(key), Name: strings.TrimSpace(name), BaseURL: strings.TrimSpace(baseURL), APIKey: apiKey}
 		var modelID string
 		var verifiedModels []string
+		var contextWindows map[string]int
 		editConnection := false
 		for {
 			_, _ = fmt.Fprintf(w.out, "\nTesting connection to %s at %s...\n", candidate.Name, candidate.BaseURL)
-			models, discoveryErr := w.discover(candidate)
+			models, windows, discoveryErr := w.discover(candidate, local)
 			if discoveryErr == nil && len(models) > 0 {
 				_, _ = fmt.Fprintf(w.out, "Connection successful; found %d model(s).\n", len(models))
 				choice, err := w.choose("Model", models, 0)
@@ -147,6 +147,7 @@ func (w *setupWizard) run(path string) error {
 				}
 				modelID = models[choice]
 				verifiedModels = models
+				contextWindows = windows
 				break
 			}
 
@@ -183,7 +184,10 @@ func (w *setupWizard) run(path string) error {
 			continue
 		}
 		candidate.ModelID = strings.TrimSpace(modelID)
-		if local {
+		detectedWindow := contextWindows[candidate.ModelID]
+		if local && detectedWindow > 0 {
+			_, _ = fmt.Fprintf(w.out, "Context window detected from server: %d tokens.\n", detectedWindow)
+		} else if local {
 			for {
 				value, err := w.prompt("Context window", "32768")
 				if err != nil {
@@ -213,6 +217,9 @@ func (w *setupWizard) run(path string) error {
 			}
 		}
 		candidate.Local = &isLocal
+		if !isLocal && detectedWindow > 0 {
+			candidate.ContextWindow = detectedWindow
+		}
 		previousImageModel := setupLocalImageModel(path)
 		if err := w.save(path, candidate); err != nil {
 			return err
@@ -220,7 +227,11 @@ func (w *setupWizard) run(path string) error {
 		if len(verifiedModels) > 0 {
 			cachePath := config.ModelCachePath(path)
 			err := config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
-				cache.SetCachedModels(candidate.Key, candidate.BaseURL, verifiedModels, time.Now())
+				now := time.Now()
+				cache.SetCachedModels(candidate.Key, candidate.BaseURL, verifiedModels, now)
+				for model, window := range contextWindows {
+					cache.SetModelContext(candidate.BaseURL, model, window, now)
+				}
 			})
 			if err != nil {
 				_, _ = fmt.Fprintf(w.errOut, "Warning: could not cache the model list: %v\n", err)
@@ -439,25 +450,18 @@ func (w *setupWizard) save(path string, candidate config.SetupProvider) error {
 	return nil
 }
 
-func (w *setupWizard) discover(c config.SetupProvider) ([]string, error) {
+func (w *setupWizard) discover(c config.SetupProvider, local bool) ([]string, map[string]int, error) {
 	u, err := url.ParseRequestURI(strings.TrimSpace(c.BaseURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("%w: use a complete http:// or https:// URL", errInvalidSetupBaseURL)
+		return nil, nil, fmt.Errorf("%w: use a complete http:// or https:// URL", errInvalidSetupBaseURL)
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, setupConnectionTimeout)
 	defer cancel()
+	if local {
+		return llm.DiscoverOpenAIModels(ctx, c.APIKey, c.BaseURL, llm.OpenAIProviderOptions{})
+	}
 	models, err := llm.ListOpenAIModels(ctx, c.APIKey, c.BaseURL, llm.OpenAIProviderOptions{RequestTimeout: setupConnectionTimeout, MaxAttempts: 1})
-	if err != nil {
-		return nil, err
-	}
-	clean := models[:0]
-	for _, model := range models {
-		if strings.TrimSpace(model) != "" {
-			clean = append(clean, strings.TrimSpace(model))
-		}
-	}
-	sort.Strings(clean)
-	return clean, nil
+	return models, nil, err
 }
 
 func setupConnectionFailure(candidate config.SetupProvider, presetKey string, err error) string {
