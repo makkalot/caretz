@@ -1408,7 +1408,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if droppedDeny != "" {
 		switches = append(switches, droppedDeny)
 	}
-	runtimeSettings.discoverContext(s.rt.Ctx, fileConfig, s.rt.contextDiscovery)
+	runtimeSettings.discoverContext(s.rt.Ctx, fileConfig, runtimeSettings.ActiveModelRef, s.rt.contextDiscovery)
 	s.logInfo("%s", modelSummary(runtimeSettings, modelSource(s.rt.ExplicitModelSource, restoredSession, runtimeSettings)))
 	s.logInfo("session %s adapter=%s workspace=%s", id, adapter, cwd)
 	notices := switches
@@ -1921,7 +1921,7 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 		return slashcmd.ModelSwitchResult{}, err
 	}
 	settings.ActiveModelRef = ref
-	settings.discoverContext(ctx, switched, s.rt.contextDiscovery)
+	settings.discoverContext(ctx, switched, ref, s.rt.contextDiscovery)
 	provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
 		RequestTimeout:        s.rt.Settings.LLMTimeout,
 		DisableRequestTimeout: s.rt.Settings.LLMTimeout == 0,
