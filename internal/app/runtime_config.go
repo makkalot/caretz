@@ -121,6 +121,39 @@ type runtimeSettings struct {
 	ExplicitAPIKey bool
 }
 
+func (s runtimeSettings) modelOptions(cfg config.Config) caretz.ModelOptions {
+	return caretz.ModelOptions{
+		APIKey:               s.APIKey,
+		BaseURL:              s.BaseURL,
+		Model:                s.Model,
+		Protocol:             s.Protocol,
+		ReasoningEffort:      s.ReasoningEffort,
+		Params:               s.Params,
+		LocalModel:           cfg.IsLocalModel(s.ActiveModelRef, s.BaseURL),
+		ThinkingOffSupported: s.ThinkingOffSupported,
+		ContextWindow:        s.ContextWindow,
+		ReservedTokens:       s.ReservedTokens,
+		KeepRecentTokens:     s.KeepRecentTokens,
+		SummaryTokens:        s.SummaryTokens,
+		Timeout:              s.LLMTimeout,
+		MaxAttempts:          s.LLMMaxAttempts,
+	}
+}
+
+func newRuntimeProvider(model caretz.ModelOptions, logf func(string, ...any)) llm.Provider {
+	return chatgptauth.NewProvider(model.APIKey, model.BaseURL, model.Model, llm.OpenAIProviderOptions{
+		RequestTimeout:        model.Timeout,
+		DisableRequestTimeout: model.Timeout == 0,
+		MaxAttempts:           model.MaxAttempts,
+		ReasoningEffort:       model.ReasoningEffort,
+		Params:                model.Params,
+		LocalModel:            model.LocalModel,
+		ThinkingOffSupported:  model.ThinkingOffSupported,
+		Protocol:              model.Protocol,
+		Logf:                  logf,
+	})
+}
+
 // cachedProviderModels adds the models that caretz setup or caretz models
 // --refresh last fetched from each provider. Startup never contacts providers,
 // so it stays fast offline and sends no key anywhere but the chat request.
@@ -303,17 +336,10 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 			r.logger.Info("subagent %s %s", cmp.Or(request.Name, "-"), modelSummary(settings, ""))
 		}
 	}
-	provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
-		LocalModel:            r.fileConfig.IsLocalModel(ref, settings.BaseURL),
-		ThinkingOffSupported:  settings.ThinkingOffSupported,
-		RequestTimeout:        r.llmTimeout,
-		DisableRequestTimeout: r.llmTimeout == 0,
-		MaxAttempts:           r.llmMaxAttempts,
-		ReasoningEffort:       settings.ReasoningEffort,
-		Params:                settings.Params,
-		Protocol:              settings.Protocol,
-		Logf:                  logf,
-	})
+	settings.ActiveModelRef = ref
+	settings.LLMTimeout = r.llmTimeout
+	settings.LLMMaxAttempts = r.llmMaxAttempts
+	provider := newRuntimeProvider(settings.modelOptions(r.fileConfig), logf)
 	return agent.SubagentModelResolution{
 		Ref:              ref,
 		Model:            settings.Model,

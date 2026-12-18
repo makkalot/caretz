@@ -239,17 +239,7 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 	model := defaultModelOptions(opts.Model)
 	provider := opts.Provider
 	if provider == nil {
-		provider = chatgptauth.NewProvider(model.APIKey, model.BaseURL, model.Model, llm.OpenAIProviderOptions{
-			RequestTimeout:        model.Timeout,
-			DisableRequestTimeout: model.Timeout == 0,
-			MaxAttempts:           model.MaxAttempts,
-			ReasoningEffort:       model.ReasoningEffort,
-			Params:                model.Params,
-			LocalModel:            model.LocalModel,
-			ThinkingOffSupported:  model.ThinkingOffSupported,
-			Protocol:              model.Protocol,
-			Logf:                  logger.Info,
-		})
+		provider = model.newProvider(logger.Info)
 	}
 	stateDir := strings.TrimSpace(opts.State.Dir)
 	inMemory := stateDir == ""
@@ -414,17 +404,7 @@ func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
 	provider := c.provider
 	if opts.Model != nil {
 		model = defaultModelOptions(*opts.Model)
-		provider = chatgptauth.NewProvider(model.APIKey, model.BaseURL, model.Model, llm.OpenAIProviderOptions{
-			RequestTimeout:        model.Timeout,
-			DisableRequestTimeout: model.Timeout == 0,
-			MaxAttempts:           model.MaxAttempts,
-			ReasoningEffort:       model.ReasoningEffort,
-			Params:                model.Params,
-			LocalModel:            model.LocalModel,
-			ThinkingOffSupported:  model.ThinkingOffSupported,
-			Protocol:              model.Protocol,
-			Logf:                  c.logger.Info,
-		})
+		provider = model.newProvider(c.logger.Info)
 	}
 	key := adapter + "\x00" + sessionID + "\x00" + absWorkspace
 
@@ -694,6 +674,20 @@ func hasModelOptions(opts ModelOptions) bool {
 		opts.SummaryTokens != 0 ||
 		opts.Timeout != 0 ||
 		opts.MaxAttempts != 0
+}
+
+func (model ModelOptions) newProvider(logf func(string, ...any)) llm.Provider {
+	return chatgptauth.NewProvider(model.APIKey, model.BaseURL, model.Model, llm.OpenAIProviderOptions{
+		RequestTimeout:        model.Timeout,
+		DisableRequestTimeout: model.Timeout == 0,
+		MaxAttempts:           model.MaxAttempts,
+		ReasoningEffort:       model.ReasoningEffort,
+		Params:                model.Params,
+		LocalModel:            model.LocalModel,
+		ThinkingOffSupported:  model.ThinkingOffSupported,
+		Protocol:              model.Protocol,
+		Logf:                  logf,
+	})
 }
 
 func defaultModelOptions(opts ModelOptions) ModelOptions {

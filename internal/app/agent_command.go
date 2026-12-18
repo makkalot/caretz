@@ -12,7 +12,6 @@ import (
 
 	caretz "github.com/makkalot/caretz"
 	"github.com/makkalot/caretz/internal/agent"
-	"github.com/makkalot/caretz/internal/chatgptauth"
 	"github.com/makkalot/caretz/internal/clicmd"
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/log"
@@ -332,26 +331,12 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if launch != nil {
 		workspaceDir = launch.workDir
 	}
+	model := runtimeConfig.modelOptions(fileConfig)
 	publicSession, err := rt.Client.NewSession(sessionID, caretz.SessionOptions{
 		Adapter:           adapterType,
 		WorkspaceDir:      workspaceDir,
 		PermissionTimeout: rt.PermissionTimeout,
-		Model: &caretz.ModelOptions{
-			APIKey:               runtimeConfig.APIKey,
-			BaseURL:              runtimeConfig.BaseURL,
-			Model:                runtimeConfig.Model,
-			Protocol:             runtimeConfig.Protocol,
-			ReasoningEffort:      runtimeConfig.ReasoningEffort,
-			Params:               runtimeConfig.Params,
-			LocalModel:           fileConfig.IsLocalModel(runtimeConfig.ActiveModelRef, runtimeConfig.BaseURL),
-			ThinkingOffSupported: runtimeConfig.ThinkingOffSupported,
-			ContextWindow:        runtimeConfig.ContextWindow,
-			ReservedTokens:       runtimeConfig.ReservedTokens,
-			KeepRecentTokens:     runtimeConfig.KeepRecentTokens,
-			SummaryTokens:        runtimeConfig.SummaryTokens,
-			Timeout:              runtimeConfig.LLMTimeout,
-			MaxAttempts:          runtimeConfig.LLMMaxAttempts,
-		},
+		Model:             &model,
 	})
 	if err != nil {
 		output.Errorf(stderr, "failed to create agent session: %v", err)
@@ -429,17 +414,10 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		if strings.TrimSpace(reasoningEffort) != "" {
 			settings.ReasoningEffort = strings.TrimSpace(reasoningEffort)
 		}
-		provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
-			RequestTimeout:        runtimeConfig.LLMTimeout,
-			DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,
-			MaxAttempts:           runtimeConfig.LLMMaxAttempts,
-			ReasoningEffort:       settings.ReasoningEffort,
-			Params:                settings.Params,
-			LocalModel:            fileConfig.IsLocalModel(ref, settings.BaseURL),
-			ThinkingOffSupported:  settings.ThinkingOffSupported,
-			Protocol:              settings.Protocol,
-			Logf:                  logger.Info,
-		})
+		settings.ActiveModelRef = ref
+		settings.LLMTimeout = runtimeConfig.LLMTimeout
+		settings.LLMMaxAttempts = runtimeConfig.LLMMaxAttempts
+		provider := newRuntimeProvider(settings.modelOptions(fileConfig), logger.Info)
 		if err := session.SwitchModel(provider, settings.ContextWindow, settings.ReservedTokens, settings.KeepRecentTokens, settings.SummaryTokens); err != nil {
 			return slashcmd.ModelSwitchResult{}, err
 		}

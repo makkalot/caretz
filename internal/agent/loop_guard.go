@@ -68,13 +68,21 @@ func (a *AgentSession) SetLoopGuard(cfg loopguard.Config) {
 		cfg:           cfg.WithDefaults(),
 		judgeProvider: a.loopGuardJudgeProvider,
 		record: func(record LoopGuardJudged) {
-			payload, _ := json.Marshal(record)
+			payload, err := json.Marshal(record)
+			if err != nil {
+				a.logger.Warn("loop guard: failed to encode judgment: %v", err)
+				return
+			}
 			if err := a.AppendAuditEvent(types.NewEvent(types.NewOriginator(a.channelId, 0), LoopGuardJudgedEvent, string(payload))); err != nil {
 				a.logger.Warn("loop guard: failed to record event: %v", err)
 			}
 		},
 		recordRepetition: func(record repetitionRecord) {
-			payload, _ := json.Marshal(record)
+			payload, err := json.Marshal(record)
+			if err != nil {
+				a.logger.Warn("loop guard: failed to encode repetition: %v", err)
+				return
+			}
 			if err := a.AppendAuditEvent(types.NewEvent(types.NewOriginator(a.channelId, 0), LoopGuardRepetitionEvent, string(payload))); err != nil {
 				a.logger.Warn("loop guard: failed to record repetition: %v", err)
 			}

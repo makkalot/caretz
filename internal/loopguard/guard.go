@@ -90,17 +90,34 @@ type Config struct {
 	ModelRefs func(model, baseURL string) []string
 }
 
+// RepetitionMode selects which models get streamed reply protection.
+type RepetitionMode string
+
+const (
+	RepetitionAuto RepetitionMode = "auto"
+	RepetitionOn   RepetitionMode = "on"
+	RepetitionOff  RepetitionMode = "off"
+)
+
+func (m *RepetitionMode) UnmarshalText(text []byte) error {
+	*m = RepetitionMode(strings.ToLower(strings.TrimSpace(string(text))))
+	if *m == "" && len(text) > 0 {
+		*m = RepetitionAuto
+	}
+	return nil
+}
+
 type RepetitionConfig struct {
-	Mode      string               `json:"mode,omitempty"`
+	Mode      RepetitionMode       `json:"mode,omitempty"`
 	Reasoning llm.RepetitionLimits `json:"reasoning"`
 	Answer    llm.RepetitionLimits `json:"answer"`
 }
 
 func (c RepetitionConfig) Enabled(local bool) bool {
-	switch strings.ToLower(strings.TrimSpace(c.Mode)) {
-	case "on":
+	switch c.Mode {
+	case RepetitionOn:
 		return true
-	case "", "auto":
+	case "", RepetitionAuto:
 		return local
 	default:
 		return false
@@ -108,8 +125,8 @@ func (c RepetitionConfig) Enabled(local bool) bool {
 }
 
 func (c RepetitionConfig) Validate() error {
-	switch strings.ToLower(strings.TrimSpace(c.Mode)) {
-	case "", "auto", "on", "off":
+	switch c.Mode {
+	case "", RepetitionAuto, RepetitionOn, RepetitionOff:
 	default:
 		return fmt.Errorf("mode must be auto, on, or off")
 	}

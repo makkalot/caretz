@@ -486,7 +486,7 @@ func TestLoadRepetitionSettings(t *testing.T) {
 		"profiles":{"general":{"loopGuard":{"repetition":{"mode":"on","reasoning":{"repeats":5,"characters":900}}}}},
 		"provider":{"local":{"options":{"baseURL":"http://localhost:8000/v1"},"models":{"q":{"model":"Qwen","thinkingOffSupported":false}}}}
 	}`)
-	writeFile(t, projectPath, `{"profiles":{"general":{"loopGuard":{"repetition":{"mode":"auto","reasoning":{"characters":750},"answer":{"repeats":7}}}}}}`)
+	writeFile(t, projectPath, `{"profiles":{"general":{"loopGuard":{"repetition":{"mode":" AuTo ","reasoning":{"characters":750},"answer":{"repeats":7}}}}}}`)
 	cfg, err := Load(homePath, projectPath)
 	if err != nil {
 		t.Fatal(err)

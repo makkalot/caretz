@@ -55,6 +55,7 @@ func TestRepetitionDetector(t *testing.T) {
 		{"table", table.String(), false, false},
 		{"normal reasoning", normal.String(), true, false},
 		{"indentation", strings.Repeat(" \t", 10_000), true, false},
+		{"UTF-8 loop after window compaction", strings.Repeat(" ", 2*repetitionWindow) + strings.Repeat("检查配置。", 200), true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := RepetitionLimits{6, 2000}

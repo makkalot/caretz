@@ -102,9 +102,10 @@ func (d *repetitionDetector) add(chunk string) bool {
 	}
 	for len(chunk) > 0 {
 		size := min(len(chunk), repetitionStride-d.pending)
-		if excess := len(d.tail) + size - repetitionWindow; excess > 0 {
-			copy(d.tail, d.tail[excess:])
-			d.tail = d.tail[:len(d.tail)-excess]
+		// Keep the window contiguous and reclaim its expired prefix in batches.
+		if len(d.tail)+size > 2*repetitionWindow {
+			kept := copy(d.tail, d.tail[len(d.tail)-repetitionWindow:])
+			d.tail = d.tail[:kept]
 		}
 		d.tail = append(d.tail, chunk[:size]...)
 		chunk = chunk[size:]
@@ -124,18 +125,25 @@ func (d *repetitionDetector) finish() bool {
 }
 
 func (d *repetitionDetector) detect() bool {
-	return len(d.tail) >= d.limits.Characters && (d.exact() || d.paragraphs && d.nearParagraphs())
+	tail := d.tail[max(0, len(d.tail)-repetitionWindow):]
+	return len(tail) >= d.limits.Characters && (d.exact(tail) || d.paragraphs && d.nearParagraphs(tail))
 }
 
 // Compute prefix match lengths (the Z array) over the reversed byte window.
 // A match at offset p gives the length of the suffix with period p.
-func (d *repetitionDetector) exact() bool {
-	tail := d.tail
+func (d *repetitionDetector) exact(tail []byte) bool {
 	n := len(tail)
-	lastWord := strings.LastIndexFunc(string(tail), func(r rune) bool {
-		return unicode.IsLetter(r) || unicode.IsNumber(r)
-	})
-	if lastWord < 0 {
+	maxPeriod := n / d.limits.Repeats
+	lastWord := -1
+	for end := n; end > n-maxPeriod; {
+		r, size := utf8.DecodeLastRune(tail[:end])
+		end -= size
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			lastWord = end
+			break
+		}
+	}
+	if lastWord < n-maxPeriod {
 		return false
 	}
 	if cap(d.z) < n {
@@ -143,7 +151,7 @@ func (d *repetitionDetector) exact() bool {
 	}
 	z := d.z[:n]
 	left, right := 0, 0
-	for p := 1; p <= n/d.limits.Repeats; p++ {
+	for p := 1; p <= maxPeriod; p++ {
 		match := 0
 		if p < right {
 			match = min(right-p, z[p-left])
@@ -166,8 +174,8 @@ func (d *repetitionDetector) exact() bool {
 	return false
 }
 
-func (d *repetitionDetector) nearParagraphs() bool {
-	paragraphs := strings.Split(strings.ReplaceAll(string(d.tail), "\r\n", "\n"), "\n\n")
+func (d *repetitionDetector) nearParagraphs(tail []byte) bool {
+	paragraphs := strings.Split(strings.ReplaceAll(string(tail), "\r\n", "\n"), "\n\n")
 	for len(paragraphs) > 0 && strings.TrimSpace(paragraphs[len(paragraphs)-1]) == "" {
 		paragraphs = paragraphs[:len(paragraphs)-1]
 	}
