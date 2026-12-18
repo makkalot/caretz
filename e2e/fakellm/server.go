@@ -63,6 +63,9 @@ type Server struct {
 	hung     chan struct{} // closed when a Hang turn is requested
 	hungOnce sync.Once
 	closing  chan struct{} // closed when the test ends, releasing hung requests
+
+	contextWindow int      // served by /props when set; see ReportContextWindow
+	probes        []string // paths of model metadata requests, in order
 }
 
 // New starts a fake server that replies with turns in order. The server is
@@ -72,6 +75,7 @@ func New(t testing.TB, turns ...Turn) *Server {
 	s := &Server{t: t, turns: turns, hung: make(chan struct{}), closing: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", s.handleModels)
+	mux.HandleFunc("GET /props", s.handleProps)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChat)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("fakellm: unhandled %s %s", r.Method, r.URL.Path)
@@ -118,10 +122,49 @@ func (s *Server) Request(i int) Request {
 	return reqs[i]
 }
 
-func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
+// ReportContextWindow makes the server look like a llama.cpp server running
+// with an n-token context window: /v1/models names llama.cpp as the owner and
+// /props reports n as n_ctx, as caretz's context-window probe expects.
+func (s *Server) ReportContextWindow(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.contextWindow = n
+}
+
+// Probes returns the paths of every model metadata request (GET /v1/models
+// and /props) received so far, in order.
+func (s *Server) Probes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.probes...)
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.probes = append(s.probes, r.URL.Path)
+	owner := "fakellm"
+	if s.contextWindow > 0 {
+		owner = "llamacpp"
+	}
+	s.mu.Unlock()
 	writeJSON(w, map[string]any{
 		"object": "list",
-		"data":   []map[string]any{{"id": Model, "object": "model", "owned_by": "fakellm"}},
+		"data":   []map[string]any{{"id": Model, "object": "model", "owned_by": owner}},
+	})
+}
+
+func (s *Server) handleProps(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.probes = append(s.probes, r.URL.Path)
+	window := s.contextWindow
+	s.mu.Unlock()
+	if window <= 0 {
+		s.t.Errorf("fakellm: unexpected %s %s; call ReportContextWindow to serve it", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"default_generation_settings": map[string]any{"n_ctx": window},
 	})
 }
 

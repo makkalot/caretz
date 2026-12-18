@@ -110,7 +110,7 @@ type runtimeSettings struct {
 	// to ActiveModelRef, so a raw --model or OPENAI_API_MODEL clears them.
 	Params           map[string]json.RawMessage
 	ContextWindow    int
-	contextSource    string
+	contextSource    contextSource
 	defaultReserved  bool
 	defaultRecent    bool
 	defaultSummary   bool
@@ -176,7 +176,7 @@ func probeProviders(ctx context.Context, cfg config.Config, timeout time.Duratio
 			if cfg.IsLocalModel(probe.Key+"/", baseURL) {
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
 				defer cancel()
-				probe.Models, probe.ContextWindows, probe.Err = llm.DiscoverOpenAIModels(probeCtx, apiKey, baseURL)
+				probe.Models, probe.ContextWindows, probe.Err = llm.DiscoverOpenAIModels(probeCtx, apiKey, baseURL, llm.OpenAIProviderOptions{})
 				return
 			}
 			probe.Models, probe.Err = chatgptauth.ListModels(ctx, apiKey, baseURL, llm.OpenAIProviderOptions{
@@ -307,7 +307,7 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 	}
 	settings.ActiveModelRef = ref
 	if !request.ValidateOnly {
-		settings.discoverContext(ctx, r.fileConfig, r.contextDiscovery)
+		settings.discoverContext(ctx, r.fileConfig, ref, r.contextDiscovery)
 	}
 	if reasoningEffort := strings.TrimSpace(request.ReasoningEffort); reasoningEffort != "" {
 		settings.ReasoningEffort = reasoningEffort
@@ -1394,10 +1394,10 @@ func runtimeSettingsForModelSwitch(resolved config.Resolved) (runtimeSettings, e
 }
 
 func (s *runtimeSettings) setContextDefaults() {
-	s.contextSource = "config"
+	s.contextSource = contextSourceConfig
 	if s.ContextWindow <= 0 {
 		s.ContextWindow = fallbackContextWindow
-		s.contextSource = "fallback"
+		s.contextSource = contextSourceFallback
 	}
 	s.defaultReserved = s.ReservedTokens <= 0
 	s.defaultRecent = s.KeepRecentTokens <= 0
@@ -1408,19 +1408,19 @@ func (s *runtimeSettings) setContextDefaults() {
 func (s *runtimeSettings) deriveContextBudgets() {
 	if s.defaultReserved {
 		s.ReservedTokens = int(math.Max(8192, float64(s.ContextWindow)*0.08))
-		if s.contextSource == "server" {
+		if s.contextSource == contextSourceServer {
 			s.ReservedTokens = min(s.ReservedTokens, max(1, s.ContextWindow/4))
 		}
 	}
 	if s.defaultRecent {
 		s.KeepRecentTokens = int(math.Max(8192, float64(s.ContextWindow)*0.15))
-		if s.contextSource == "server" {
+		if s.contextSource == contextSourceServer {
 			s.KeepRecentTokens = min(s.KeepRecentTokens, max(1, s.ContextWindow/2))
 		}
 	}
 	if s.defaultSummary {
 		s.SummaryTokens = defaultSummaryTokens(s.KeepRecentTokens)
-		if s.contextSource == "server" {
+		if s.contextSource == contextSourceServer {
 			s.SummaryTokens = min(s.SummaryTokens, s.ReservedTokens)
 		}
 	}

@@ -32,8 +32,6 @@ func TestDiscoverOpenAIModels(t *testing.T) {
 			"", map[string]int{"model": 32000}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			oldClient := http.DefaultClient
-			t.Cleanup(func() { http.DefaultClient = oldClient })
 			handler := func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer token" {
 					t.Errorf("unexpected probe: %s %s", r.Method, r.URL.Path)
@@ -52,12 +50,15 @@ func TestDiscoverOpenAIModels(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}
-			http.DefaultClient = &http.Client{Transport: modelMetadataTransport(func(req *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: modelMetadataTransport(func(req *http.Request) (*http.Response, error) {
 				w := httptest.NewRecorder()
 				handler(w, req)
 				return w.Result(), nil
 			})}
-			models, windows, err := DiscoverOpenAIModels(context.Background(), "token", "http://localhost:8080/v1/")
+			models, windows, err := DiscoverOpenAIModels(context.Background(), "token", "http://localhost:8080/v1/", OpenAIProviderOptions{HTTPClient: client})
+			if client.CheckRedirect != nil {
+				t.Error("DiscoverOpenAIModels changed the caller's HTTP client")
+			}
 			if err != nil || len(models) != len(tt.want) {
 				t.Fatalf("models = %v, err = %v", models, err)
 			}

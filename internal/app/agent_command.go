@@ -263,7 +263,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if notice != "" {
 		rt.ModelNotices = append(rt.ModelNotices, notice)
 	}
-	runtimeConfig.discoverContext(ctx, fileConfig, rt.contextDiscovery)
+	runtimeConfig.discoverContext(ctx, fileConfig, runtimeConfig.ActiveModelRef, rt.contextDiscovery)
 	rt.Settings = runtimeConfig
 	if notice := hostedModelRuleNotice(fileConfig, rt.ModelPolicy, runtimeConfig.ActiveModelRef, runtimeConfig.BaseURL); notice != "" {
 		rt.ModelNotices = append(rt.ModelNotices, notice)
@@ -431,7 +431,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			settings.ReasoningEffort = strings.TrimSpace(reasoningEffort)
 		}
 		settings.ActiveModelRef = ref
-		settings.discoverContext(ctx, fileConfig, rt.contextDiscovery)
+		settings.discoverContext(ctx, fileConfig, ref, rt.contextDiscovery)
 		provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
 			RequestTimeout:        runtimeConfig.LLMTimeout,
 			DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,
@@ -470,7 +470,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	}
 	modelsCommand := slashcmd.ModelsCommand{
 		ChoicesFunc:   currentModelChoices,
-		ContextSource: func() string { return currentContextSource },
+		ContextSource: func() string { return string(currentContextSource) },
 		RulesReport: func() string {
 			// Re-read config so rules saved during the session are listed.
 			current, err := config.LoadProfileWithTrust(rt.HomeConfigPath, projectConfigPath, fileConfig.Profile, rt.ConfigRootSupplied)

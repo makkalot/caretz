@@ -458,7 +458,7 @@ func (w *setupWizard) discover(c config.SetupProvider, local bool) ([]string, ma
 	ctx, cancel := context.WithTimeout(w.ctx, setupConnectionTimeout)
 	defer cancel()
 	if local {
-		return llm.DiscoverOpenAIModels(ctx, c.APIKey, c.BaseURL)
+		return llm.DiscoverOpenAIModels(ctx, c.APIKey, c.BaseURL, llm.OpenAIProviderOptions{})
 	}
 	models, err := llm.ListOpenAIModels(ctx, c.APIKey, c.BaseURL, llm.OpenAIProviderOptions{RequestTimeout: setupConnectionTimeout, MaxAttempts: 1})
 	return models, nil, err

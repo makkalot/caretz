@@ -13,51 +13,92 @@ const (
 	fallbackContextWindow    = 200000
 )
 
+// contextSource names where a session's context window came from. It is
+// shown next to the window in model summaries and /models.
+type contextSource string
+
+const (
+	// contextSourceConfig is a window set by limit.context, a flag, or the
+	// environment. Discovery never replaces it.
+	contextSourceConfig contextSource = "config"
+	// contextSourceServer is a window reported by a local server's metadata.
+	contextSourceServer contextSource = "server"
+	// contextSourceFallback is the default used when nothing reported one.
+	contextSourceFallback contextSource = "fallback"
+)
+
 type modelContextDiscovery struct {
 	cachePath string
 	disabled  bool
 }
 
-func (s *runtimeSettings) discoverContext(ctx context.Context, cfg config.Config, discovery modelContextDiscovery) {
+// discoverContext resolves the context window of a local model ref that has
+// no configured window: from the model cache while fresh, otherwise by
+// probing the server. It then re-derives the default token budgets.
+func (s *runtimeSettings) discoverContext(ctx context.Context, cfg config.Config, ref string, discovery modelContextDiscovery) {
 	s.contextCachePath = ""
-	if discovery.disabled || !cfg.IsLocalModel(s.ActiveModelRef, s.BaseURL) {
+	if discovery.disabled || !cfg.IsLocalModel(ref, s.BaseURL) {
 		return
 	}
-	cachePath := discovery.cachePath
-	s.contextCachePath = cachePath
-	if s.contextSource != "fallback" && s.contextSource != "server" {
+	s.contextCachePath = discovery.cachePath
+	if s.contextSource != contextSourceFallback && s.contextSource != contextSourceServer {
 		return
 	}
 	// A restored ad hoc session may have changed the model ID. Resolve the
 	// window against the final endpoint and model, including on a cache miss.
-	s.ContextWindow = fallbackContextWindow
-	s.contextSource = "fallback"
 	now := time.Now()
-	var cache config.ModelCache
-	if cachePath != "" {
-		cache, _ = config.LoadModelCache(cachePath)
-	}
-	window, fresh := cache.ModelContext(s.BaseURL, s.Model, now)
+	window, fresh := s.cachedContextWindow(discovery.cachePath, now)
 	if !fresh {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, modelContextProbeTimeout)
-		_, windows, _ := llm.DiscoverOpenAIModels(probeCtx, s.APIKey, s.BaseURL)
-		cancel()
-		window = windows[s.Model]
-		if cachePath != "" && ctx.Err() == nil {
-			_ = config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
-				windows[s.Model] = window
-				for model, size := range windows {
-					cache.SetModelContext(s.BaseURL, model, size, now)
-				}
-			})
+		var windows map[string]int
+		window, windows = s.probeContextWindow(ctx)
+		if ctx.Err() == nil {
+			s.cacheContextWindows(discovery.cachePath, windows, window, now)
 		}
 	}
+	s.applyContextWindow(window)
+}
+
+// cachedContextWindow returns the cached window for the model and whether
+// the cache entry is still fresh.
+func (s runtimeSettings) cachedContextWindow(cachePath string, now time.Time) (int, bool) {
+	if cachePath == "" {
+		return 0, false
+	}
+	cache, _ := config.LoadModelCache(cachePath)
+	return cache.ModelContext(s.BaseURL, s.Model, now)
+}
+
+// probeContextWindow asks the server for its models' context windows. It
+// returns the model's window (zero if unreported) and every window seen.
+func (s runtimeSettings) probeContextWindow(ctx context.Context) (int, map[string]int) {
+	probeCtx, cancel := context.WithTimeout(ctx, modelContextProbeTimeout)
+	defer cancel()
+	_, windows, _ := llm.DiscoverOpenAIModels(probeCtx, s.APIKey, s.BaseURL, llm.OpenAIProviderOptions{})
+	return windows[s.Model], windows
+}
+
+// cacheContextWindows records the probed windows, including a zero for the
+// model itself so an unreported window is not probed again until it expires.
+func (s runtimeSettings) cacheContextWindows(cachePath string, windows map[string]int, window int, now time.Time) {
+	if cachePath == "" {
+		return
+	}
+	_ = config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
+		windows[s.Model] = window
+		for model, size := range windows {
+			cache.SetModelContext(s.BaseURL, model, size, now)
+		}
+	})
+}
+
+// applyContextWindow sets a server-reported window, or the fallback when the
+// server reported none, and re-derives the default budgets from it.
+func (s *runtimeSettings) applyContextWindow(window int) {
+	s.ContextWindow = fallbackContextWindow
+	s.contextSource = contextSourceFallback
 	if window > 0 {
 		s.ContextWindow = window
-		s.contextSource = "server"
+		s.contextSource = contextSourceServer
 	}
 	s.deriveContextBudgets()
 }

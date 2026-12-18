@@ -45,15 +45,20 @@ func (m modelMetadata) llamaCPP() bool {
 // DiscoverOpenAIModels returns the advertised IDs and any context windows
 // reported by a local OpenAI-compatible server. The caller sets the total
 // request deadline on ctx. llama.cpp's single-model /props can override the
-// model metadata with the actual runtime limit.
-func DiscoverOpenAIModels(ctx context.Context, apiKey, baseURL string) ([]string, map[string]int, error) {
-	client := *http.DefaultClient
+// model metadata with the actual runtime limit. opts.HTTPClient, when set,
+// sends the probes; it is copied so redirects are refused without changing
+// the caller's client.
+func DiscoverOpenAIModels(ctx context.Context, apiKey, baseURL string, opts OpenAIProviderOptions) ([]string, map[string]int, error) {
+	var client http.Client
+	if opts.HTTPClient != nil {
+		client = *opts.HTTPClient
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	p := NewOpenAIProviderWithOptions(apiKey, strings.TrimSpace(baseURL), "", OpenAIProviderOptions{
-		HTTPClient: &client, DisableRequestTimeout: true,
-	}).(*openAIProvider)
+	opts.HTTPClient = &client
+	opts.DisableRequestTimeout = true
+	p := NewOpenAIProviderWithOptions(apiKey, strings.TrimSpace(baseURL), "", opts).(*openAIProvider)
 	metadata := make(map[string]modelMetadata)
 	models, err := p.listModels(ctx, metadata)
 	windows := make(map[string]int, len(models))

@@ -212,7 +212,7 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 	if err := checkModelEndpoint(rt.FileConfig, policy, settings, rt.EndpointOverride, rt.EndpointOverrideSource); err != nil {
 		return nil, err
 	}
-	settings.discoverContext(rt.Ctx, rt.FileConfig, rt.contextDiscovery)
+	settings.discoverContext(rt.Ctx, rt.FileConfig, settings.ActiveModelRef, rt.contextDiscovery)
 	memoryChannel := strings.TrimSpace(opts.MemoryChannel)
 	if memoryChannel != "" && !libmemory.ValidName(memoryChannel) {
 		return nil, fmt.Errorf("invalid memory channel %q: must be a single path element", opts.MemoryChannel)
@@ -699,7 +699,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if !baseFlags.Incognito {
 		contextDiscovery.cachePath = config.ModelCachePath(homeConfigPath)
 	}
-	runtimeConfig.discoverContext(ctx, fileConfig, contextDiscovery)
+	runtimeConfig.discoverContext(ctx, fileConfig, runtimeConfig.ActiveModelRef, contextDiscovery)
 	provider := chatgptauth.NewProvider(runtimeConfig.APIKey, runtimeConfig.BaseURL, runtimeConfig.Model, llm.OpenAIProviderOptions{
 		RequestTimeout:        runtimeConfig.LLMTimeout,
 		DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,

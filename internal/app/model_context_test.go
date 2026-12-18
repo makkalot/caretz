@@ -15,20 +15,13 @@ import (
 	"github.com/makkalot/caretz/lib/llm"
 )
 
-type modelTestTransport struct{ http.Handler }
-
-func (t modelTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	recorder := httptest.NewRecorder()
-	t.ServeHTTP(recorder, req)
-	return recorder.Result(), nil
-}
-
+// useModelTestEndpoint starts a loopback server, which caretz treats as a
+// local model endpoint, and returns its URL.
 func useModelTestEndpoint(t *testing.T, handler http.HandlerFunc) string {
 	t.Helper()
-	client := http.DefaultClient
-	http.DefaultClient = &http.Client{Transport: modelTestTransport{handler}}
-	t.Cleanup(func() { http.DefaultClient = client })
-	return "http://localhost:8080"
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
 func TestModelContextDiscoveryAndOverflowCache(t *testing.T) {
@@ -66,10 +59,10 @@ func TestModelContextDiscoveryAndOverflowCache(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		settings.discoverContext(ctx, config.Config{}, modelContextDiscovery{cachePath: cachePath})
+		settings.discoverContext(ctx, config.Config{}, settings.ActiveModelRef, modelContextDiscovery{cachePath: cachePath})
 		return settings
 	}
-	if got := resolve(48000); got.ContextWindow != 48000 || got.contextSource != "config" || requests.Load() != 0 {
+	if got := resolve(48000); got.ContextWindow != 48000 || got.contextSource != contextSourceConfig || requests.Load() != 0 {
 		t.Fatalf("explicit context = %d (%s), probe requests = %d", got.ContextWindow, got.contextSource, requests.Load())
 	}
 	var stderr strings.Builder
@@ -86,7 +79,7 @@ func TestModelContextDiscoveryAndOverflowCache(t *testing.T) {
 		t.Fatalf("startup failed: %s", stderr.String())
 	}
 	settings := rt.Settings
-	if settings.ContextWindow != 32768 || settings.contextSource != "server" || !strings.Contains(modelSummary(settings, ""), "ctx=32768 (server)") {
+	if settings.ContextWindow != 32768 || settings.contextSource != contextSourceServer || !strings.Contains(modelSummary(settings, ""), "ctx=32768 (server)") {
 		t.Fatalf("initial model: %s", modelSummary(settings, ""))
 	}
 	if got := resolve(0); got.ContextWindow != 32768 || requests.Load() != 2 {
@@ -128,8 +121,8 @@ func TestModelContextProbeTimeoutFallsBack(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	settings.discoverContext(ctx, config.Config{}, modelContextDiscovery{cachePath: filepath.Join(t.TempDir(), "models.json")})
-	if settings.ContextWindow != 200000 || settings.contextSource != "fallback" || ctx.Err() != nil {
+	settings.discoverContext(ctx, config.Config{}, settings.ActiveModelRef, modelContextDiscovery{cachePath: filepath.Join(t.TempDir(), "models.json")})
+	if settings.ContextWindow != 200000 || settings.contextSource != contextSourceFallback || ctx.Err() != nil {
 		t.Fatalf("slow metadata endpoint: %s, parent context error: %v", modelSummary(settings, ""), ctx.Err())
 	}
 }
