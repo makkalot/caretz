@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/makkalot/caretz/lib/llm"
 )
 
 type Mode string
@@ -62,6 +64,7 @@ const (
 // Config is the guard's policy. Zero values take the defaults above, so only
 // Mode must be set to turn the guard on.
 type Config struct {
+	Repetition      RepetitionConfig
 	Mode            Mode
 	RepeatThreshold int
 	// CheckEvery asks the judge to look at the turn after this many tool
@@ -85,6 +88,54 @@ type Config struct {
 	// URL, by its config refs, so Models can be written as refs. Nil, or no
 	// refs, matches Models against the bare model ID.
 	ModelRefs func(model, baseURL string) []string
+}
+
+// RepetitionMode selects which models get streamed reply protection.
+type RepetitionMode string
+
+const (
+	RepetitionAuto RepetitionMode = "auto"
+	RepetitionOn   RepetitionMode = "on"
+	RepetitionOff  RepetitionMode = "off"
+)
+
+func (m *RepetitionMode) UnmarshalText(text []byte) error {
+	*m = RepetitionMode(strings.ToLower(strings.TrimSpace(string(text))))
+	if *m == "" && len(text) > 0 {
+		*m = RepetitionAuto
+	}
+	return nil
+}
+
+type RepetitionConfig struct {
+	Mode      RepetitionMode       `json:"mode,omitempty"`
+	Reasoning llm.RepetitionLimits `json:"reasoning"`
+	Answer    llm.RepetitionLimits `json:"answer"`
+}
+
+func (c RepetitionConfig) Enabled(local bool) bool {
+	switch c.Mode {
+	case RepetitionOn:
+		return true
+	case "", RepetitionAuto:
+		return local
+	default:
+		return false
+	}
+}
+
+func (c RepetitionConfig) Validate() error {
+	switch c.Mode {
+	case "", RepetitionAuto, RepetitionOn, RepetitionOff:
+	default:
+		return fmt.Errorf("mode must be auto, on, or off")
+	}
+	for _, limits := range []llm.RepetitionLimits{c.Reasoning, c.Answer} {
+		if limits.Repeats < 0 || limits.Repeats == 1 || limits.Characters < 0 {
+			return fmt.Errorf("repeats must be at least 2 and characters must be positive when set")
+		}
+	}
+	return nil
 }
 
 func (c Config) Enabled() bool { return c.Mode == ModeShadow || c.Mode == ModeActive }

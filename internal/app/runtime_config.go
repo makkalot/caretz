@@ -103,6 +103,8 @@ type runtimeSettings struct {
 	Protocol        string
 	ActiveModelRef  string
 	ReasoningEffort string
+
+	ThinkingOffSupported *bool
 	// Params are the configured model's extra request fields. They belong
 	// to ActiveModelRef, so a raw --model or OPENAI_API_MODEL clears them.
 	Params           map[string]json.RawMessage
@@ -117,6 +119,39 @@ type runtimeSettings struct {
 	// ExplicitAPIKey reports that APIKey came from --api-key, which a model
 	// rule mapping onto a provider keeps.
 	ExplicitAPIKey bool
+}
+
+func (s runtimeSettings) modelOptions(cfg config.Config) caretz.ModelOptions {
+	return caretz.ModelOptions{
+		APIKey:               s.APIKey,
+		BaseURL:              s.BaseURL,
+		Model:                s.Model,
+		Protocol:             s.Protocol,
+		ReasoningEffort:      s.ReasoningEffort,
+		Params:               s.Params,
+		LocalModel:           cfg.IsLocalModel(s.ActiveModelRef, s.BaseURL),
+		ThinkingOffSupported: s.ThinkingOffSupported,
+		ContextWindow:        s.ContextWindow,
+		ReservedTokens:       s.ReservedTokens,
+		KeepRecentTokens:     s.KeepRecentTokens,
+		SummaryTokens:        s.SummaryTokens,
+		Timeout:              s.LLMTimeout,
+		MaxAttempts:          s.LLMMaxAttempts,
+	}
+}
+
+func newRuntimeProvider(model caretz.ModelOptions, logf func(string, ...any)) llm.Provider {
+	return chatgptauth.NewProvider(model.APIKey, model.BaseURL, model.Model, llm.OpenAIProviderOptions{
+		RequestTimeout:        model.Timeout,
+		DisableRequestTimeout: model.Timeout == 0,
+		MaxAttempts:           model.MaxAttempts,
+		ReasoningEffort:       model.ReasoningEffort,
+		Params:                model.Params,
+		LocalModel:            model.LocalModel,
+		ThinkingOffSupported:  model.ThinkingOffSupported,
+		Protocol:              model.Protocol,
+		Logf:                  logf,
+	})
 }
 
 // cachedProviderModels adds the models that caretz setup or caretz models
@@ -301,15 +336,10 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 			r.logger.Info("subagent %s %s", cmp.Or(request.Name, "-"), modelSummary(settings, ""))
 		}
 	}
-	provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
-		RequestTimeout:        r.llmTimeout,
-		DisableRequestTimeout: r.llmTimeout == 0,
-		MaxAttempts:           r.llmMaxAttempts,
-		ReasoningEffort:       settings.ReasoningEffort,
-		Params:                settings.Params,
-		Protocol:              settings.Protocol,
-		Logf:                  logf,
-	})
+	settings.ActiveModelRef = ref
+	settings.LLMTimeout = r.llmTimeout
+	settings.LLMMaxAttempts = r.llmMaxAttempts
+	provider := newRuntimeProvider(settings.modelOptions(r.fileConfig), logf)
 	return agent.SubagentModelResolution{
 		Ref:              ref,
 		Model:            settings.Model,
@@ -1106,7 +1136,7 @@ func resolveLoopGuard(profile config.LoopGuard, flags loopGuardFlags, getenv fun
 	if err != nil {
 		return loopguard.Config{}, err
 	}
-	cfg := loopguard.Config{Mode: mode, JudgeTimeout: profile.JudgeTimeout.Duration}
+	cfg := loopguard.Config{Mode: mode, JudgeTimeout: profile.JudgeTimeout.Duration, Repetition: profile.Repetition}
 	if profile.RepeatThreshold != nil {
 		cfg.RepeatThreshold = *profile.RepeatThreshold
 	}
@@ -1168,6 +1198,8 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 		SummaryTokens:    resolvedConfig.SummaryTokens,
 		LLMTimeout:       llm.DefaultRequestTimeout,
 		LLMMaxAttempts:   llm.DefaultMaxAttempts,
+
+		ThinkingOffSupported: resolvedConfig.ThinkingOffSupported,
 	}
 	profile := fileConfig.Operational()
 	outputValue := profile.Output.Mode
@@ -1213,6 +1245,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 		settings.Protocol = ""
 		settings.ActiveModelRef = ""
 		settings.Params = nil
+		settings.ThinkingOffSupported = nil
 	}
 	if envReasoningEffort := getenv("OPENAI_REASONING"); envReasoningEffort != "" {
 		settings.ReasoningEffort = strings.TrimSpace(envReasoningEffort)
@@ -1254,12 +1287,14 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 				settings.Protocol = ""
 				settings.ActiveModelRef = ""
 				settings.Params = nil
+				settings.ThinkingOffSupported = nil
 			}
 		} else {
 			settings.Model = flags.Model
 			settings.Protocol = ""
 			settings.ActiveModelRef = ""
 			settings.Params = nil
+			settings.ThinkingOffSupported = nil
 		}
 	}
 	if flags.BaseURL != "" {
@@ -1344,6 +1379,7 @@ func overlayResolvedModelConfig(settings *runtimeSettings, resolved config.Resol
 	}
 	settings.Protocol = resolved.Protocol
 	settings.Params = resolved.Params
+	settings.ThinkingOffSupported = resolved.ThinkingOffSupported
 	if resolved.ReasoningEffort != "" {
 		settings.ReasoningEffort = resolved.ReasoningEffort
 	}
@@ -1383,6 +1419,8 @@ func runtimeSettingsForModelSwitch(resolved config.Resolved) (runtimeSettings, e
 		ReservedTokens:   resolved.ReservedTokens,
 		KeepRecentTokens: resolved.KeepRecentTokens,
 		SummaryTokens:    resolved.SummaryTokens,
+
+		ThinkingOffSupported: resolved.ThinkingOffSupported,
 	}
 	if settings.APIKey == "" {
 		settings.APIKey = "noset"

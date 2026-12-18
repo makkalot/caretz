@@ -306,6 +306,7 @@ func settingsForSessionRuntime(fileConfig config.Config, fallback runtimeSetting
 		settings.Model = state.Model
 		settings.ActiveModelRef = ""
 		settings.Params = nil
+		settings.ThinkingOffSupported = nil
 	}
 	settings.ReasoningEffort = state.ReasoningEffort
 	settings.LLMTimeout = fallback.LLMTimeout

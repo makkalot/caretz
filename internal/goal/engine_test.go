@@ -193,6 +193,18 @@ func TestEngineFailedPlannerLeavesGoalUnchanged(t *testing.T) {
 	}
 }
 
+func TestEngineAccountsForFailedRoleUsage(t *testing.T) {
+	roles := &fakeRoles{planErr: &RoleUsageError{Err: errors.New("repetition loop detected"), Tokens: 250}}
+	engine, store, _ := newTestEngine(roles, &fakeExec{})
+	if _, err := engine.Step(context.Background(), start(false)); !errors.Is(err, roles.planErr) {
+		t.Fatalf("planning error = %v", err)
+	}
+	state, found, err := Replay(store.events)
+	if err != nil || !found || state.TokensUsed != 250 || state.Stage != Stopped {
+		t.Fatalf("replayed role failure: stage=%s tokens=%d found=%t error=%v", state.Stage, state.TokensUsed, found, err)
+	}
+}
+
 func TestEngineRetriesTaskCheckThenEscalates(t *testing.T) {
 	failed := CheckOutcome{Status: CheckFailed, Reason: "exit 1: mismatch after 0.12s", Tail: "mismatch"}
 	slower := CheckOutcome{Status: CheckFailed, Reason: "exit 1: mismatch after 0.31s", Tail: "mismatch"}

@@ -16,6 +16,7 @@ import (
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/internal/uuid"
 	"github.com/makkalot/caretz/lib/eventing"
+	"github.com/makkalot/caretz/lib/llm"
 	"github.com/makkalot/caretz/lib/types"
 )
 
@@ -552,6 +553,9 @@ func finishGoalChild(session, child *agent.AgentSession, name string, callErr er
 	}
 	if err := session.AppendAuditEvent(event); err != nil && callErr == nil {
 		return stats, err
+	}
+	if llm.IsRepetitionError(callErr) && statsErr == nil {
+		callErr = &goal.RoleUsageError{Err: callErr, Tokens: goal.BillableTokens(stats)}
 	}
 	return stats, callErr
 }

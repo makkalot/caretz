@@ -972,6 +972,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 	consecutiveEmptyResponses := 0
 	contextSizeRecoveries := 0
 	loopGuard := a.newTurnLoopGuard(messages, summary)
+	repetition := a.repetitionRecovery(provider, parentOriginatorVersion)
 	for iteration := 1; ; iteration++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1042,23 +1043,40 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		requestCtx = llm.WithReasoningHandler(requestCtx, func(update llm.ReasoningUpdate) {
 			a.publishLLMReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, update)
 		})
-		if !summary {
-			a.publishLLMReasoningStarted(originatorID, parentOriginatorID, parentOriginatorVersion)
-		}
-		result, err := llm.ChatContext(requestCtx, provider, systemPrompt, loopGuard.request(messages), toolDefs, func(delta string) {
+		var result llm.Response
+		var err error
+		stepMessages := loopGuard.request(messages)
+		for {
 			if !summary {
-				a.publishAssistantDelta(delta, false)
+				a.publishLLMReasoningStarted(originatorID, parentOriginatorID, parentOriginatorVersion)
 			}
-		})
-		if !summary {
-			a.publishLLMReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, llm.ReasoningUpdate{Done: true})
+			attemptCtx, attemptMessages := repetition.request(requestCtx, stepMessages)
+			result, err = llm.ChatContext(attemptCtx, provider, systemPrompt, attemptMessages, toolDefs, func(delta string) {
+				if !summary {
+					a.publishAssistantDelta(delta, false)
+				}
+			})
+			if !summary {
+				a.publishLLMReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, llm.ReasoningUpdate{Done: true})
+			}
+			if llm.IsRepetitionError(err) && !summary {
+				a.publishAssistantDelta("", true)
+			}
+			tokens, retry := repetition.cut(err, iteration)
+			cumulativeTotal += tokens
+			if !retry || ctx.Err() != nil {
+				break
+			}
+			if stopRequested(stop) {
+				return nil, ErrGracefulStop
+			}
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if err != nil {
 			a.logger.Info("%s #%d ← %s error: %v", requestKind, iteration, formatDuration(time.Since(requestStart)), err)
-			if !summary {
+			if !summary && !llm.IsRepetitionError(err) {
 				a.publishAssistantDelta("", true)
 			}
 			if !summary && a.contextManager != nil && contextSizeRecoveries < maxContextSizeRecoveries {
@@ -1160,6 +1178,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			continue
 		}
 		consecutiveEmptyResponses = 0
+		repetition.recovered()
 
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1542,6 +1561,9 @@ func (a *AgentSession) finalizeInterruptedTurnWithNotes(originatorID, parentOrig
 }
 
 func classifyRecoveryReason(err error) string {
+	if llm.IsRepetitionError(err) {
+		return "repetition_loop"
+	}
 	if errors.Is(err, context.Canceled) {
 		return "user_cancelled"
 	}
