@@ -30,6 +30,9 @@ type ModelOptions struct {
 	Model           string
 	Protocol        string
 	ReasoningEffort string
+
+	LocalModel           bool
+	ThinkingOffSupported *bool
 	// Params are extra top-level request fields merged into every chat
 	// request, such as temperature or a server-specific option. Fields
 	// caretz sets itself (model, messages, tools, reasoning, ...) are ignored.
@@ -242,6 +245,8 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 			MaxAttempts:           model.MaxAttempts,
 			ReasoningEffort:       model.ReasoningEffort,
 			Params:                model.Params,
+			LocalModel:            model.LocalModel,
+			ThinkingOffSupported:  model.ThinkingOffSupported,
 			Protocol:              model.Protocol,
 			Logf:                  logger.Info,
 		})
@@ -415,6 +420,8 @@ func (c *Client) NewSession(id string, opts SessionOptions) (*Session, error) {
 			MaxAttempts:           model.MaxAttempts,
 			ReasoningEffort:       model.ReasoningEffort,
 			Params:                model.Params,
+			LocalModel:            model.LocalModel,
+			ThinkingOffSupported:  model.ThinkingOffSupported,
 			Protocol:              model.Protocol,
 			Logf:                  c.logger.Info,
 		})

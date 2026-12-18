@@ -186,6 +186,8 @@ type LoopGuard struct {
 	// Models limits the guard to sessions on these provider/model refs
 	// (globs allowed); unset or empty guards every model.
 	Models []string `json:"models"`
+	// Repetition controls the separate guard on streamed replies.
+	Repetition loopguard.RepetitionConfig `json:"repetition"`
 }
 
 // LoopGuardJudge is the judge's model. When its endpoint cannot be reached,
@@ -274,6 +276,8 @@ type Model struct {
 	Reasoning       string   `json:"reasoning"`
 	ReasoningValues []string `json:"reasoningValues"`
 	Limit           Limit    `json:"limit"`
+	// ThinkingOffSupported overrides the model ID heuristic for Chat Completions.
+	ThinkingOffSupported *bool `json:"thinkingOffSupported,omitempty"`
 	// Params are extra top-level request fields sent with every request to
 	// this model, such as temperature or a server-specific option.
 	Params map[string]json.RawMessage `json:"params,omitempty"`
@@ -297,6 +301,8 @@ type Resolved struct {
 	ReservedTokens   int
 	KeepRecentTokens int
 	SummaryTokens    int
+
+	ThinkingOffSupported *bool
 }
 
 type ModelChoice struct {
@@ -790,6 +796,8 @@ func (c Config) resolveProviderModel(providerKey, modelKey, displayRef string) (
 		Protocol:        strings.TrimSpace(model.Protocol),
 		ReasoningEffort: strings.TrimSpace(model.Reasoning),
 		Params:          model.Params,
+
+		ThinkingOffSupported: model.ThinkingOffSupported,
 	}
 	if provider.Options.BaseURL != nil {
 		out.BaseURL = *provider.Options.BaseURL
@@ -1197,6 +1205,9 @@ func mergeModel(base, override Model) Model {
 	if override.Params != nil {
 		base.Params = maps.Clone(override.Params)
 	}
+	if override.ThinkingOffSupported != nil {
+		base.ThinkingOffSupported = override.ThinkingOffSupported
+	}
 	if override.Limit.Context != nil {
 		base.Limit.Context = override.Limit.Context
 	}
@@ -1328,6 +1339,21 @@ func trimStringSlice(values []string) []string {
 }
 
 func mergeLoopGuard(base, override LoopGuard) LoopGuard {
+	if override.Repetition.Mode != "" {
+		base.Repetition.Mode = override.Repetition.Mode
+	}
+	if override.Repetition.Reasoning.Repeats != 0 {
+		base.Repetition.Reasoning.Repeats = override.Repetition.Reasoning.Repeats
+	}
+	if override.Repetition.Reasoning.Characters != 0 {
+		base.Repetition.Reasoning.Characters = override.Repetition.Reasoning.Characters
+	}
+	if override.Repetition.Answer.Repeats != 0 {
+		base.Repetition.Answer.Repeats = override.Repetition.Answer.Repeats
+	}
+	if override.Repetition.Answer.Characters != 0 {
+		base.Repetition.Answer.Characters = override.Repetition.Answer.Characters
+	}
 	if strings.TrimSpace(override.Mode) != "" {
 		base.Mode = override.Mode
 	}
@@ -1350,6 +1376,9 @@ func mergeLoopGuard(base, override LoopGuard) LoopGuard {
 }
 
 func validateLoopGuard(guard LoopGuard, profile string) error {
+	if err := guard.Repetition.Validate(); err != nil {
+		return fmt.Errorf("config profiles.%s.loopGuard.repetition: %w", profile, err)
+	}
 	if _, err := loopguard.ParseMode(guard.Mode); err != nil {
 		return fmt.Errorf("config profiles.%s.loopGuard.mode: %w", profile, err)
 	}

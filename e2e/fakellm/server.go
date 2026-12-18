@@ -6,6 +6,7 @@
 package fakellm
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 // Model is the only model the fake server advertises.
@@ -22,6 +24,7 @@ const Model = "fake-model"
 // Turn is one scripted model reply.
 type Turn struct {
 	Text      string
+	Reasoning string
 	ToolCalls []ToolCall
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
@@ -171,7 +174,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Stream {
-		writeStream(w, turn, req.StreamOptions != nil && req.StreamOptions.IncludeUsage)
+		writeStream(r.Context(), w, turn, req.StreamOptions != nil && req.StreamOptions.IncludeUsage)
 		return
 	}
 	writeCompletion(w, turn)
@@ -179,6 +182,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 func writeCompletion(w http.ResponseWriter, turn Turn) {
 	msg := map[string]any{"role": "assistant", "content": turn.Text}
+	if turn.Reasoning != "" {
+		msg["reasoning"] = turn.Reasoning
+	}
 	if len(turn.ToolCalls) > 0 {
 		calls := make([]map[string]any, len(turn.ToolCalls))
 		for i, c := range turn.ToolCalls {
@@ -201,7 +207,7 @@ func writeCompletion(w http.ResponseWriter, turn Turn) {
 
 // writeStream sends the turn as SSE chunks, splitting text and tool arguments
 // so caretz's delta accumulation is exercised.
-func writeStream(w http.ResponseWriter, turn Turn, includeUsage bool) {
+func writeStream(ctx context.Context, w http.ResponseWriter, turn Turn, includeUsage bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	flusher, _ := w.(http.Flusher)
@@ -222,6 +228,12 @@ func writeStream(w http.ResponseWriter, turn Turn, includeUsage bool) {
 	}
 
 	send(chunk(map[string]any{"role": "assistant"}, nil))
+	for _, part := range splitChunks(turn.Reasoning) {
+		if ctx.Err() != nil {
+			return
+		}
+		send(chunk(map[string]any{"reasoning": part}, nil))
+	}
 	for _, part := range splitChunks(turn.Text) {
 		send(chunk(map[string]any{"content": part}, nil))
 	}
@@ -250,8 +262,15 @@ func splitChunks(s string) []string {
 	const size = 8
 	var parts []string
 	for len(s) > size {
-		parts = append(parts, s[:size])
-		s = s[size:]
+		end := size
+		for end > 0 && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		if end == 0 {
+			end = size
+		}
+		parts = append(parts, s[:end])
+		s = s[end:]
 	}
 	if s != "" {
 		parts = append(parts, s)
@@ -284,7 +303,8 @@ type Request struct {
 	StreamOptions *struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
-	Raw []byte `json:"-"`
+	ChatTemplateKwargs map[string]json.RawMessage `json:"chat_template_kwargs"`
+	Raw                []byte                     `json:"-"`
 }
 
 // Message is one chat message in a request.

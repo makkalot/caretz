@@ -478,6 +478,30 @@ func TestLoadLoopGuardMergesFieldsAcrossLayers(t *testing.T) {
 	}
 }
 
+func TestLoadRepetitionSettings(t *testing.T) {
+	tmp := t.TempDir()
+	homePath := filepath.Join(tmp, "home.json")
+	projectPath := filepath.Join(tmp, "project.json")
+	writeFile(t, homePath, `{
+		"profiles":{"general":{"loopGuard":{"repetition":{"mode":"on","reasoning":{"repeats":5,"characters":900}}}}},
+		"provider":{"local":{"options":{"baseURL":"http://localhost:8000/v1"},"models":{"q":{"model":"Qwen","thinkingOffSupported":false}}}}
+	}`)
+	writeFile(t, projectPath, `{"profiles":{"general":{"loopGuard":{"repetition":{"mode":"auto","reasoning":{"characters":750},"answer":{"repeats":7}}}}}}`)
+	cfg, err := Load(homePath, projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repetition := cfg.Operational().LoopGuard.Repetition
+	if !repetition.Enabled(true) || repetition.Enabled(false) || repetition.Reasoning.Repeats != 5 ||
+		repetition.Reasoning.Characters != 750 || repetition.Answer.Repeats != 7 {
+		t.Fatalf("repetition config = %+v", repetition)
+	}
+	model, ok, err := cfg.ResolveModelRef("local/q")
+	if err != nil || !ok || model.ThinkingOffSupported == nil || *model.ThinkingOffSupported {
+		t.Fatalf("thinking override = %v, found = %t, error = %v", model.ThinkingOffSupported, ok, err)
+	}
+}
+
 func TestModelRefsNamesRunningModel(t *testing.T) {
 	strata, other := "http://strata:8080/v1/", "http://other/v1"
 	cfg := Config{Provider: map[string]Provider{
@@ -502,6 +526,8 @@ func TestLoadRejectsInvalidLoopGuard(t *testing.T) {
 		`{"judge":{"fallback":{"reasoning":"low"}}}`: "loopGuard.judge.fallback.reasoning requires judge.fallback.model",
 		`{"models":["strata/[qwen"]}`:                "loopGuard.models",
 		`{"models":[""]}`:                            "loopGuard.models",
+		`{"repetition":{"mode":"shadow"}}`:           "loopGuard.repetition: mode",
+		`{"repetition":{"answer":{"repeats":1}}}`:    "loopGuard.repetition",
 	}
 	for guard, want := range tests {
 		homePath := filepath.Join(t.TempDir(), "home.json")

@@ -17,7 +17,20 @@ func (a *AgentSession) SessionStats() (*tasks.Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	return aggregateSessionStats(events), nil
+	stats := aggregateSessionStats(events)
+	audit, err := a.AuditEvents()
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range audit {
+		if e.EventType == LoopGuardRepetitionEvent {
+			var record repetitionRecord
+			if json.Unmarshal([]byte(e.Payload), &record) == nil && record.Usage != nil {
+				addUsageStats(stats, *record.Usage)
+			}
+		}
+	}
+	return stats, nil
 }
 
 func aggregateSessionStats(events []*types.Event) *tasks.Stats {
@@ -32,13 +45,10 @@ func addEventStats(stats *tasks.Stats, e *types.Event) {
 	switch e.EventType {
 	case eventing.LLMAgentMessageCreated, eventing.LLMAgentResponseCreated, eventing.LLMAgentSummaryResponseCreated:
 		var p eventing.LLMAgentResponse
-		if json.Unmarshal([]byte(e.Payload), &p) != nil || invalidUsage(p.Usage) {
+		if json.Unmarshal([]byte(e.Payload), &p) != nil {
 			return
 		}
-		stats.PromptTokens += p.Usage.PromptTokens
-		stats.CachedPromptTokens += p.Usage.CachedPromptTokens
-		stats.CompletionTokens += p.Usage.CompletionTokens
-		stats.TotalTokens += p.Usage.TotalTokens
+		addUsageStats(stats, p.Usage)
 	case eventing.LLMToolCallResultCreated:
 		var p eventing.LLMToolCallResult
 		if json.Unmarshal([]byte(e.Payload), &p) != nil || p.Tool.Name == updateTasksToolName || p.Tool.Name == listTasksToolName || p.Tool.Name == "" {
@@ -46,6 +56,16 @@ func addEventStats(stats *tasks.Stats, e *types.Event) {
 		}
 		stats.ToolCalls[p.Tool.Name]++
 	}
+}
+
+func addUsageStats(stats *tasks.Stats, usage llm.Usage) {
+	if invalidUsage(usage) {
+		return
+	}
+	stats.PromptTokens += usage.PromptTokens
+	stats.CachedPromptTokens += usage.CachedPromptTokens
+	stats.CompletionTokens += usage.CompletionTokens
+	stats.TotalTokens += usage.TotalTokens
 }
 
 func aggregateTaskStats(events []*types.Event, taskID string) *tasks.Stats {

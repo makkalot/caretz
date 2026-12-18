@@ -6,6 +6,50 @@ description: "Catch a turn that is looping or off track and point it elsewhere."
 
 # Loop Guard
 
+## Recover From a Repeating Reply
+
+Caretz cuts a reply early when the model gets stuck repeating its reasoning
+or answer. This runs automatically for [local models](local-models/_index.md),
+including when the tool-call judge is off.
+
+The first retry adds a temporary note at the end of the last request message.
+If the reply loops again, caretz retries with thinking disabled when the model
+supports it. By default, Chat Completions models whose API model ID contains
+`qwen` support this switch. Set `thinkingOffSupported` to `true` or `false` on
+the [provider model](config/_index.md) to override that default.
+
+Caretz ends the turn with reason `repetition_loop` if thinking cannot be
+disabled, the thinking-off retry loops, or the turn exhausts its three retries.
+Completed tool calls and edits are kept. The cut reply and recovery note stay
+out of conversation history. Each cut produces a `[loop-guard]` notice and a
+`LoopGuard.Repetition` audit event with the retry action and token usage.
+
+Use your profile to tune when a stream gets cut. The example shows the defaults.
+Set `mode` to `on` to guard hosted models too, or `off` to disable stream
+repetition recovery.
+
+```json
+{
+  "profiles": {
+    "general": {
+      "loopGuard": {
+        "repetition": {
+          "mode": "auto",
+          "reasoning": {"repeats": 4, "characters": 600},
+          "answer": {"repeats": 6, "characters": 2000}
+        }
+      }
+    }
+  }
+}
+```
+
+Reasoning also checks for near-identical paragraphs. Both detectors look at the
+last 16 KiB of their stream. Caretz also handles provider stop reasons that
+signal repetition. Tool arguments are excluded.
+
+## Recover From Repeated Tool Failures
+
 Stop paying for a turn that runs the same failing test, makes the same edit
 and fails again, or wanders off the task. The loop guard notices repeated
 failures, and checks in every 20 tool calls regardless, by asking a judge
@@ -80,8 +124,8 @@ caretz --loop-guard shadow --loop-guard-model anthropic/claude-opus-5-5 --loop-g
 setting. `--loop-guard-reasoning` on its own changes the configured judge's
 reasoning. The judge model and its [fallback](#keep-judging-when-the-judge-is-down)
 are checked at startup, so an unknown or blocked model fails right away. `CARETZ_LOOP_GUARD` and
-`--loop-guard` override the mode (`off`, `shadow` or `active`). The guard is
-off by default.
+`--loop-guard` override the tool-call judge mode (`off`, `shadow` or `active`).
+The judge is off by default.
 
 ## Keep Judging When the Judge Is Down
 

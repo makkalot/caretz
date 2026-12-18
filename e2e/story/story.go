@@ -125,14 +125,20 @@ func (s *Story) Then() *Then {
 // part carries the sentence the .feature file shows for it, so tool names and
 // JSON arguments stay out of the user story.
 type Part struct {
-	text string
-	call *fakellm.ToolCall
-	hang bool
+	text      string
+	reasoning string
+	call      *fakellm.ToolCall
+	hang      bool
 
 	speaker string  // "the assistant" unless As names an agent
 	verb    string  // what the speaker does: "runs:", "reads \"x\""
 	doc     *string // doc string shown under the sentence
 	source  string  // what a tool result came from, for Then().Saw
+}
+
+// RepeatsReasoning scripts a loop without printing every repetition in the feature.
+func RepeatsReasoning(text string, count int) Part {
+	return Part{reasoning: strings.Repeat(text, count), verb: fmt.Sprintf("repeats %q %d times in its reasoning", text, count)}
 }
 
 // Replies is reply text.
@@ -267,6 +273,7 @@ func (g *Given) Model(parts ...Part) *Given {
 		}
 		if p.call == nil {
 			turn.Text += p.text
+			turn.Reasoning += p.reasoning
 			continue
 		}
 		call := *p.call
@@ -706,6 +713,18 @@ func (th *Then) Stdout(m Matcher) *Then {
 func (th *Then) Stderr(m Matcher) *Then {
 	th.s.t.Helper()
 	th.assert("caretz's error output", th.s.Res.Stderr, m)
+	return th
+}
+
+// ContextHistory checks the persisted prompt-mode conversation.
+func (th *Then) ContextHistory(m Matcher) *Then {
+	th.s.t.Helper()
+	path := filepath.Join(th.s.Env.ConfigRoot, "sessions", "cli", th.s.lastSession(), "context.jsonpl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		th.s.t.Fatalf("read session context: %v", err)
+	}
+	th.assert("the session history", string(data), m)
 	return th
 }
 

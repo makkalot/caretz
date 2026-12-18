@@ -11,19 +11,33 @@ import (
 	"github.com/makkalot/caretz/lib/types"
 )
 
-// PromptOutput is the quiet one-shot (-p) output: it writes each final
-// assistant response to w as raw text and nothing else, so the result can be
-// piped into other tools. Activity rendering is CLIOutput's job, used with -v.
+// PromptOutput keeps final responses on stdout and loop-guard notices on stderr.
 type PromptOutput struct {
-	w io.Writer
+	stdout io.Writer
+	stderr io.Writer
 }
 
-func NewPromptOutput(w io.Writer) *PromptOutput {
-	return &PromptOutput{w: w}
+func NewPromptOutput(stdout, stderr io.Writer) *PromptOutput {
+	return &PromptOutput{stdout: stdout, stderr: stderr}
 }
 
 func (o *PromptOutput) RegisterHandlers(agentSession *agent.AgentSession) error {
-	return agentSession.OnContextEvent(eventing.LLMAgentResponseCreated, o.HandleLLMAgentResponseCreated)
+	if err := agentSession.OnContextEvent(eventing.LLMAgentResponseCreated, o.HandleLLMAgentResponseCreated); err != nil {
+		return err
+	}
+	return agentSession.OnAuditEvent(eventing.StatusUpdated, o.handleStatusUpdated)
+}
+
+func (o *PromptOutput) handleStatusUpdated(e *types.Event) error {
+	var payload eventing.Status
+	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
+		return err
+	}
+	if payload.Source != "loop-guard" {
+		return nil
+	}
+	_, err := fmt.Fprintf(o.stderr, "[%s] %s\n", payload.Source, payload.Message)
+	return err
 }
 
 func (o *PromptOutput) HandleLLMAgentResponseCreated(e *types.Event) error {
@@ -35,6 +49,6 @@ func (o *PromptOutput) HandleLLMAgentResponseCreated(e *types.Event) error {
 	if strings.TrimSpace(content) == "" {
 		return nil
 	}
-	_, err := fmt.Fprintln(o.w, content)
+	_, err := fmt.Fprintln(o.stdout, content)
 	return err
 }

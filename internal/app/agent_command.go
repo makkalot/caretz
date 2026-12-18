@@ -337,18 +337,20 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		WorkspaceDir:      workspaceDir,
 		PermissionTimeout: rt.PermissionTimeout,
 		Model: &caretz.ModelOptions{
-			APIKey:           runtimeConfig.APIKey,
-			BaseURL:          runtimeConfig.BaseURL,
-			Model:            runtimeConfig.Model,
-			Protocol:         runtimeConfig.Protocol,
-			ReasoningEffort:  runtimeConfig.ReasoningEffort,
-			Params:           runtimeConfig.Params,
-			ContextWindow:    runtimeConfig.ContextWindow,
-			ReservedTokens:   runtimeConfig.ReservedTokens,
-			KeepRecentTokens: runtimeConfig.KeepRecentTokens,
-			SummaryTokens:    runtimeConfig.SummaryTokens,
-			Timeout:          runtimeConfig.LLMTimeout,
-			MaxAttempts:      runtimeConfig.LLMMaxAttempts,
+			APIKey:               runtimeConfig.APIKey,
+			BaseURL:              runtimeConfig.BaseURL,
+			Model:                runtimeConfig.Model,
+			Protocol:             runtimeConfig.Protocol,
+			ReasoningEffort:      runtimeConfig.ReasoningEffort,
+			Params:               runtimeConfig.Params,
+			LocalModel:           fileConfig.IsLocalModel(runtimeConfig.ActiveModelRef, runtimeConfig.BaseURL),
+			ThinkingOffSupported: runtimeConfig.ThinkingOffSupported,
+			ContextWindow:        runtimeConfig.ContextWindow,
+			ReservedTokens:       runtimeConfig.ReservedTokens,
+			KeepRecentTokens:     runtimeConfig.KeepRecentTokens,
+			SummaryTokens:        runtimeConfig.SummaryTokens,
+			Timeout:              runtimeConfig.LLMTimeout,
+			MaxAttempts:          runtimeConfig.LLMMaxAttempts,
 		},
 	})
 	if err != nil {
@@ -433,6 +435,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			MaxAttempts:           runtimeConfig.LLMMaxAttempts,
 			ReasoningEffort:       settings.ReasoningEffort,
 			Params:                settings.Params,
+			LocalModel:            fileConfig.IsLocalModel(ref, settings.BaseURL),
+			ThinkingOffSupported:  settings.ThinkingOffSupported,
 			Protocol:              settings.Protocol,
 			Logf:                  logger.Info,
 		})
@@ -570,15 +574,15 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		}
 	}()
 
-	// One-shot mode prints only the answer, like other harnesses' -p; -v adds
-	// the interactive activity rendering on stderr alongside the logs.
+	// One-shot mode keeps the answer on stdout. Loop-guard notices use stderr,
+	// and -v adds interactive activity and logs.
 	if logger.Verbosity() > 0 {
 		cliOutput := output.NewCLIOutput(runtimeConfig.OutputMode)
 		cliOutput.SetMessageRenderers(opts.MessageRenderers)
 		if err := cliOutput.RegisterHandlers(session); err != nil {
 			panic(fmt.Sprintf("failed to register cli output handlers: %v", err))
 		}
-	} else if err := output.NewPromptOutput(stdout).RegisterHandlers(session); err != nil {
+	} else if err := output.NewPromptOutput(stdout, stderr).RegisterHandlers(session); err != nil {
 		panic(fmt.Sprintf("failed to register prompt output handlers: %v", err))
 	}
 

@@ -451,6 +451,7 @@ func (s *State) applyRetryRequested(data RetryData) {
 // applyEnded handles every event that ends or suspends a run.
 func (s *State) applyEnded(eventType string, data EndedData, at time.Time) {
 	s.stopClock(at)
+	s.TokensUsed += data.Tokens
 	s.ExitReason = Compact(data.Reason, 500)
 	switch eventType {
 	case EventCompleted:

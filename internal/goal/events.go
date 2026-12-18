@@ -171,6 +171,7 @@ type RetryData struct {
 
 type EndedData struct {
 	Reason string `json:"reason"`
+	Tokens int64  `json:"tokens,omitempty"`
 }
 
 // Event types. They live in lib/eventing so the session log recognizes them.

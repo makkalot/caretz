@@ -36,6 +36,15 @@ type PlanRequest struct {
 	Mode   EvidenceMode
 }
 
+// RoleUsageError carries tokens spent by a role that could not return a result.
+type RoleUsageError struct {
+	Err    error
+	Tokens int64
+}
+
+func (e *RoleUsageError) Error() string { return e.Err.Error() }
+func (e *RoleUsageError) Unwrap() error { return e.Err }
+
 // Roles are the model calls of a goal. Each gets the state it may read. The
 // planner explores the workspace itself. Verification runs on the verifier
 // model: the reviewer reads the change with read-only tools, the prover tries
@@ -313,7 +322,7 @@ func (e *Engine) start(ctx context.Context, in Start) (State, error) {
 	if err != nil {
 		var recordErr recordError
 		if !errors.As(err, &recordErr) {
-			_, _ = e.end(EventInterrupted, err.Error())
+			_, _ = e.endRoleFailure(EventInterrupted, err)
 		}
 		return e.state, err
 	}
@@ -449,7 +458,7 @@ func (e *Engine) run(ctx context.Context) (State, error) {
 			if ctx.Err() != nil {
 				return e.end(EventInterrupted, ctx.Err().Error())
 			}
-			return e.end(EventStalled, err.Error())
+			return e.endRoleFailure(EventStalled, err)
 		}
 	}
 }
@@ -994,6 +1003,16 @@ func blockedTails(blocked []Failure) string {
 // end records a terminal event.
 func (e *Engine) end(eventType, reason string) (State, error) {
 	err := e.emit(eventType, reason, "", EndedData{Reason: reason})
+	return e.state, err
+}
+
+func (e *Engine) endRoleFailure(eventType string, failure error) (State, error) {
+	reason := failure.Error()
+	var usage *RoleUsageError
+	if !errors.As(failure, &usage) {
+		return e.end(eventType, reason)
+	}
+	err := e.emit(eventType, reason, "", EndedData{Reason: reason, Tokens: usage.Tokens})
 	return e.state, err
 }
 

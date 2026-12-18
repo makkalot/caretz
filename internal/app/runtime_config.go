@@ -103,6 +103,8 @@ type runtimeSettings struct {
 	Protocol        string
 	ActiveModelRef  string
 	ReasoningEffort string
+
+	ThinkingOffSupported *bool
 	// Params are the configured model's extra request fields. They belong
 	// to ActiveModelRef, so a raw --model or OPENAI_API_MODEL clears them.
 	Params           map[string]json.RawMessage
@@ -302,6 +304,8 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 		}
 	}
 	provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
+		LocalModel:            r.fileConfig.IsLocalModel(ref, settings.BaseURL),
+		ThinkingOffSupported:  settings.ThinkingOffSupported,
 		RequestTimeout:        r.llmTimeout,
 		DisableRequestTimeout: r.llmTimeout == 0,
 		MaxAttempts:           r.llmMaxAttempts,
@@ -1106,7 +1110,7 @@ func resolveLoopGuard(profile config.LoopGuard, flags loopGuardFlags, getenv fun
 	if err != nil {
 		return loopguard.Config{}, err
 	}
-	cfg := loopguard.Config{Mode: mode, JudgeTimeout: profile.JudgeTimeout.Duration}
+	cfg := loopguard.Config{Mode: mode, JudgeTimeout: profile.JudgeTimeout.Duration, Repetition: profile.Repetition}
 	if profile.RepeatThreshold != nil {
 		cfg.RepeatThreshold = *profile.RepeatThreshold
 	}
@@ -1168,6 +1172,8 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 		SummaryTokens:    resolvedConfig.SummaryTokens,
 		LLMTimeout:       llm.DefaultRequestTimeout,
 		LLMMaxAttempts:   llm.DefaultMaxAttempts,
+
+		ThinkingOffSupported: resolvedConfig.ThinkingOffSupported,
 	}
 	profile := fileConfig.Operational()
 	outputValue := profile.Output.Mode
@@ -1213,6 +1219,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 		settings.Protocol = ""
 		settings.ActiveModelRef = ""
 		settings.Params = nil
+		settings.ThinkingOffSupported = nil
 	}
 	if envReasoningEffort := getenv("OPENAI_REASONING"); envReasoningEffort != "" {
 		settings.ReasoningEffort = strings.TrimSpace(envReasoningEffort)
@@ -1254,12 +1261,14 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 				settings.Protocol = ""
 				settings.ActiveModelRef = ""
 				settings.Params = nil
+				settings.ThinkingOffSupported = nil
 			}
 		} else {
 			settings.Model = flags.Model
 			settings.Protocol = ""
 			settings.ActiveModelRef = ""
 			settings.Params = nil
+			settings.ThinkingOffSupported = nil
 		}
 	}
 	if flags.BaseURL != "" {
@@ -1344,6 +1353,7 @@ func overlayResolvedModelConfig(settings *runtimeSettings, resolved config.Resol
 	}
 	settings.Protocol = resolved.Protocol
 	settings.Params = resolved.Params
+	settings.ThinkingOffSupported = resolved.ThinkingOffSupported
 	if resolved.ReasoningEffort != "" {
 		settings.ReasoningEffort = resolved.ReasoningEffort
 	}
@@ -1383,6 +1393,8 @@ func runtimeSettingsForModelSwitch(resolved config.Resolved) (runtimeSettings, e
 		ReservedTokens:   resolved.ReservedTokens,
 		KeepRecentTokens: resolved.KeepRecentTokens,
 		SummaryTokens:    resolved.SummaryTokens,
+
+		ThinkingOffSupported: resolved.ThinkingOffSupported,
 	}
 	if settings.APIKey == "" {
 		settings.APIKey = "noset"
