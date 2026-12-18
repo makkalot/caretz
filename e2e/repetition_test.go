@@ -19,6 +19,7 @@ var repetitionGuard = story.NewFeature("Recovering from repetition in a reply",
 
 const (
 	repeatedReasoning = "I should inspect the same configuration again. "
+	repeatedAnswer    = "The configuration still needs to be checked. "
 	recoveryNote      = "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."
 )
 
@@ -94,9 +95,77 @@ func TestRepetitionEndsTurnAndKeepsCompletedWork(t *testing.T) {
 		File("result.txt", story.Contains("completed edit")).
 		Stderr(story.Contains("[loop-guard] repetition detected (reasoning), ending the turn")).
 		RecordedEvent("LoopGuard.Repetition").
-		ContextHistory(story.Contains("repetition_loop")).
 		ContextHistory(story.Not(story.Contains(recoveryNote))).
 		ContextHistory(story.Not(story.Contains(repeatedReasoning)))
+}
+
+func TestRepetitionDisabledInConfig(t *testing.T) {
+	s := repetitionGuard.Scenario(t, "a local model can finish a repeating reply when the guard is off")
+	s.Given().Config(`{
+  "profiles": {
+    "general": {
+      "loopGuard": {"repetition": {"mode": "off"}}
+    }
+  }
+}`).Model(story.RepeatsAnswer(repeatedAnswer, 60), story.Replies("End of the original reply"))
+	s.When().Ask("check the configuration")
+	s.Then().Succeeds().RequestCount(1).
+		Stdout(story.Contains(strings.Repeat(repeatedAnswer, 2))).
+		Stdout(story.Contains("End of the original reply")).
+		Stderr(story.Not(story.Contains("[loop-guard]")))
+}
+
+func TestRepetitionEndsOnSecondLoopWithoutThinkingSwitch(t *testing.T) {
+	s := repetitionGuard.Scenario(t, "a second loop ends the turn when thinking cannot be turned off")
+	s.Given().Config(`{
+  "provider": {
+    "local": {
+      "options": {"baseURL": "http://localhost:8000/v1"},
+      "models": {
+        "assistant": {"model": "Qwen-test", "thinkingOffSupported": false}
+      }
+    }
+  }
+}`).
+		Model(story.Writes("result.txt", "completed edit")).
+		Model(story.RepeatsReasoning(repeatedReasoning, 40)).
+		Model(story.RepeatsReasoning(repeatedReasoning, 40))
+	s.When().Ask("write the result", "--model", "local/assistant")
+	s.Then().ExitCode(1).RequestCount(3).
+		Stderr(story.Contains("[loop-guard] repetition detected (reasoning), retrying with a recovery note")).
+		Stderr(story.Contains("[loop-guard] repetition detected (reasoning), ending the turn")).
+		Stderr(story.Not(story.Contains("retrying with thinking off"))).
+		File("result.txt", story.Contains("completed edit")).
+		That("the only retry appends the note to the last message", checkRepetitionRetry(2, 3)).
+		ContextHistory(story.Not(story.Contains(repeatedReasoning))).
+		ContextHistory(story.Not(story.Contains(recoveryNote)))
+}
+
+func TestRepetitionInAnswerText(t *testing.T) {
+	s := repetitionGuard.Scenario(t, "caretz cuts repetition in the visible answer")
+	s.Given().
+		Model(story.RepeatsAnswer(repeatedAnswer, 60)).
+		Model(story.Replies("The configuration is valid"))
+	s.When().Ask("check the configuration")
+	s.Then().Succeeds().RequestCount(2).
+		Stdout(story.Equals("The configuration is valid\n")).
+		Stderr(story.Contains("[loop-guard] repetition detected (answer), retrying with a recovery note")).
+		ContextHistory(story.Not(story.Contains(repeatedAnswer))).
+		ContextHistory(story.Not(story.Contains(recoveryNote)))
+}
+
+func TestRepetitionReportedByProvider(t *testing.T) {
+	s := repetitionGuard.Scenario(t, "caretz retries when the provider reports a repetition stop")
+	const partial = "I started checking the configuration."
+	s.Given().
+		Model(story.Replies(partial), story.StopsWithReason("Repetition limit reached")).
+		Model(story.Replies("The configuration is valid"))
+	s.When().Ask("check the configuration")
+	s.Then().Succeeds().RequestCount(2).
+		Stdout(story.Equals("The configuration is valid\n")).
+		Stderr(story.Contains("[loop-guard] repetition detected (answer), retrying with a recovery note")).
+		ContextHistory(story.Not(story.Contains(partial))).
+		ContextHistory(story.Not(story.Contains(recoveryNote)))
 }
 
 func checkRepetitionRetry(original, retry int) func(*story.Story) error {

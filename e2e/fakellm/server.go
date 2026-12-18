@@ -23,9 +23,10 @@ const Model = "fake-model"
 
 // Turn is one scripted model reply.
 type Turn struct {
-	Text      string
-	Reasoning string
-	ToolCalls []ToolCall
+	Text       string
+	Reasoning  string
+	StopReason string
+	ToolCalls  []ToolCall
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
 	Hang bool
@@ -196,11 +197,15 @@ func writeCompletion(w http.ResponseWriter, turn Turn) {
 		}
 		msg["tool_calls"] = calls
 	}
+	choice := map[string]any{"index": 0, "message": msg, "finish_reason": finishReason(turn)}
+	if turn.StopReason != "" {
+		choice["stop_reason"] = turn.StopReason
+	}
 	writeJSON(w, map[string]any{
 		"id":      "chatcmpl-fake",
 		"object":  "chat.completion",
 		"model":   Model,
-		"choices": []map[string]any{{"index": 0, "message": msg, "finish_reason": finishReason(turn)}},
+		"choices": []map[string]any{choice},
 		"usage":   fakeUsage(),
 	})
 }
@@ -219,11 +224,15 @@ func writeStream(ctx context.Context, w http.ResponseWriter, turn Turn, includeU
 		}
 	}
 	chunk := func(delta map[string]any, finish any) map[string]any {
+		choice := map[string]any{"index": 0, "delta": delta, "finish_reason": finish}
+		if finish != nil && turn.StopReason != "" {
+			choice["stop_reason"] = turn.StopReason
+		}
 		return map[string]any{
 			"id":      "chatcmpl-fake",
 			"object":  "chat.completion.chunk",
 			"model":   Model,
-			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}},
+			"choices": []map[string]any{choice},
 		}
 	}
 

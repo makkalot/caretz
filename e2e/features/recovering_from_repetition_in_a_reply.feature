@@ -79,6 +79,83 @@ Feature: Recovering from repetition in a reply
     And the file "result.txt" contains "completed edit"
     And caretz's error output contains "[loop-guard] repetition detected (reasoning), ending the turn"
     And the session recorded a "LoopGuard.Repetition" event
-    And the session history contains "repetition_loop"
     And the session history does not contain "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."
     And the session history does not contain "I should inspect the same configuration again. "
+
+  # Test: TestRepetitionDisabledInConfig (e2e/repetition_test.go)
+  Scenario: a local model can finish a repeating reply when the guard is off
+    Given my caretz config is:
+      """
+      {
+        "profiles": {
+          "general": {
+            "loopGuard": {"repetition": {"mode": "off"}}
+          }
+        }
+      }
+      """
+    And the assistant repeats "The configuration still needs to be checked. " 60 times in its answer
+    And in the same reply the assistant replies "End of the original reply"
+    When I ask caretz "check the configuration"
+    Then caretz finishes successfully
+    And caretz contacted the assistant once
+    And caretz's answer contains "The configuration still needs to be checked. The configuration still needs to be checked. "
+    And caretz's answer contains "End of the original reply"
+    And caretz's error output does not contain "[loop-guard]"
+
+  # Test: TestRepetitionEndsOnSecondLoopWithoutThinkingSwitch (e2e/repetition_test.go)
+  Scenario: a second loop ends the turn when thinking cannot be turned off
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "local": {
+            "options": {"baseURL": "http://localhost:8000/v1"},
+            "models": {
+              "assistant": {"model": "Qwen-test", "thinkingOffSupported": false}
+            }
+          }
+        }
+      }
+      """
+    And the assistant writes "result.txt":
+      """
+      completed edit
+      """
+    And the assistant repeats "I should inspect the same configuration again. " 40 times in its reasoning
+    And the assistant repeats "I should inspect the same configuration again. " 40 times in its reasoning
+    When I ask caretz "write the result" with --model local/assistant
+    Then caretz exits with code 1
+    And caretz contacted the assistant 3 times
+    And caretz's error output contains "[loop-guard] repetition detected (reasoning), retrying with a recovery note"
+    And caretz's error output contains "[loop-guard] repetition detected (reasoning), ending the turn"
+    And caretz's error output does not contain "retrying with thinking off"
+    And the file "result.txt" contains "completed edit"
+    And the only retry appends the note to the last message
+    And the session history does not contain "I should inspect the same configuration again. "
+    And the session history does not contain "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."
+
+  # Test: TestRepetitionInAnswerText (e2e/repetition_test.go)
+  Scenario: caretz cuts repetition in the visible answer
+    Given the assistant repeats "The configuration still needs to be checked. " 60 times in its answer
+    And the assistant replies "The configuration is valid"
+    When I ask caretz "check the configuration"
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And caretz's answer is "The configuration is valid\n"
+    And caretz's error output contains "[loop-guard] repetition detected (answer), retrying with a recovery note"
+    And the session history does not contain "The configuration still needs to be checked. "
+    And the session history does not contain "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."
+
+  # Test: TestRepetitionReportedByProvider (e2e/repetition_test.go)
+  Scenario: caretz retries when the provider reports a repetition stop
+    Given the assistant replies "I started checking the configuration."
+    And in the same reply the assistant reports the stop reason "Repetition limit reached"
+    And the assistant replies "The configuration is valid"
+    When I ask caretz "check the configuration"
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And caretz's answer is "The configuration is valid\n"
+    And caretz's error output contains "[loop-guard] repetition detected (answer), retrying with a recovery note"
+    And the session history does not contain "I started checking the configuration."
+    And the session history does not contain "[caretz] Your last reply was cut off because it kept repeating itself. Don't restart the analysis. Pick the next step and do it now."

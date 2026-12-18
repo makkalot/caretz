@@ -125,10 +125,11 @@ func (s *Story) Then() *Then {
 // part carries the sentence the .feature file shows for it, so tool names and
 // JSON arguments stay out of the user story.
 type Part struct {
-	text      string
-	reasoning string
-	call      *fakellm.ToolCall
-	hang      bool
+	text       string
+	reasoning  string
+	stopReason string
+	call       *fakellm.ToolCall
+	hang       bool
 
 	speaker string  // "the assistant" unless As names an agent
 	verb    string  // what the speaker does: "runs:", "reads \"x\""
@@ -139,6 +140,16 @@ type Part struct {
 // RepeatsReasoning scripts a loop without printing every repetition in the feature.
 func RepeatsReasoning(text string, count int) Part {
 	return Part{reasoning: strings.Repeat(text, count), verb: fmt.Sprintf("repeats %q %d times in its reasoning", text, count)}
+}
+
+// RepeatsAnswer scripts a loop in the visible answer.
+func RepeatsAnswer(text string, count int) Part {
+	return Part{text: strings.Repeat(text, count), verb: fmt.Sprintf("repeats %q %d times in its answer", text, count)}
+}
+
+// StopsWithReason scripts the provider's stop reason for the reply.
+func StopsWithReason(reason string) Part {
+	return Part{stopReason: reason, verb: fmt.Sprintf("reports the stop reason %q", reason)}
 }
 
 // Replies is reply text.
@@ -274,6 +285,9 @@ func (g *Given) Model(parts ...Part) *Given {
 		if p.call == nil {
 			turn.Text += p.text
 			turn.Reasoning += p.reasoning
+			if p.stopReason != "" {
+				turn.StopReason = p.stopReason
+			}
 			continue
 		}
 		call := *p.call
