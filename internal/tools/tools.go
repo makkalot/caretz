@@ -25,7 +25,7 @@ const (
 	DiffContextLines   = 4
 	DefaultGrepLimit   = 100
 	MaxGrepLineChars   = 500
-	MaxToolOutputBytes = 50 * 1024
+	MaxToolOutputBytes = 20 * 1024
 	DefaultFindLimit   = 1000
 	DefaultLsLimit     = 500
 )
@@ -183,10 +183,51 @@ type Tool struct {
 	Definition     llm.ToolDefinition
 	Handler        ToolHandler
 	ValidateConfig ToolConfigValidator
+	// OutputLimit sets the preview size before the full result goes to a file.
+	// Zero uses the default, positive values can lower it, and -1 lets the tool page its own output.
+	OutputLimit int
 	// Deferred keeps a session tool's definition out of every request: the
 	// model calls it through SessionTool once a <caretz-tools> notice in the
 	// conversation describes it.
 	Deferred bool
+}
+
+// ResultOutputLimit returns the model preview limit for a tool call.
+func (r *Registry) ResultOutputLimit(call llm.ToolCall) int {
+	var limit int
+	if r != nil {
+		tool := r.customTools[call.Name]
+		if session, ok := r.sessionTools[call.Name]; ok {
+			tool = session
+		} else if call.Name == SessionToolName {
+			var input sessionToolInput
+			if parseToolArgs(call, &input) == nil {
+				if deferred, ok := r.sessionTools[strings.TrimSpace(input.Name)]; ok && deferred.Deferred {
+					tool = deferred
+				}
+			}
+		}
+		if tool.Handler != nil {
+			limit = tool.OutputLimit
+		} else {
+			switch call.Name {
+			case "Read":
+				limit = -1
+			case "WebFetch":
+				var args WebFetchToolArguments
+				if parseToolArgs(call, &args) == nil && args.MaxBytes > 0 {
+					limit = args.MaxBytes
+				}
+			}
+		}
+	}
+	if limit == -1 {
+		return -1
+	}
+	if limit <= 0 {
+		return MaxToolOutputBytes
+	}
+	return min(limit, MaxToolOutputBytes)
 }
 
 func (r *Registry) WithWorkspaceDir(dir string) *Registry {
@@ -446,17 +487,11 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 		}
 		if tool, ok := r.sessionTools[toolCall.Name]; ok {
 			content, err := tool.Handler(ctx, toolCall)
-			if err != nil {
-				return llm.Message{}, err
-			}
-			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, nil
+			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, err
 		}
 		if tool, ok := r.customTools[toolCall.Name]; ok {
 			content, err := tool.Handler(ctx, toolCall)
-			if err != nil {
-				return llm.Message{}, err
-			}
-			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, nil
+			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, err
 		}
 	}
 	switch toolCall.Name {
@@ -781,7 +816,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 	return []llm.ToolDefinition{
 		{
 			Name:        "Read",
-			Description: "Read file contents. Output is truncated to 200 lines or 20KB (whichever is hit first). Use offset/limit for large files. Truncation notices include the exact offset to use for continuation.",
+			Description: "Read file contents in pages of up to 200 lines by default, with a 20 KiB text budget. Follow the offset in the result to continue. Oversized lines show their start and a Bash command to read the rest.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -875,7 +910,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 		},
 		{
 			Name:        "Bash",
-			Description: "Execute a shell command in a sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Output: last 30KB. Reads: current working directory, --read-root, and --writable-root. Writes: current working directory and --writable-root. Network: denied by default; --network-allow permits HTTP/HTTPS hosts, and tcp://HOST:PORT permits SOCKS5 TCP through $CARETZ_SOCKS_PROXY. Git-over-SSH is routed through the proxy automatically. Direct SSH is blocked, so run plain ssh as ssh -o \"ProxyCommand=$CARETZ_SSH_PROXY_COMMAND\"; if SSH reports Operation not permitted, retry that way so the user can approve the destination. --unrestricted-network allows direct network access.",
+			Description: "Execute a shell command in a sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Long results are saved to a file and shown as a preview. Reads: current working directory, --read-root, and --writable-root. Writes: current working directory and --writable-root. Network: denied by default; --network-allow permits HTTP/HTTPS hosts, and tcp://HOST:PORT permits SOCKS5 TCP through $CARETZ_SOCKS_PROXY. Git-over-SSH is routed through the proxy automatically. Direct SSH is blocked, so run plain ssh as ssh -o \"ProxyCommand=$CARETZ_SSH_PROXY_COMMAND\"; if SSH reports Operation not permitted, retry that way so the user can approve the destination. --unrestricted-network allows direct network access.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -893,7 +928,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 		},
 		{
 			Name:        "Grep",
-			Description: "Search file contents for a pattern using ripgrep when available, with grep fallback. Ripgrep respects .gitignore; grep fallback may not. Output is truncated to first 100 matches and 50KB. Each matched line is truncated to 500 chars.",
+			Description: "Search file contents using ripgrep when available, with grep fallback. Ripgrep respects .gitignore. Defaults to 100 matches per file and shows up to 500 characters per matched line.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -1090,7 +1125,7 @@ func (r *Registry) ToolDefinitions() []llm.ToolDefinition {
 			continue
 		}
 		if r != nil && r.SandboxDisabled && def.Name == "Bash" {
-			def.Description = "Execute a shell command without CARETZ's internal sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Output: last 30KB. Commands run in the current workspace with the process permissions available inside this environment."
+			def.Description = "Execute a shell command without CARETZ's internal sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Long results are saved to a file and shown as a preview. Commands run in the current workspace with the process permissions available inside this environment."
 		}
 		if def.Name == "Bash" && (r == nil || !r.SandboxDisabled) {
 			def.Description += sandboxTemporaryDirectoryGuidance(runtime.GOOS, r != nil && r.SessionExec)

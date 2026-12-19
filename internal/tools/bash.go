@@ -91,7 +91,7 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 
 	if err != nil {
 		if ctx.Err() != nil {
-			return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: TruncateBashOutput(stdout+stderr+"\n[Command interrupted; output may be incomplete.]", MaxBashOutputBytes)}, ctx.Err()
+			return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: stdout + stderr + "\n[Command interrupted; output may be incomplete.]"}, ctx.Err()
 		}
 		var blocked *sandbox.NetworkBlockedError
 		if errors.As(err, &blocked) {
@@ -100,10 +100,10 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 		var failed llm.Message
 		if stderr != "" {
 			r.logInfo("Bash tool sandbox error: %s", stderr)
-			failed = llm.Message{Role: llm.RoleTool, Content: TruncateBashOutput(stdout+"sandbox error: "+stderr, MaxBashOutputBytes), ToolCallID: bashTool.ID}
+			failed = llm.Message{Role: llm.RoleTool, Content: stdout + "sandbox error: " + stderr, ToolCallID: bashTool.ID}
 		} else {
 			r.logDebug("Bash tool error: %v", err)
-			failed = llm.Message{Role: llm.RoleTool, Content: TruncateBashOutput(stdout+fmt.Sprintf("error: %v", err), MaxBashOutputBytes), ToolCallID: bashTool.ID}
+			failed = llm.Message{Role: llm.RoleTool, Content: stdout + fmt.Sprintf("error: %v", err), ToolCallID: bashTool.ID}
 		}
 		if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, args.Background, failed, false); escalation != nil {
 			return llm.Message{}, escalation
@@ -112,7 +112,7 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 	}
 
 	r.logDebug("Bash tool completed: %d bytes output", len(stdout))
-	result := llm.Message{Role: llm.RoleTool, Content: TruncateBashOutput(stdout, MaxBashOutputBytes), ToolCallID: bashTool.ID}
+	result := llm.Message{Role: llm.RoleTool, Content: stdout, ToolCallID: bashTool.ID}
 	if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, args.Background, result, true); escalation != nil {
 		return llm.Message{}, escalation
 	}
@@ -196,7 +196,7 @@ func networkBlocked(toolCallID, command, stdout, stderr string, blocked *sandbox
 		content += "\n"
 	}
 	content += fmt.Sprintf("[sandbox blocked network access to %s]", blocked.Target)
-	result := llm.Message{Role: llm.RoleTool, ToolCallID: toolCallID, Content: TruncateBashOutput(content, MaxBashOutputBytes)}
+	result := llm.Message{Role: llm.RoleTool, ToolCallID: toolCallID, Content: content}
 	return &PermissionError{Capability: PermissionNetwork, Target: blocked.Target, Reason: "sandbox network policy blocked destination", Command: command, MayHaveRun: true, Fallback: &result}
 }
 
@@ -218,7 +218,7 @@ func (r *Registry) runUnsandboxedBash(ctx context.Context, bashTool llm.ToolCall
 	r.logInfo("Bash tool running outside the sandbox %s: %s", where, command)
 	stdout, stderr, err := run(ctx, cwd, command, sandbox.RunOptions{TimeoutSeconds: timeoutSeconds, Env: env})
 	if err != nil && ctx.Err() != nil {
-		return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: TruncateBashOutput(stdout+stderr+"\n[Command interrupted; output may be incomplete.]", MaxBashOutputBytes)}, ctx.Err()
+		return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: stdout + stderr + "\n[Command interrupted; output may be incomplete.]"}, ctx.Err()
 	}
 	content := stdout
 	if err != nil {
@@ -230,7 +230,6 @@ func (r *Registry) runUnsandboxedBash(ctx context.Context, bashTool llm.ToolCall
 	if content == "" {
 		content = "(no output)"
 	}
-	content = TruncateBashOutput(content, MaxBashOutputBytes)
 	return llm.Message{Role: llm.RoleTool, Content: unsandboxedResultNote + content, ToolCallID: bashTool.ID}, nil
 }
 

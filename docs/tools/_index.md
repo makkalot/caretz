@@ -46,6 +46,19 @@ Tool names are case-insensitive in `--tools` and `--disable-tool`. To keep the
 same set every time, put `tools` or `disabledTools` in a
 [profile](../profiles/custom-profiles.md).
 
+## Open Long Tool Results
+
+When a tool returns more than 20 KiB, Caretz shows the start and end with the
+full path of the saved result. Ask Caretz to search that file with `Grep` or
+page through it with `Read`. For an oversized line, `Read` shows its start and
+gives a Bash command for the rest.
+
+Results live under `.caretz/tool-output/<session>/` in the workspace. The
+directory is ignored by Git and read-only inside the sandbox. Caretz saves
+up to 10 MiB per file, notes incomplete captures, and removes the oldest
+files when a session exceeds 50 MiB. On session start it clears files older
+than seven days. With `--incognito`, the preview appears without a saved file.
+
 ## Add Your Own
 
 - [Add tools to the CLI](custom-cli.md): ship your own `caretz` binary with

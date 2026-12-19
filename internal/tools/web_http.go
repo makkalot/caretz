@@ -14,7 +14,10 @@ import (
 	"golang.org/x/net/html"
 )
 
-func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, maxBytes int) (string, error) {
+const maxToolHTTPBody = 1024 * 1024
+const HTTPOutputLimitNotice = "[HTTP output incomplete: 1 MiB capture limit]"
+
+func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -54,15 +57,20 @@ func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, maxBytes 
 		return "", fmt.Errorf("unsupported content type: %s", contentType)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxToolHTTPBody+1))
 	if err != nil {
 		return "", fmt.Errorf("read http response: %w", err)
 	}
-	text := string(data)
+	truncated := len(data) > maxToolHTTPBody
+	text := string(data[:min(len(data), maxToolHTTPBody)])
 	if strings.Contains(contentType, "html") || looksLikeHTML(text) {
 		text = htmlToText(text)
 	}
-	return strings.TrimSpace(text), nil
+	text = strings.TrimSpace(text)
+	if truncated {
+		text += "\n" + HTTPOutputLimitNotice
+	}
+	return text, nil
 }
 
 func parsePublicWebURL(rawURL string) (*url.URL, error) {

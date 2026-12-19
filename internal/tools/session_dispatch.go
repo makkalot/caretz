@@ -55,11 +55,13 @@ func (r *Registry) DeferredSessionTools(names ...string) []Tool {
 	return found
 }
 
+type sessionToolInput struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
 func (r *Registry) dispatchSessionTool(ctx context.Context, call llm.ToolCall) (llm.Message, error) {
-	var input struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
+	var input sessionToolInput
 	if err := json.Unmarshal([]byte(call.Arguments), &input); err != nil {
 		return llm.Message{}, fmt.Errorf("SessionTool arguments: %w", err)
 	}
@@ -84,8 +86,5 @@ func (r *Registry) dispatchSessionTool(ctx context.Context, call llm.ToolCall) (
 		arguments = quoted
 	}
 	content, err := tool.Handler(ctx, llm.ToolCall{ID: call.ID, Name: tool.Definition.Name, Arguments: arguments})
-	if err != nil {
-		return llm.Message{}, err
-	}
-	return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID}, nil
+	return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID}, err
 }

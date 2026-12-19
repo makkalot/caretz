@@ -370,6 +370,7 @@ type RecoveryPayload struct {
 	ToolCallID                         string   `json:"tool_call_id,omitempty"`
 	ToolName                           string   `json:"tool_name,omitempty"`
 	ToolArguments                      string   `json:"tool_arguments,omitempty"`
+	RawResultPath                      string   `json:"raw_result_path,omitempty"`
 }
 
 const (
@@ -387,6 +388,10 @@ func NewLLMToolCallRecoveryResult(originatorID, parentOriginatorID string, paren
 }
 
 func NewLLMToolCallRecoveryResultWithMessage(originatorID, parentOriginatorID string, parentOriginatorVersion uint64, recoveryID, reason string, tool llm.ToolCall, message string) *types.Event {
+	return NewLLMToolCallRecoveryResultWithOutput(originatorID, parentOriginatorID, parentOriginatorVersion, recoveryID, reason, tool, message, "")
+}
+
+func NewLLMToolCallRecoveryResultWithOutput(originatorID, parentOriginatorID string, parentOriginatorVersion uint64, recoveryID, reason string, tool llm.ToolCall, message, rawResultPath string) *types.Event {
 	payload := RecoveryPayload{
 		RecoveryID:                         recoveryID,
 		Synthetic:                          true,
@@ -399,6 +404,7 @@ func NewLLMToolCallRecoveryResultWithMessage(originatorID, parentOriginatorID st
 		ToolCallID:                         tool.ID,
 		ToolName:                           tool.Name,
 		ToolArguments:                      tool.Arguments,
+		RawResultPath:                      rawResultPath,
 	}
 	data, _ := json.Marshal(payload)
 	return types.NewEvent(types.NewOriginator(originatorID, 0), LLMToolCallRecoveryResultCreated, string(data))

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestFormatReadOutput(t *testing.T) {
@@ -140,6 +141,26 @@ func TestFormatReadOutput_ByteCap(t *testing.T) {
 		if offsetStr == "0" || offsetStr == "" {
 			t.Errorf("offset value should be > 0, got %q", offsetStr)
 		}
+	}
+}
+
+func TestFormatReadOutputPagesPastLongLines(t *testing.T) {
+	content := []byte("first\n" + strings.Repeat("é", 15000) + "\nlast")
+	first := FormatReadOutput(content, "big.txt", 1, 200)
+	if !strings.Contains(first, "offset=2") {
+		t.Fatal("first page did not advance to the oversized line")
+	}
+	long := FormatReadOutput(content, "big.txt", 2, 200)
+	for _, want := range []string{"2: éé", "Line 2 is 30000 bytes", "cut -c", "offset=3"} {
+		if !strings.Contains(long, want) {
+			t.Errorf("long line result is missing %q", want)
+		}
+	}
+	if !utf8.ValidString(long) {
+		t.Error("long line result split a UTF-8 rune")
+	}
+	if next := FormatReadOutput(content, "big.txt", 3, 200); !strings.Contains(next, "3: last") {
+		t.Fatalf("next page = %q", next)
 	}
 }
 
