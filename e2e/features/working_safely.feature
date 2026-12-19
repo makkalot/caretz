@@ -218,3 +218,25 @@ Feature: Working safely
     And caretz's answer contains "Here is my plan"
     And what the assistant saw from the command contains "draft"
     And the file "notes.txt" is "draft"
+
+  # Test: TestSandboxCannotModifySavedToolOutput (e2e/tool_output_test.go)
+  Scenario: caretz can read saved tool output but Bash cannot append to it or remove it
+    Given the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'
+      """
+    And the assistant runs:
+      """
+      set -- .caretz/tool-output/*/Bash-*.txt; test "$#" -eq 1 && test -f "$1" && { if printf 'changed\n' >> "$1"; then echo 'append allowed'; else echo 'append denied'; fi; if rm "$1"; then echo 'remove allowed'; else echo 'remove denied'; fi; }
+      """
+    And the assistant runs:
+      """
+      set -- .caretz/tool-output/*/Bash-*.txt; test "$#" -eq 1 && cmp -s "$1" <(awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }') && echo 'saved report unchanged'
+      """
+    And the assistant replies "The saved report is unchanged."
+    When I ask caretz "Check whether Bash can modify the saved report."
+    Then caretz finishes successfully
+    And the tool result for "report" in request 2 contains "Full output: "
+    And the tool result for "modify" in request 3 contains "append denied"
+    And the tool result for "modify" in request 3 contains "remove denied"
+    And the tool result for "compare" in request 4 contains "saved report unchanged"

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -246,7 +247,14 @@ func TestAgentToolOutputResultPaths(t *testing.T) {
 			if len(preview) > tools.MaxToolOutputBytes || !strings.Contains(preview, "Output too long") {
 				t.Fatal("missing bounded tool preview")
 			}
-			if branch != "interrupted" {
+			if branch == "interrupted" {
+				messages := session.GetContextMessages()
+				if !slices.ContainsFunc(messages, func(msg llm.Message) bool {
+					return msg.ToolCallID == call.ID && msg.Content == preview
+				}) {
+					t.Fatal("live interrupted result and history saw different previews")
+				}
+			} else {
 				messages := provider.requests[1].Messages
 				if messages[len(messages)-1].Content != preview {
 					t.Fatal("model and history saw different previews")
@@ -267,7 +275,8 @@ func TestAgentToolOutputResultPaths(t *testing.T) {
 			default:
 				assertSavedToolOutput(t, path, content)
 			}
-			if branch == "success" {
+			switch branch {
+			case "success", "error", "declined", "interrupted":
 				resumed, err := NewAgentSession("test", "output", params)
 				if err != nil {
 					t.Fatal(err)

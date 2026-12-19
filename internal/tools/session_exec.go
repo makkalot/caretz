@@ -58,7 +58,7 @@ func (r *Registry) runSessionBash(ctx context.Context, toolCall llm.ToolCall, cw
 	stdout, stderr, runErr := session.Run(ctx, cwd, command, opts)
 	if runErr != nil {
 		if ctx.Err() != nil {
-			return llm.Message{Role: llm.RoleTool, ToolCallID: toolCall.ID, Content: stdout + stderr + fmt.Sprintf("\n[Command interrupted; output may be incomplete.]\n%v", runErr)}, errors.Join(ctx.Err(), runErr)
+			return llm.Message{Role: llm.RoleTool, ToolCallID: toolCall.ID, Content: stdout + stderr + "\n" + CommandInterruptedNotice + "\n" + runErr.Error()}, errors.Join(ctx.Err(), runErr)
 		}
 		var blocked *sandbox.NetworkBlockedError
 		if errors.As(runErr, &blocked) {

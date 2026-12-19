@@ -64,7 +64,7 @@ func (a *AgentLoop) previewToolOutput(call llm.ToolCall, content string) (string
 		if strings.Contains(content, tools.HTTPOutputLimitNotice) {
 			saveNotice += "\nThe saved file is incomplete (HTTP 1 MiB capture limit)."
 		}
-		if strings.Contains(content, "[Command interrupted; output may be incomplete.]") {
+		if strings.Contains(content, tools.CommandInterruptedNotice) {
 			saveNotice += "\nThe command was interrupted and the saved output may be incomplete."
 		}
 	}
