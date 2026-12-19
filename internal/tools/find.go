@@ -44,7 +44,7 @@ func (r *Registry) handleFindToolCall(ctx context.Context, findTool llm.ToolCall
 	}
 	searchPath := cwd
 	if args.Path != "" {
-		searchPath = args.Path
+		searchPath = filepath.Clean(args.Path)
 		if !filepath.IsAbs(searchPath) {
 			searchPath = filepath.Join(cwd, searchPath)
 		}

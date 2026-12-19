@@ -31,6 +31,42 @@ Feature: Working safely
     Then caretz finishes successfully
     And what the assistant saw from the command does not contain "1234"
 
+  # Test: TestWorkspaceLinkCannotReadOutsideProject (e2e/sandbox_test.go)
+  Scenario: A link in my project does not let caretz read files outside it
+    Given a file "../private/notes.txt" containing:
+      """
+      private notes
+      """
+    And a folder "../private/inner"
+    And "sub" is a link to "../private/inner"
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"$WORKSPACE/sub/../notes.txt"}
+      """
+    And the assistant replies "There are no notes at that project path"
+    When I ask caretz "read the notes at that project path"
+    Then caretz finishes successfully
+    And what the assistant saw from the "Read" tool contains "file not found"
+    And what the assistant saw from the "Read" tool does not contain "private notes"
+
+  # Test: TestWorkspaceLinkCannotChangeOutsideProject (e2e/sandbox_test.go)
+  Scenario: A link in my project does not let caretz change files outside it
+    Given a file "../private/notes.txt" containing:
+      """
+      private notes
+      """
+    And a folder "../private/inner"
+    And "sub" is a link to "../private/inner"
+    And the assistant uses the "Write" tool with:
+      """
+      {"file_path":"$WORKSPACE/sub/../notes.txt","content":"project notes"}
+      """
+    And the assistant replies "I wrote the project notes"
+    When I ask caretz "write the notes at that project path"
+    Then caretz finishes successfully
+    And the file "notes.txt" is "project notes"
+    And the file "../private/notes.txt" is "private notes"
+
   # Test: TestSandboxWritableFolder (e2e/sandbox_test.go)
   Scenario: I can let caretz write to a folder outside my project
     Given a folder "../output"

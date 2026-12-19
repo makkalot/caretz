@@ -73,7 +73,7 @@ func (r *Registry) handleGrepToolCall(ctx context.Context, grepTool llm.ToolCall
 	}
 	searchPath := cwd
 	if args.Path != "" {
-		searchPath = args.Path
+		searchPath = filepath.Clean(args.Path)
 		if !filepath.IsAbs(searchPath) {
 			searchPath = filepath.Join(cwd, searchPath)
 		}
