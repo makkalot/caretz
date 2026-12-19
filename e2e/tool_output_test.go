@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,20 +34,7 @@ func TestSavedToolOutputInNormalModeAndSubagent(t *testing.T) {
 
 func checkSavedReport(t *testing.T, s *story.Story, flags ...string) {
 	t.Helper()
-	expand := s.LLM.Expand
-	s.LLM.Expand = func(arguments string) string {
-		arguments = expand(arguments)
-		if !strings.Contains(arguments, savedReportPlaceholder) {
-			return arguments
-		}
-		matches, err := filepath.Glob(filepath.Join(s.Env.Workspace, savedReportPattern))
-		if err != nil || len(matches) != 1 {
-			t.Errorf("expected one saved report, got %v, error %v", matches, err)
-			return arguments
-		}
-		encoded, _ := json.Marshal(filepath.ToSlash(matches[0]))
-		return strings.ReplaceAll(arguments, savedReportPlaceholder, string(encoded[1:len(encoded)-1]))
-	}
+	resolveSavedReport(t, s, savedReportPattern)
 
 	read := story.Calls("Read", `{"file_path":"$SAVED_REPORT","offset":2001,"limit":1}`)
 	grep := story.Calls("Grep", `{"pattern":"needle only in the middle","path":"$SAVED_REPORT"}`)
@@ -72,6 +60,24 @@ func checkSavedReport(t *testing.T, s *story.Story, flags ...string) {
 		ToolResult("child-page", story.Contains(reportNeedle)).
 		ToolResult("child-search", story.Contains(reportNeedle)).
 		ToolResult("child-shell", story.Contains(reportNeedle))
+}
+
+func resolveSavedReport(t *testing.T, s *story.Story, pattern string) {
+	t.Helper()
+	expand := s.LLM.Expand
+	s.LLM.Expand = func(arguments string) string {
+		arguments = expand(arguments)
+		if !strings.Contains(arguments, savedReportPlaceholder) {
+			return arguments
+		}
+		matches, err := filepath.Glob(filepath.Join(s.Env.Workspace, pattern))
+		if err != nil || len(matches) != 1 {
+			t.Errorf("expected one saved report, got %v, error %v", matches, err)
+			return arguments
+		}
+		encoded, _ := json.Marshal(filepath.ToSlash(matches[0]))
+		return strings.ReplaceAll(arguments, savedReportPlaceholder, string(encoded[1:len(encoded)-1]))
+	}
 }
 
 func TestSandboxCannotModifySavedToolOutput(t *testing.T) {
@@ -100,4 +106,61 @@ func TestIncognitoLargeToolResultWritesNothing(t *testing.T) {
 	s.Then().Succeeds().
 		Missing(".caretz/tool-output").
 		Request(2).ToolResult("report", story.Contains("not saved in incognito mode"))
+}
+
+func TestReadAdvancesPastAnOversizedLine(t *testing.T) {
+	s := toolOutput.Scenario(t, "Read shows the start of an oversized line and continues at the next line")
+	s.Given().
+		Model(story.RunsCommand(`awk 'BEGIN { printf "start:"; for (i=0; i<30000; i++) printf "x"; print ""; print "next line" }' > long.txt`)).
+		Model(story.Reads("long.txt").ID("long")).
+		Model(story.Calls("Read", `{"file_path":"long.txt","offset":2}`).ID("next")).
+		Model(story.Replies("I read the start of the long line and the next line."))
+	s.When().Ask("Read the file with the oversized line.")
+	s.Then().Succeeds().Request(3).
+		ToolResult("long", story.Contains("1: start:xxx")).
+		ToolResult("long", story.Contains("Line 1 is 30006 bytes")).
+		ToolResult("long", story.Contains("use Bash:")).
+		ToolResult("long", story.Contains("cut -c")).
+		ToolResult("long", story.Contains("Use offset=2 to continue."))
+	s.Then().Request(4).
+		ToolResult("next", story.Contains("2: next line")).
+		ToolResult("next", story.Not(story.Contains("start:xxx")))
+}
+
+func TestWebFetchSavesPageBeyondRequestedPreview(t *testing.T) {
+	const pattern = ".caretz/tool-output/*/WebFetch-*.txt"
+	s := toolOutput.Scenario(t, "WebFetch keeps the full page when the assistant requests a short preview")
+	s.Describe("$SAVED_REPORT is the path returned by WebFetch.")
+	resolveSavedReport(t, s, pattern)
+	padding := strings.Repeat("page text ", 64) + "end of paragraph"
+	page := padding + "\n" + reportNeedle + "\n" + padding
+	encoded, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Given().
+		Website("extract.test", `{"results":[{"raw_content":`+string(encoded)+`}]}`).
+		Env("CARETZ_E2E_TAVILY_EXTRACT_URL", "http://extract.test/extract").
+		Env("TAVILY_API_KEY", "fake-tavily-key").
+		Model(story.Calls("WebFetch", `{"url":"https://docs.test/report","max_bytes":512}`).ID("fetch")).
+		Model(story.Calls("Read", `{"file_path":"$SAVED_REPORT","offset":3,"limit":1}`).ID("page")).
+		Model(story.Replies("I read the part beyond the preview."))
+	s.When().Ask("Fetch the report and inspect its middle.")
+	s.Then().Succeeds().Visited("extract.test").Request(2).
+		ToolResult("fetch", story.Contains("Full output: ")).
+		ToolResult("fetch", story.Matches(`(?s)\A.{1,512}\z`)).
+		ToolResult("fetch", story.Not(story.Contains(reportNeedle)))
+	s.Then().Request(3).ToolResult("page", story.Contains("3: "+reportNeedle))
+
+	matches, err := filepath.Glob(filepath.Join(s.Env.Workspace, pattern))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected one saved page, got %v, error %v", matches, err)
+	}
+	data, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, body, ok := strings.Cut(string(data), "\n"); !ok || body != page {
+		t.Fatal("saved WebFetch output did not contain the full page")
+	}
 }

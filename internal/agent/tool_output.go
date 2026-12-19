@@ -121,7 +121,7 @@ func openOutputDir(parent *os.File, name string, create bool) (*os.File, error) 
 	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }
 
-func (s toolOutputStore) openRoot() (*os.File, error) {
+func (s toolOutputStore) openRoot(lockMode int) (*os.File, error) {
 	if s.incognito || s.workspace == "" {
 		return nil, errors.New("tool output storage is disabled")
 	}
@@ -139,7 +139,7 @@ func (s toolOutputStore) openRoot() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(root.Fd()), unix.LOCK_EX); err != nil {
+	if err := unix.Flock(int(root.Fd()), lockMode); err != nil {
 		root.Close()
 		return nil, err
 	}
@@ -200,7 +200,7 @@ func writeOutputFile(dir *os.File, name, content string) error {
 }
 
 func (s toolOutputStore) save(tool, content string) (string, error) {
-	root, err := s.openRoot()
+	root, err := s.openRoot(unix.LOCK_EX)
 	if err != nil {
 		return "", err
 	}
@@ -224,7 +224,7 @@ func (s toolOutputStore) save(tool, content string) (string, error) {
 }
 
 func (s toolOutputStore) initialize(now time.Time) {
-	root, err := s.openRoot()
+	root, err := s.openRoot(unix.LOCK_EX | unix.LOCK_NB)
 	if err != nil {
 		return
 	}
