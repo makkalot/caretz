@@ -626,7 +626,6 @@ func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, 
 	roots := []string{cwd}
 	roots = append(roots, extraRoots...)
 
-	insideAllowedRoot := false
 	for _, root := range roots {
 		if root == "" {
 			continue
@@ -635,28 +634,31 @@ func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, 
 		if err != nil {
 			return false, "invalid allowed directory"
 		}
-		if absPath == absRoot || strings.HasPrefix(absPath, absRoot+string(filepath.Separator)) {
-			insideAllowedRoot = true
-			break
-		}
-	}
-	if !insideAllowedRoot {
-		return false, "path outside allowed directory"
-	}
-
-	parts := strings.Split(absPath, string(filepath.Separator))
-	for i := range parts {
-		if parts[i] == "" {
+		// Accept either spelling of a trusted root's ancestors. Keep the
+		// root itself and every component below it subject to the link check.
+		parent, err := sandbox.AccessPath(filepath.Dir(absRoot))
+		if err != nil {
 			continue
 		}
-		componentPath := "/" + filepath.Join(parts[1:i+1]...)
-		info, err := os.Lstat(componentPath)
-		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return false, "symlink in path not allowed"
+		base := filepath.Base(absRoot)
+		rel, err := filepath.Rel(absRoot, absPath)
+		if err != nil || !filepath.IsLocal(rel) {
+			rel, err = filepath.Rel(filepath.Join(parent, base), absPath)
 		}
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		componentPath := parent
+		for _, part := range strings.Split(filepath.Join(base, rel), string(filepath.Separator)) {
+			componentPath = filepath.Join(componentPath, part)
+			info, err := os.Lstat(componentPath)
+			if err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return false, "symlink in path not allowed"
+			}
+		}
+		return true, ""
 	}
-
-	return true, ""
+	return false, "path outside allowed directory"
 }
 
 func (r *Registry) readableRoots() []string {
