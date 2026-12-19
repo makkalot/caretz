@@ -1,0 +1,337 @@
+package agent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/makkalot/caretz/internal/sandbox"
+	"github.com/makkalot/caretz/internal/tools"
+	"github.com/makkalot/caretz/lib/eventing"
+	"github.com/makkalot/caretz/lib/llm"
+)
+
+func TestToolOutputPreviewLimits(t *testing.T) {
+	workspace := t.TempDir()
+	registry := (&tools.Registry{}).WithTool(tools.Tool{
+		Definition:  llm.ToolDefinition{Name: "Small", Description: "return text"},
+		Handler:     func(context.Context, llm.ToolCall) (string, error) { return "", nil },
+		OutputLimit: 1024,
+	})
+	loop := &AgentLoop{toolRegistry: registry, toolOutput: toolOutputStore{workspace: workspace, session: "session"}}
+	atLimit := strings.Repeat("x", tools.MaxToolOutputBytes)
+	for _, tc := range []struct {
+		name, tool, content string
+		limit               int
+		saved               bool
+	}{
+		{"at limit", "Bash", atLimit, tools.MaxToolOutputBytes, false},
+		{"one byte over", "Bash", atLimit + "!", tools.MaxToolOutputBytes, true},
+		{"UTF-8", "Bash", "head\n" + strings.Repeat("🙂", tools.MaxToolOutputBytes) + "\ntail", tools.MaxToolOutputBytes, true},
+		{"small limit", "Small", strings.Repeat("hello\n", 200), 1024, true},
+		{"Read pages itself", "Read", atLimit + "!", len(atLimit) + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview, path := loop.previewToolOutput(llm.ToolCall{Name: tc.tool}, tc.content)
+			if len(preview) > tc.limit || !utf8.ValidString(preview) {
+				t.Fatalf("invalid preview of %d bytes", len(preview))
+			}
+			if !tc.saved {
+				if preview != tc.content || path != "" {
+					t.Fatal("self-limited or small result was modified")
+				}
+				return
+			}
+			if !strings.Contains(preview, path) || !strings.Contains(preview, "Search it with Grep") {
+				t.Fatal("preview has no retrieval instructions")
+			}
+			if tc.name == "UTF-8" && (!strings.HasPrefix(preview, "head\n") || !strings.HasSuffix(preview, "\ntail")) {
+				t.Fatal("preview lost head or tail")
+			}
+			want := filepath.Join(sandbox.ToolOutputDir(workspace), "session", fmt.Sprintf("%s-%x.txt", tc.tool, sha256.Sum256([]byte(tc.content))))
+			if path != want {
+				t.Fatalf("path = %q, want %q", path, want)
+			}
+			assertSavedToolOutput(t, path, tc.content)
+			_, reused := loop.previewToolOutput(llm.ToolCall{Name: tc.tool}, tc.content)
+			if reused != path {
+				t.Fatalf("repeat output path = %q, want %q", reused, path)
+			}
+		})
+	}
+	root := sandbox.ToolOutputDir(workspace)
+	for _, dir := range []string{filepath.Dir(root), root, filepath.Join(root, "session")} {
+		assertOutputMode(t, dir, 0o700)
+	}
+	assertSavedToolOutput(t, filepath.Join(root, ".gitignore"), "*\n")
+}
+
+func assertOutputMode(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != mode {
+		t.Fatalf("%s mode = %o, want %o", path, info.Mode().Perm(), mode)
+	}
+}
+
+func assertSavedToolOutput(t *testing.T, path, want string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != want {
+		t.Fatalf("saved output at %q: got %d bytes, want %d, error %v", path, len(data), len(want), err)
+	}
+	assertOutputMode(t, path, 0o600)
+}
+
+func TestToolOutputStorageCapsAndRetention(t *testing.T) {
+	store := toolOutputStore{workspace: t.TempDir(), session: "session"}
+	loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: store}
+	now := time.Now()
+	var paths []string
+	for i := range 6 {
+		data := fmt.Sprintf("%d", i) + strings.Repeat("x", maxToolOutputFile)
+		preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Custom"}, data)
+		if !strings.Contains(preview, "saved file is incomplete (10 MiB") {
+			t.Fatal("missing file limit note")
+		}
+		assertSavedToolOutput(t, path, data[:maxToolOutputFile])
+		at := now.Add(time.Duration(i-6) * time.Hour)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	assertMissingOutput(t, paths[0])
+	for _, path := range paths[1:] {
+		assertOutputMode(t, path, 0o600)
+	}
+	old := now.Add(-toolOutputRetention - time.Hour)
+	if err := os.Chtimes(paths[2], old, old); err != nil {
+		t.Fatal(err)
+	}
+	other := toolOutputStore{workspace: store.workspace, session: "other"}
+	other.initialize(now)
+	assertMissingOutput(t, paths[2])
+	assertOutputMode(t, paths[1], 0o600)
+
+	preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, strings.Repeat("o", 1<<20)+"\n"+sandbox.OutputLimitNotice)
+	if path == "" || !strings.Contains(preview, "saved file is incomplete (sandbox 1 MiB") {
+		t.Fatal("missing sandbox limit note")
+	}
+}
+
+func assertMissingOutput(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%q should be missing, got %v", path, err)
+	}
+}
+
+func TestToolOutputRefusesSymlinks(t *testing.T) {
+	content := strings.Repeat("x", tools.MaxToolOutputBytes+1)
+	for _, name := range []string{".caretz", ".caretz/tool-output", ".caretz/tool-output/session", fmt.Sprintf(".caretz/tool-output/session/Bash-%x.txt", sha256.Sum256([]byte(content)))} {
+		t.Run(name, func(t *testing.T) {
+			workspace, outside := t.TempDir(), t.TempDir()
+			link := filepath.Join(workspace, name)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: toolOutputStore{workspace: workspace, session: "session"}}
+			loop.toolOutput.initialize(time.Now())
+			preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, content)
+			if path != "" || !strings.Contains(preview, "Full output was not saved") {
+				t.Fatal("did not report refused storage")
+			}
+			entries, err := os.ReadDir(outside)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("outside directory changed: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestAgentToolOutputResultPaths(t *testing.T) {
+	content := "beginning\n" + strings.Repeat("data row\n", 6000) + "ending"
+	for _, branch := range []string{"success", "error", "interrupted", "declined", "incognito", "symlink"} {
+		t.Run(branch, func(t *testing.T) {
+			workspace, base := t.TempDir(), t.TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx = tools.WithPermissionRequester(ctx, func(context.Context, llm.ToolCall, *tools.PermissionError) (bool, error) {
+				return false, nil
+			})
+			registry := &tools.Registry{WorkspaceDir: workspace}
+			if err := registry.RegisterTool(tools.Tool{
+				Definition: llm.ToolDefinition{Name: "Report", Description: "return a report"},
+				Handler: func(_ context.Context, call llm.ToolCall) (string, error) {
+					switch branch {
+					case "error":
+						return "", errors.New(content)
+					case "interrupted":
+						cancel()
+						return content, context.Canceled
+					case "declined":
+						return "unused output", &tools.PermissionError{Capability: tools.PermissionNetwork, Target: "example.com", Fallback: &llm.Message{
+							Role: llm.RoleTool, ToolCallID: call.ID, Content: content,
+						}}
+					default:
+						return content, nil
+					}
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if branch == "symlink" {
+				if err := os.Symlink(t.TempDir(), filepath.Join(workspace, ".caretz")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			call := llm.ToolCall{ID: "report", Name: "Report", Arguments: "{}"}
+			provider := &cacheGuardProvider{responses: []llm.Response{
+				{ToolCalls: []llm.ToolCall{call}, Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}}},
+				{Content: "done", Message: llm.Message{Role: llm.RoleAssistant, Content: "done"}},
+			}}
+			params := SessionParams{
+				BaseDir: base, WorkspaceDir: workspace, Provider: provider, ToolRegistry: registry,
+				InMemorySessionStore: branch == "incognito", DisableCurrentDate: true,
+			}
+			session, err := NewAgentSession("test", "output", params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			_, err = session.Call(ctx, "run report")
+			if branch == "interrupted" {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("call err = %v, want cancellation", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			events, err := session.GetContextEvents()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var path, preview string
+			for _, event := range events {
+				switch event.EventType {
+				case eventing.LLMToolCallResultCreated:
+					var data eventing.LLMToolCallResult
+					if err := json.Unmarshal([]byte(event.Payload), &data); err != nil {
+						t.Fatal(err)
+					}
+					path, preview = data.RawResultPath, data.Message.Content
+				case eventing.LLMToolCallRecoveryResultCreated:
+					var data eventing.RecoveryPayload
+					if err := json.Unmarshal([]byte(event.Payload), &data); err != nil {
+						t.Fatal(err)
+					}
+					path, preview = data.RawResultPath, data.Message
+				}
+			}
+			if len(preview) > tools.MaxToolOutputBytes || !strings.Contains(preview, "Output too long") {
+				t.Fatal("missing bounded tool preview")
+			}
+			if branch != "interrupted" {
+				messages := provider.requests[1].Messages
+				if messages[len(messages)-1].Content != preview {
+					t.Fatal("model and history saw different previews")
+				}
+			}
+			switch branch {
+			case "incognito":
+				assertMissingOutput(t, sandbox.ToolOutputDir(workspace))
+				if path != "" || !strings.Contains(preview, "incognito") {
+					t.Fatal("missing incognito notice")
+				}
+			case "symlink":
+				if path != "" || !strings.Contains(preview, "not saved") {
+					t.Fatal("missing save failure notice")
+				}
+			case "error":
+				assertSavedToolOutput(t, path, "error: "+content)
+			default:
+				assertSavedToolOutput(t, path, content)
+			}
+			if branch == "success" {
+				resumed, err := NewAgentSession("test", "output", params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resumed.Close()
+				for _, message := range resumed.GetContextMessages() {
+					if message.ToolCallID == call.ID && message.Content == preview {
+						return
+					}
+				}
+				t.Fatal("resumed session lost the live preview")
+			}
+		})
+	}
+}
+
+func TestSavedToolOutputReadableInPlanModeAndChild(t *testing.T) {
+	workspace := t.TempDir()
+	registry := (&tools.Registry{
+		WorkspaceDir: workspace,
+		RunSandboxedOptions: func(ctx context.Context, cwd, command string, opts sandbox.RunOptions) (string, string, error) {
+			if !opts.ReadOnly {
+				t.Error("plan command was not marked read-only")
+			}
+			return sandbox.RunUnsandboxed(ctx, cwd, command, opts)
+		},
+	}).WithPlanMode(true)
+	provider := &cacheGuardProvider{}
+	parent, err := NewAgentSession("test", "plan", SessionParams{
+		BaseDir: t.TempDir(), WorkspaceDir: workspace, ToolRegistry: registry,
+		Provider: provider, DisableCurrentDate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	line := "middle of the saved result"
+	content := strings.Repeat("rows before\n", 3000) + line + "\n" + strings.Repeat("rows after\n", 3000)
+	_, path := parent.previewToolOutput(llm.ToolCall{Name: "Bash"}, content)
+	assertSavedToolOutput(t, path, content)
+
+	child, err := parent.NewChildSession("reviewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Close()
+	call := func(name string, args map[string]any) llm.ToolCall {
+		data, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return llm.ToolCall{Name: name, ID: name, Arguments: string(data)}
+	}
+	calls := []llm.ToolCall{
+		call("Read", map[string]any{"file_path": path, "offset": 3001, "limit": 1}),
+		call("Grep", map[string]any{"path": path, "pattern": line}),
+		call("Bash", map[string]any{"command": "sed -n '3001p' " + tools.Shellquote(path)}),
+	}
+	for _, session := range []*AgentSession{parent, child} {
+		for _, call := range calls {
+			result, err := session.ToolRegistry().HandleToolCallContext(t.Context(), call)
+			if err != nil || !strings.Contains(result.Content, line) {
+				t.Errorf("session %s, %s: %q, %v", session.ChannelID(), call.Name, result.Content, err)
+			}
+		}
+	}
+}

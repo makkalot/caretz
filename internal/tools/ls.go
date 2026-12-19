@@ -68,15 +68,10 @@ func (r *Registry) handleLsToolCall(ctx context.Context, lsTool llm.ToolCall) (l
 
 	output := strings.Join(lines, "\n")
 
-	output, byteTruncated := TruncateHead(output, MaxToolOutputBytes)
-
 	totalEntries := len(entries)
 	var notices []string
 	if totalEntries > limit {
 		notices = append(notices, fmt.Sprintf("[%d entries limit reached (%d total). Use limit=%d for more]", limit, totalEntries, limit*2))
-	}
-	if byteTruncated {
-		notices = append(notices, "[Output truncated at 50KB limit]")
 	}
 	if len(notices) > 0 {
 		output += "\n" + strings.Join(notices, "\n")

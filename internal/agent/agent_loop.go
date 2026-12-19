@@ -43,6 +43,7 @@ type AgentLoop struct {
 	logger                *log.Logger
 	contextManager        ctxstore.Manager
 	contextSessionStore   *ctxstore.ContextSessionStore
+	toolOutput            toolOutputStore
 	assistantDeltaMu      sync.RWMutex
 	assistantDeltaHandler func(delta string, clear bool)
 

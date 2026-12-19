@@ -357,6 +357,9 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 	if len(llmMessages) > 0 {
 		logger.Info("context restored %d messages, ~%d tokens", len(llmMessages), contextManager.EstimateRawTokens(llmMessages, llmToolDefinitions))
 	}
+	outputWorkspace, _ := filepath.Abs(workspaceDir)
+	loop.toolOutput = toolOutputStore{workspace: outputWorkspace, session: channelId, incognito: params.InMemorySessionStore}
+	loop.toolOutput.initialize(time.Now())
 
 	session := &AgentSession{
 		AgentLoop: loop,
@@ -1299,6 +1302,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				if !approvable || summary {
 					break
 				}
+				toolCallRes = llm.Message{}
 				grantKey := permissionErr.Capability + "\x00" + permissionErr.Target
 				if grantedPermissions[grantKey] {
 					err = fmt.Errorf("approved permission did not satisfy tool request: %s", permissionErr.Target)
@@ -1334,26 +1338,33 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			if err != nil {
 				if ctx.Err() != nil {
 					if toolCallRes.Content != "" {
-						partial := eventing.NewLLMToolCallRecoveryResultWithMessage(originatorID, parentOriginatorID, parentOriginatorVersion, eventing.NewRecoveryID(), classifyRecoveryReason(ctx.Err()), tc, toolCallRes.Content)
+						loopGuard.afterToolResult(ctx, a, tc, toolCallRes.Content, true, false)
+						preview, path := a.previewToolOutput(tc, toolCallRes.Content)
+						partial := eventing.NewLLMToolCallRecoveryResultWithOutput(originatorID, parentOriginatorID, parentOriginatorVersion, eventing.NewRecoveryID(), classifyRecoveryReason(ctx.Err()), tc, preview, path)
 						if _, saveErr := a.contextSessionStore.AppendToolResult(partial); saveErr != nil {
 							return nil, errors.Join(ctx.Err(), saveErr)
 						}
-						a.appendActiveMessage(llm.Message{Role: llm.RoleTool, ToolCallID: tc.ID, Content: toolCallRes.Content})
+						a.appendActiveMessage(llm.Message{Role: llm.RoleTool, ToolCallID: tc.ID, Content: preview})
 					}
 					return nil, errors.Join(ctx.Err(), err)
 				}
 				a.logger.Info("%s tool %s error %s %s: %v", modelTag, tc.Name, formatDuration(time.Since(toolStart)), toolArgSummary(tc.Arguments), err)
-				contentErr := withHookContext(fmt.Sprintf("error: %v", err), hookContext)
+				contentErr := fmt.Sprintf("error: %v", err)
+				if toolCallRes.Content != "" {
+					contentErr = toolCallRes.Content + "\n" + contentErr
+				}
+				contentErr = withHookContext(contentErr, hookContext)
 				var hookStopErr error
 				if hooksApply && hookErr == nil {
 					contentErr, hookStopErr = a.postToolUse(ctx, runCall, contentErr, true, time.Since(toolStart))
 				}
+				loopGuard.afterToolResult(ctx, a, tc, contentErr, true, lastInBatch)
+				preview, path := a.previewToolOutput(tc, contentErr)
 				toolCallMessage := llm.Message{
 					Role:       llm.RoleTool,
-					Content:    contentErr,
+					Content:    preview,
 					ToolCallID: tc.ID,
 				}
-				loopGuard.afterToolResult(ctx, a, tc, contentErr, true, lastInBatch)
 				if !summary {
 					toolCallMessage.Content = a.dates.stamp(toolCallMessage.Content)
 				}
@@ -1362,7 +1373,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				if !summary {
 					a.setActiveMessages(messages)
 				}
-				toolCallResultErrEvent := eventing.NewLLMToolCallResult(originatorID, parentOriginatorID, parentOriginatorVersion, tc, contentErr, "", toolCallMessage)
+				toolCallResultErrEvent := eventing.NewLLMToolCallResult(originatorID, parentOriginatorID, parentOriginatorVersion, tc, preview, path, toolCallMessage)
 				if _, err := a.contextSessionStore.AppendToolResult(toolCallResultErrEvent); err != nil {
 					a.logger.Warn("Failed to append tool call result to context store: %v", err)
 				}
@@ -1382,6 +1393,8 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 				toolCallRes.Content, hookStopErr = a.postToolUse(ctx, runCall, toolCallRes.Content, false, time.Since(toolStart))
 			}
 			loopGuard.afterToolResult(ctx, a, tc, toolCallRes.Content, false, lastInBatch)
+			preview, path := a.previewToolOutput(tc, toolCallRes.Content)
+			toolCallRes.Content = preview
 			if !summary {
 				toolCallRes.Content = a.dates.stamp(toolCallRes.Content)
 			}
@@ -1389,8 +1402,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			if !summary {
 				a.setActiveMessages(messages)
 			}
-			// save point, save the success tool call, might need to also save into a file if output too big
-			toolCallResultEvent := eventing.NewLLMToolCallResult(originatorID, parentOriginatorID, parentOriginatorVersion, tc, "", "", toolCallRes)
+			toolCallResultEvent := eventing.NewLLMToolCallResult(originatorID, parentOriginatorID, parentOriginatorVersion, tc, "", path, toolCallRes)
 			if _, err := a.contextSessionStore.AppendToolResult(toolCallResultEvent); err != nil {
 				a.logger.Warn("Failed to append tool call result to context store: %v", err)
 			}
