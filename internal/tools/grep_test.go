@@ -20,6 +20,7 @@ func TestTruncateLine(t *testing.T) {
 		{"over limit", strings.Repeat("x", 600), 500, strings.Repeat("x", 500) + "... [truncated]"},
 		{"empty string", "", 100, ""},
 		{"one char over", "abcde", 4, "abcd... [truncated]"},
+		{"multibyte characters", "é日🙂!", 3, "é日🙂... [truncated]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -32,66 +33,10 @@ func TestTruncateLine(t *testing.T) {
 	}
 }
 
-func TestTruncateHead(t *testing.T) {
-	tests := []struct {
-		name        string
-		input       string
-		maxBytes    int
-		wantTrunc   bool
-		wantContent string
-	}{
-		{
-			name:      "short output unchanged",
-			input:     "short\n",
-			maxBytes:  100,
-			wantTrunc: false,
-		},
-		{
-			name:        "truncated at line boundary",
-			input:       "line1\nline2\nline3\n",
-			maxBytes:    10,
-			wantTrunc:   true,
-			wantContent: "line1\n",
-		},
-		{
-			name:      "empty input",
-			input:     "",
-			maxBytes:  100,
-			wantTrunc: false,
-		},
-		{
-			name:      "input exactly at limit",
-			input:     "12345",
-			maxBytes:  5,
-			wantTrunc: false,
-		},
-		{
-			name:      "no newlines in input - falls back to raw cutoff",
-			input:     strings.Repeat("x", 100),
-			maxBytes:  50,
-			wantTrunc: true,
-		},
-		{
-			name:        "newline exactly at maxBytes boundary",
-			input:       "12345\n67890\n",
-			maxBytes:    6,
-			wantTrunc:   true,
-			wantContent: "12345\n",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, truncated := TruncateHead(tt.input, tt.maxBytes)
-			if truncated != tt.wantTrunc {
-				t.Errorf("TruncateHead truncated=%v, want %v", truncated, tt.wantTrunc)
-			}
-			if truncated && len(got) > tt.maxBytes {
-				t.Errorf("TruncateHead output %d bytes > limit %d", len(got), tt.maxBytes)
-			}
-			if tt.wantContent != "" && got != tt.wantContent {
-				t.Errorf("TruncateHead output = %q, want %q", got, tt.wantContent)
-			}
-		})
+func TestGrepFallbackSkipsSavedOutputInRecursiveSearch(t *testing.T) {
+	command := grepFallbackCommand(GrepToolArguments{Pattern: "needle"}, "/workspace", DefaultGrepLimit)
+	if !strings.Contains(command, "'--exclude-dir=tool-output'") {
+		t.Fatalf("grep command includes saved output: %s", command)
 	}
 }
 

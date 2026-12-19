@@ -13,6 +13,9 @@ func TestSessionAccessFollowsResolvedLocation(t *testing.T) {
 	private := filepath.Join(external, "sessions")
 	c := Config{SessionPaths: []string{local, private}, HiddenPaths: []string{local}, ReadOnlyPaths: []string{filepath.Join(workspace, "other")}}
 	p := c.ForWorkspace(workspace)
+	if !slices.Contains(p.ReadOnlyPaths, ToolOutputDir(workspace)) {
+		t.Fatal("workspace tool output is not read-only")
+	}
 	if !slices.Contains(p.ReadOnlyPaths, local) || !slices.Contains(p.ReadOnlyPaths, filepath.Join(workspace, ".caretz", "sessions")) || !slices.Contains(p.ReadOnlyPaths, filepath.Join(workspace, ".caretz", "agents")) || !slices.Contains(p.HiddenPaths, private) || !slices.Contains(p.HiddenPaths, local) {
 		t.Fatalf("policy=%#v", p)
 	}

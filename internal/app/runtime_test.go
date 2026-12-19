@@ -76,6 +76,75 @@ func TestRuntimeSessionStorageAccess(t *testing.T) {
 	}
 }
 
+func TestRuntimeReadSavedOutputFromAliasedTempDirectory(t *testing.T) {
+	temp := mustEvalSymlinks(t, t.TempDir())
+	alias := filepath.Join(t.TempDir(), "temp-alias")
+	if err := os.Symlink(temp, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"home", "workspace", "config-root", "cache"} {
+		if err := os.Mkdir(filepath.Join(temp, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspace := filepath.Join(alias, "workspace")
+	t.Chdir(workspace)
+	t.Setenv("HOME", filepath.Join(alias, "home"))
+	t.Setenv("TMPDIR", alias)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(alias, "cache"))
+
+	var stderr strings.Builder
+	rt, code := BuildRuntime(t.Context(), []string{
+		"--workspace", workspace, "--config-root", filepath.Join(alias, "config-root"),
+		"--base-url", "http://localhost:8000/v1", "--model", "test-model", "--no-model-discovery",
+	}, &stderr)
+	if code != 0 {
+		t.Fatalf("runtime: %d %s", code, stderr.String())
+	}
+	canonical := filepath.Join(temp, "workspace")
+	if rt.ToolRegistry.WorkspaceDir != canonical {
+		t.Fatalf("registry workspace = %q, want %q", rt.ToolRegistry.WorkspaceDir, canonical)
+	}
+	rel := filepath.Join(".caretz", "tool-output", "session")
+	if err := os.MkdirAll(filepath.Join(canonical, rel), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(canonical, rel, "Bash-result.txt"), []byte("saved output\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	matches, err := filepath.Glob(filepath.Join(workspace, rel, "Bash-*.txt"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected one saved output file, got %v, error %v", matches, err)
+	}
+	for _, path := range []string{matches[0], filepath.Join(canonical, rel, "Bash-result.txt")} {
+		result, err := rt.ToolRegistry.HandleToolCallContext(t.Context(), llm.ToolCall{
+			Name: "Read", ID: "report", Arguments: fmt.Sprintf(`{"file_path":%q}`, path),
+		})
+		if err != nil || !strings.Contains(result.Content, "1: saved output") {
+			t.Errorf("Read %q: %q, %v", path, result.Content, err)
+		}
+	}
+	if err := os.Symlink("Bash-result.txt", filepath.Join(canonical, rel, "alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.ToolRegistry.HandleToolCallContext(t.Context(), llm.ToolCall{
+		Name: "Read", ID: "report", Arguments: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(workspace, rel, "alias.txt")),
+	})
+	if err == nil || !strings.Contains(err.Error(), "symlink in path not allowed") {
+		t.Fatalf("Read accepted or misclassified a link inside the workspace: %v", err)
+	}
+	linkIntoWorkspace := filepath.Join(temp, "output-link")
+	if err := os.Symlink(filepath.Join(canonical, rel), linkIntoWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.ToolRegistry.HandleToolCallContext(t.Context(), llm.ToolCall{
+		Name: "Read", ID: "report", Arguments: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(linkIntoWorkspace, "Bash-result.txt")),
+	})
+	if denied, ok := tools.AsPermissionError(err); !ok || denied.Reason != "path outside allowed directory" {
+		t.Fatalf("Read accepted or misclassified a link into the workspace: %v", err)
+	}
+}
+
 func TestBuildRuntimeOptionHiddenPaths(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CARETZ_CONFIG_ROOT", "")

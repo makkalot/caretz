@@ -1,0 +1,171 @@
+# Generated from the Go tests in e2e/ by `make e2e-features`. Do not edit.
+Feature: Keeping oversized tool output
+  As a developer
+  I want caretz to keep long tool results available
+  So that the assistant can inspect details beyond the preview
+
+  # Test: TestSavedToolOutputInPlanAndSubagent (e2e/tool_output_test.go)
+  Scenario: the assistant and a subagent can inspect saved output in plan mode
+    Given a file ".caretz/agents/reviewer.md" containing:
+      """
+      ---
+      description: Inspect reports
+      mode: subagent
+      ---
+      Read the report and summarize it.
+      """
+    And the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'
+      """
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":2001,"limit":1}
+      """
+    And in the same reply the assistant uses the "Grep" tool with:
+      """
+      {"pattern":"needle only in the middle","path":"$SAVED_REPORT"}
+      """
+    And in the same reply the assistant runs:
+      """
+      sed -n '2001p' "$SAVED_REPORT"
+      """
+    And the assistant hands "inspect the saved report" to the "reviewer" agent
+    And the "reviewer" agent uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":2001,"limit":1}
+      """
+    And in the same reply the "reviewer" agent uses the "Grep" tool with:
+      """
+      {"pattern":"needle only in the middle","path":"$SAVED_REPORT"}
+      """
+    And in the same reply the "reviewer" agent runs:
+      """
+      sed -n '2001p' "$SAVED_REPORT"
+      """
+    And the "reviewer" agent replies "I inspected the saved report."
+    And the assistant replies "Finished checking the report."
+    When I ask caretz "Inspect the report, then delegate another review." with --plan
+    Then caretz finishes successfully
+    And the tool result for "report" in request 2 contains "Full output: "
+    And the tool result for "report" in request 2 contains "/.caretz/tool-output/"
+    And the tool result for "report" in request 2 does not contain "needle only in the middle"
+    And the tool result for "page" in request 3 contains "needle only in the middle"
+    And the tool result for "search" in request 3 contains "needle only in the middle"
+    And the tool result for "shell" in request 3 contains "needle only in the middle"
+    And the tool result for "child-page" in request 5 contains "needle only in the middle"
+    And the tool result for "child-search" in request 5 contains "needle only in the middle"
+    And the tool result for "child-shell" in request 5 contains "needle only in the middle"
+
+  # Test: TestSavedToolOutputInNormalModeAndSubagent (e2e/tool_output_test.go)
+  Scenario: the assistant and a subagent can inspect saved output in normal mode
+    Given a file ".caretz/agents/reviewer.md" containing:
+      """
+      ---
+      description: Inspect reports
+      mode: subagent
+      ---
+      Read the report and summarize it.
+      """
+    And the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'
+      """
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":2001,"limit":1}
+      """
+    And in the same reply the assistant uses the "Grep" tool with:
+      """
+      {"pattern":"needle only in the middle","path":"$SAVED_REPORT"}
+      """
+    And in the same reply the assistant runs:
+      """
+      sed -n '2001p' "$SAVED_REPORT"
+      """
+    And the assistant hands "inspect the saved report" to the "reviewer" agent
+    And the "reviewer" agent uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":2001,"limit":1}
+      """
+    And in the same reply the "reviewer" agent uses the "Grep" tool with:
+      """
+      {"pattern":"needle only in the middle","path":"$SAVED_REPORT"}
+      """
+    And in the same reply the "reviewer" agent runs:
+      """
+      sed -n '2001p' "$SAVED_REPORT"
+      """
+    And the "reviewer" agent replies "I inspected the saved report."
+    And the assistant replies "Finished checking the report."
+    When I ask caretz "Inspect the report, then delegate another review."
+    Then caretz finishes successfully
+    And the tool result for "report" in request 2 contains "Full output: "
+    And the tool result for "report" in request 2 contains "/.caretz/tool-output/"
+    And the tool result for "report" in request 2 does not contain "needle only in the middle"
+    And the tool result for "page" in request 3 contains "needle only in the middle"
+    And the tool result for "search" in request 3 contains "needle only in the middle"
+    And the tool result for "shell" in request 3 contains "needle only in the middle"
+    And the tool result for "child-page" in request 5 contains "needle only in the middle"
+    And the tool result for "child-search" in request 5 contains "needle only in the middle"
+    And the tool result for "child-shell" in request 5 contains "needle only in the middle"
+
+  # Test: TestIncognitoLargeToolResultWritesNothing (e2e/tool_output_test.go)
+  Scenario: incognito shows a preview without saving tool output
+    Given the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'
+      """
+    And the assistant replies "Inspected the report."
+    When I ask caretz "Inspect the report." with --incognito
+    Then caretz finishes successfully
+    And the file ".caretz/tool-output" does not exist
+    And the tool result for "report" in request 2 contains "not saved in incognito mode"
+
+  # Test: TestReadAdvancesPastAnOversizedLine (e2e/tool_output_test.go)
+  Scenario: Read shows the start of an oversized line and continues at the next line
+    Given the assistant runs:
+      """
+      awk 'BEGIN { printf "start:"; for (i=0; i<30000; i++) printf "x"; print ""; print "next line" }' > long.txt
+      """
+    And the assistant reads "long.txt"
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"long.txt","offset":2}
+      """
+    And the assistant replies "I read the start of the long line and the next line."
+    When I ask caretz "Read the file with the oversized line."
+    Then caretz finishes successfully
+    And the tool result for "long" in request 3 contains "1: start:xxx"
+    And the tool result for "long" in request 3 contains "Line 1 is 30006 bytes"
+    And the tool result for "long" in request 3 contains "use Bash:"
+    And the tool result for "long" in request 3 contains "cut -c"
+    And the tool result for "long" in request 3 contains "Use offset=2 to continue."
+    And the tool result for "next" in request 4 contains "2: next line"
+    And the tool result for "next" in request 4 does not contain "start:xxx"
+
+  # Test: TestWebFetchSavesPageBeyondRequestedPreview (e2e/tool_output_test.go)
+  Scenario: WebFetch keeps the full page when the assistant requests a short preview
+    $SAVED_REPORT is the path returned by WebFetch.
+    Given a website "extract.test" serving:
+      """
+      {"results":[{"raw_content":"page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text end of paragraph\nneedle only in the middle\npage text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text page text end of paragraph"}]}
+      """
+    And my shell has CARETZ_E2E_TAVILY_EXTRACT_URL set to "http://extract.test/extract"
+    And my shell has TAVILY_API_KEY set to "fake-tavily-key"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"https://docs.test/report","max_bytes":512}
+      """
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":3,"limit":1}
+      """
+    And the assistant replies "I read the part beyond the preview."
+    When I ask caretz "Fetch the report and inspect its middle."
+    Then caretz finishes successfully
+    And the website "extract.test" was visited
+    And the tool result for "fetch" in request 2 contains "Full output: "
+    And the tool result for "fetch" in request 2 matches the pattern "(?s)\\A.{1,512}\\z"
+    And the tool result for "fetch" in request 2 does not contain "needle only in the middle"
+    And the tool result for "page" in request 3 contains "3: needle only in the middle"

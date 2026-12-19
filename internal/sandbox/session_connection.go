@@ -7,6 +7,7 @@ import (
 	"io"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // sessionConnection owns one supervisor generation. Old callbacks cannot send
@@ -141,20 +142,36 @@ func (c *sessionConnection) cancel(target uint64) (sessionResponse, error) {
 // synchronizedOutput allows cancellation to snapshot output without waiting for
 // descendants to close inherited pipes.
 type synchronizedOutput struct {
-	mu   sync.Mutex
-	data []byte
+	mu        sync.Mutex
+	data      []byte
+	truncated bool
 }
 
 func (b *synchronizedOutput) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := len(p)
-	if left := sandboxMaxOutput - len(b.data); left > 0 {
-		if len(p) > left {
-			p = p[:left]
-		}
-		b.data = append(b.data, p...)
+	if left := sandboxMaxOutput - len(b.data); len(p) > left {
+		p = p[:left]
+		b.truncated = true
 	}
+	b.data = append(b.data, p...)
 	return n, nil
 }
-func (b *synchronizedOutput) String() string { b.mu.Lock(); defer b.mu.Unlock(); return string(b.data) }
+func (b *synchronizedOutput) snapshot() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	data := b.data
+	if b.truncated {
+		// Avoid expanding a clipped rune into replacement bytes when the
+		// supervisor encodes an already full buffer as JSON.
+		for len(data) > 0 {
+			r, size := utf8.DecodeLastRune(data)
+			if r != utf8.RuneError || size != 1 {
+				break
+			}
+			data = data[:len(data)-1]
+		}
+	}
+	return string(data), b.truncated
+}

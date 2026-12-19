@@ -32,7 +32,14 @@ func IsBinaryContent(content []byte, filePath string) bool {
 	}
 	sample := content
 	if len(sample) > 4096 {
-		sample = sample[:4096]
+		end := 4096
+		for end > 4096-utf8.UTFMax && !utf8.RuneStart(sample[end]) {
+			end--
+		}
+		if end == 4096-utf8.UTFMax {
+			return true
+		}
+		sample = sample[:end]
 	}
 	if bytesContainZero(sample) {
 		return true
@@ -90,42 +97,44 @@ func FormatReadOutput(content []byte, filePath string, offset, limit int) string
 	if startIdx > totalLines {
 		startIdx = totalLines
 	}
-	endIdx := startIdx + limit
-	if endIdx > totalLines {
-		endIdx = totalLines
-	}
+	endIdx := startIdx + min(limit, totalLines-startIdx)
 
 	var b strings.Builder
 	_, _ = fmt.Fprintf(&b, "[File: %s, lines %d-%d of %d total]\n", filePath, startIdx+1, endIdx, totalLines)
 
+	actualEnd := startIdx
 	for i := startIdx; i < endIdx; i++ {
-		_, _ = fmt.Fprintf(&b, "%d: %s\n", i+1, lines[i])
+		prefix := fmt.Sprintf("%d: ", i+1)
+		line := lines[i]
+		remaining := MaxReadBytes - b.Len() - len(prefix) - 1
+		if len(line) > remaining {
+			// Start a fresh page for a line that doesn't fit after earlier lines.
+			// If that line is first on the page, show its prefix and advance.
+			if i == startIdx {
+				notice := fmt.Sprintf("[Line %d is %d bytes. To see the rest, use Bash: sed -n '%dp' -- %s | LC_ALL=C cut -c ",
+					i+1, len(line), i+1, Shellquote(filePath))
+				cut := max(0, remaining-len(notice)-96)
+				for cut > 0 && !utf8.RuneStart(line[cut]) {
+					cut--
+				}
+				_, _ = fmt.Fprintf(&b, "%s%s\n%s%d-]\n", prefix, line[:cut], notice, cut+1)
+				actualEnd++
+			}
+			break
+		}
+		_, _ = fmt.Fprintf(&b, "%s%s\n", prefix, line)
+		actualEnd++
 	}
 
-	result := b.String()
-
-	if len(result) > MaxReadBytes {
-		cutoff := MaxReadBytes
-		for cutoff > 0 && result[cutoff-1] != '\n' {
-			cutoff--
-		}
-		if cutoff == 0 {
-			cutoff = MaxReadBytes
-		}
-		result = result[:cutoff]
-
-		actualEnd := startIdx + strings.Count(result, "\n") - 1
-		if actualEnd < startIdx {
-			actualEnd = startIdx
-		}
-		result += fmt.Sprintf("\n[Showing lines %d-%d of %d (20KB limit). Use offset=%d to continue.]",
+	if actualEnd < endIdx {
+		_, _ = fmt.Fprintf(&b, "\n[Showing lines %d-%d of %d (20KB limit). Use offset=%d to continue.]",
 			startIdx+1, actualEnd, totalLines, actualEnd+1)
 	} else if endIdx < totalLines {
-		result += fmt.Sprintf("\n[Showing lines %d-%d of %d. Use offset=%d to continue.]",
+		_, _ = fmt.Fprintf(&b, "\n[Showing lines %d-%d of %d. Use offset=%d to continue.]",
 			startIdx+1, endIdx, totalLines, endIdx+1)
 	}
 
-	return result
+	return b.String()
 }
 
 func (r *Registry) handleReadToolCall(ctx context.Context, readTool llm.ToolCall) (llm.Message, error) {
