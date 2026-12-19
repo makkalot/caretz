@@ -27,9 +27,17 @@ type Handoff struct {
 	Discoveries []string `json:"discoveries"`
 	// Invalid is set when the worker returned no valid handoff; its check
 	// still decides whether the work is done.
-	Invalid bool         `json:"-"`
+	Invalid bool `json:"-"`
+	// Crashed is why the worker's run broke off because its model could
+	// not be reached. The work it did is kept, and its check still decides.
+	Crashed string       `json:"-"`
 	Stats   *tasks.Stats `json:"-"`
 }
+
+// WorkerCrashWait is how long the engine waits after a worker lost its
+// model before it checks the work and lets the next attempt start, so a
+// short outage does not use up the task's attempts.
+const WorkerCrashWait = time.Minute
 
 type PlanRequest struct {
 	Reason string
@@ -129,6 +137,8 @@ type Engine struct {
 	Limits Limits
 	Now    func() time.Time
 	Notify func(ctx context.Context, message string)
+	// Sleep waits for d or until ctx ends; nil uses a timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 
 	state State
 }
@@ -561,6 +571,8 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 	data := TaskWorkedData{TaskID: task.ID, Result: handoff.Result, Notes: handoff.Notes, Discoveries: handoff.Discoveries, Stats: handoff.Stats, Status: TaskAttempted, WorkerStatus: WorkerBlocked}
 	switch {
+	case handoff.Crashed != "":
+		data.Result, data.Notes, data.WorkerStatus = "crashed", "worker run broke off: "+handoff.Crashed, WorkerContinue
 	case handoff.Invalid:
 		data.Result, data.Notes, data.WorkerStatus = "ok", "worker returned no valid handoff", WorkerContinue
 	case handoff.Result == "ok":
@@ -574,6 +586,11 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 	if err := e.emit(EventTaskWorked, Compact(data.Notes, 500), task.ID, data); err != nil {
 		return err
+	}
+	if handoff.Crashed != "" {
+		// The check then runs, and a failing one retries the task as usual.
+		e.notify(ctx, fmt.Sprintf("goal worker lost its model; checking its work in %s: %s", WorkerCrashWait, Preview(handoff.Crashed, 120)))
+		return e.sleep(ctx, WorkerCrashWait)
 	}
 	e.notify(ctx, "goal worker finished: "+Preview(task.Title, 80))
 	task = e.state.Tasks[index]
@@ -1118,5 +1135,19 @@ func (e *Engine) now() time.Time {
 func (e *Engine) notify(ctx context.Context, message string) {
 	if e.Notify != nil {
 		e.Notify(ctx, message)
+	}
+}
+
+func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
+	if e.Sleep != nil {
+		return e.Sleep(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }

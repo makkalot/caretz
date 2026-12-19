@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/config"
@@ -16,6 +17,7 @@ import (
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/internal/uuid"
 	"github.com/makkalot/caretz/lib/eventing"
+	"github.com/makkalot/caretz/lib/llm"
 	"github.com/makkalot/caretz/lib/types"
 )
 
@@ -167,8 +169,13 @@ func newGoalEngine(ctx context.Context, session *agent.AgentSession) *goal.Engin
 		Exec:   goalExec{session: session},
 		Limits: goalLimits,
 		Notify: EmitProgress,
+		Sleep:  goalSleep,
 	}
 }
+
+// goalSleep is the engine's wait after a worker lost its model; nil uses a
+// timer. Tests replace it.
+var goalSleep func(ctx context.Context, d time.Duration) error
 
 // stepGoal feeds one input to the goal engine and reports the stage it
 // stopped in. Exit codes come from that stage.
@@ -725,12 +732,18 @@ func runGoalWorker(ctx context.Context, session *agent.AgentSession, state goal.
 		// The worker may still have done the work; its check decides.
 		callErr = nil
 	}
+	crashed := ""
+	if callErr != nil && ctx.Err() == nil && llm.IsUnreachable(callErr) {
+		// The model went away mid-task, after the provider's own retries:
+		// the engine waits, checks the work, and retries the task.
+		crashed = callErr.Error()
+	}
 	stats, finishErr := finishGoalChild(session, child, "goal-worker", callErr)
 	_ = child.Close()
-	if finishErr != nil {
+	if finishErr != nil && crashed == "" {
 		return goal.Handoff{}, finishErr
 	}
-	return goal.Handoff{Result: handoff.Result, Notes: handoff.Notes, Discoveries: handoff.Discoveries, Invalid: invalid, Stats: stats}, nil
+	return goal.Handoff{Result: handoff.Result, Notes: handoff.Notes, Discoveries: handoff.Discoveries, Invalid: invalid, Crashed: crashed, Stats: stats}, nil
 }
 
 func goalWorkerPrompt(state goal.State, task goal.Task, protected []string) string {

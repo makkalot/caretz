@@ -52,6 +52,10 @@ check:
   attempt fails differently, for up to three attempts. The same failure twice,
   or a third failed attempt, sends the task back to the planner, which sees
   how many attempts it took.
+- A worker whose model server becomes unreachable mid-task counts as a
+  failed attempt, not a failed goal: Caretz keeps its work, waits a minute,
+  runs the check, and retries the task if it fails. Any other worker error
+  stops the goal; `/goal:retry` picks it up again.
 - If a check fails again after the planner changed course, Caretz pauses and
   asks you what to do differently. This compares which check failed, not its
   output, so output that changes from run to run, such as temp file names,

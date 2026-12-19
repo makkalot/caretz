@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,6 +38,8 @@ type goalMockProvider struct {
 	// chat, when set, answers the session's own model first; ok=false
 	// falls through to the goal roles.
 	chat func(messages []llm.Message) (response llm.Response, ok bool)
+	// workerErr, when it returns an error, fails that worker call.
+	workerErr func(call int) error
 
 	planCalls, workerCalls, reviewCalls, judgeCalls, proveCalls           int
 	planPrompts, workerPrompts, reviewPrompts, judgePrompts, provePrompts []string
@@ -106,6 +109,11 @@ func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.Too
 		m.workerCalls++
 		m.calls = append(m.calls, "worker")
 		m.workerPrompts = append(m.workerPrompts, prompt)
+		if m.workerErr != nil {
+			if err := m.workerErr(m.workerCalls); err != nil {
+				return llm.Response{}, err
+			}
+		}
 		if m.worker != nil {
 			return goalMockAnswer(m.worker(m.workerCalls, prompt)), nil
 		}
@@ -1016,6 +1024,58 @@ func TestGoalInvalidWorkerHandoffStillRunsCheck(t *testing.T) {
 	state := mustLoadGoal(t, session)
 	if result.ExitCode != 0 || state.Tasks[0].Status != "done" || state.Tasks[0].LastOutcome != "worker returned no valid handoff" || state.Tasks[0].WorkerStatus != goal.WorkerContinue {
 		t.Fatalf("result = %+v, task = %+v", result, state.Tasks[0])
+	}
+}
+
+// stubGoalSleep records the engine's waits instead of sleeping.
+func stubGoalSleep(t *testing.T) *[]time.Duration {
+	t.Helper()
+	var waits []time.Duration
+	goalSleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	t.Cleanup(func() { goalSleep = nil })
+	return &waits
+}
+
+func TestGoalWorkerThatLostItsModelIsRetried(t *testing.T) {
+	waits := stubGoalSleep(t)
+	unreachable := fmt.Errorf("LLM request failed after 3 attempts: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")})
+	provider := &goalMockProvider{workerErr: func(call int) error {
+		if call == 1 {
+			return unreachable
+		}
+		return nil
+	}}
+	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
+	defer closeGoalTestSession(t, session)
+	checks := 0
+	setGoalRunner(session, func(command string) (string, string, error) {
+		if strings.HasPrefix(command, "true # task") {
+			if checks++; checks == 1 {
+				return "", "rows missing", fmt.Errorf("exit status 1")
+			}
+		}
+		return defaultGoalRunner(command)
+	})
+	result := runGoalCommand(t, session, GoalCommand{}, "--yes export rows")
+	state := mustLoadGoal(t, session)
+	if result.ExitCode != 0 || state.Stage != goal.Done || provider.workerCalls != 2 || state.Tasks[0].Attempts != 2 {
+		t.Fatalf("result = %+v, stage %s %q, workers %d, task %+v", result, state.Stage, state.ExitReason, provider.workerCalls, state.Tasks[0])
+	}
+	if len(*waits) != 1 || (*waits)[0] != goal.WorkerCrashWait {
+		t.Fatalf("waits = %v", *waits)
+	}
+}
+
+// Only a lost model is retried; any other worker failure still stops the goal.
+func TestGoalWorkerFailingOtherwiseStalls(t *testing.T) {
+	waits := stubGoalSleep(t)
+	provider := &goalMockProvider{workerErr: func(int) error { return errors.New("model rejected the request") }}
+	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
+	defer closeGoalTestSession(t, session)
+	runGoalCommand(t, session, GoalCommand{}, "--yes export rows")
+	state := mustLoadGoal(t, session)
+	if state.Stage != goal.Stalled || !strings.Contains(state.ExitReason, "model rejected the request") || provider.workerCalls != 1 || len(*waits) != 0 {
+		t.Fatalf("stage %s %q, workers %d, waits %v", state.Stage, state.ExitReason, provider.workerCalls, *waits)
 	}
 }
 

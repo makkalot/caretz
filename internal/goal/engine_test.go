@@ -61,6 +61,8 @@ type fakeRoles struct {
 	verdicts []Verdict
 	requests []PlanRequest
 	workers  int
+	// crashes is how many worker runs lose their model before one finishes.
+	crashes int
 	// review, when set, replaces the default review.
 	review *Review
 	// prove returns the proof of each finding; nil leaves every finding
@@ -97,6 +99,10 @@ func (r *fakeRoles) Plan(_ context.Context, _ State, request PlanRequest) (Propo
 
 func (r *fakeRoles) Work(context.Context, State, Task) (Handoff, error) {
 	r.workers++
+	if r.crashes > 0 {
+		r.crashes--
+		return Handoff{Crashed: "dial tcp 10.0.0.1:8001: i/o timeout", Stats: &tasks.Stats{TotalTokens: 500}}, nil
+	}
 	return Handoff{Result: "ok", Notes: "done", Stats: &tasks.Stats{TotalTokens: 1000, CachedPromptTokens: 400}}, nil
 }
 
@@ -241,6 +247,52 @@ func TestEngineRetriesTaskCheckThenEscalates(t *testing.T) {
 	// masked) fails it, and the same failure report twice stalls the goal.
 	if state.Stage != Stalled || !strings.Contains(state.ExitReason, "no progress") || roles.workers != 6 {
 		t.Fatalf("state = %s %q, workers %d", state.Stage, state.ExitReason, roles.workers)
+	}
+}
+
+// A worker that loses its model is a failed attempt, not a stalled goal:
+// the engine waits, checks the work, and retries the task.
+func TestEngineRetriesWorkerThatLostItsModel(t *testing.T) {
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{"check-1": {{Status: CheckFailed, Reason: "exit 1: not done", Tail: "not done"}}}}
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}, crashes: 1}
+	engine, store, _ := newTestEngine(roles, exec)
+	var waits []time.Duration
+	engine.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil || state.Stage != Done || roles.workers != 2 || state.Tasks[0].Attempts != 2 {
+		t.Fatalf("stage %s %q, workers %d, task %+v, %v", state.Stage, state.ExitReason, roles.workers, state.Tasks[0], err)
+	}
+	if !reflect.DeepEqual(waits, []time.Duration{WorkerCrashWait}) {
+		t.Fatalf("waits = %v, want one %s", waits, WorkerCrashWait)
+	}
+	var crashed TaskWorkedData
+	for _, event := range store.events {
+		if event.Type == EventTaskWorked {
+			_ = json.Unmarshal(event.Data, &crashed)
+			break
+		}
+	}
+	if crashed.Result != "crashed" || crashed.Status != TaskAttempted || !strings.Contains(crashed.Notes, "i/o timeout") {
+		t.Fatalf("first attempt = %+v", crashed)
+	}
+}
+
+// Stopping the goal during the wait interrupts it and keeps the work, so a
+// resume runs the task's check first.
+func TestEngineInterruptedWhileWaitingAfterWorkerCrash(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}, crashes: 1}
+	exec := &fakeExec{}
+	engine, _, _ := newTestEngine(roles, exec)
+	ctx, cancel := context.WithCancel(context.Background())
+	engine.Sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
+	state, err := engine.Step(ctx, start(true))
+	if err != nil || state.Stage != Interrupted || state.Tasks[0].Status != TaskAttempted {
+		t.Fatalf("stage %s, task %s, %v", state.Stage, state.Tasks[0].Status, err)
+	}
+	engine.Sleep = nil
+	state, err = engine.Step(context.Background(), Resume{})
+	if err != nil || state.Stage != Done || roles.workers != 1 || !slices.Contains(exec.ran, "check-1") {
+		t.Fatalf("resumed: stage %s %q, workers %d, ran %v, %v", state.Stage, state.ExitReason, roles.workers, exec.ran, err)
 	}
 }
 
