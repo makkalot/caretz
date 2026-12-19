@@ -447,17 +447,17 @@ func (r *Runner) RunContextOptions(ctx context.Context, cwd, command string, opt
 
 	err = cmd.Wait()
 
-	if ctx.Err() == context.DeadlineExceeded {
-		return "", "", fmt.Errorf("command timed out after %d seconds", timeout)
-	}
-	if ctx.Err() == context.Canceled {
-		return "", "", ctx.Err()
-	}
-
 	stdout := stdoutBuf.String()
 	if lw.truncated {
-		stdout += "\n[output truncated - exceeded 1MB limit]"
+		stdout += "\n" + OutputLimitNotice
 	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return stdout, stderrBuf.String(), fmt.Errorf("command timed out after %d seconds", timeout)
+	}
+	if ctx.Err() == context.Canceled {
+		return stdout, stderrBuf.String(), ctx.Err()
+	}
+
 	if proxy != nil {
 		if target := proxy.takeBlocked(); target != "" {
 			return stdout, stderrBuf.String(), &NetworkBlockedError{Target: target}

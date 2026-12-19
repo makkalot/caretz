@@ -34,6 +34,31 @@ func textResponse(status int, contentType, body string) *http.Response {
 	}
 }
 
+func TestWebFetchMaxBytesLimitsOnlyThePreview(t *testing.T) {
+	page := strings.Repeat("text ", 16000) + "end of page"
+	r := &Registry{HTTPClient: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return textResponse(200, "text/html", "<html><body>"+page+"</body></html>"), nil
+	})}
+	call := makeToolCall("WebFetch", "fetch", map[string]any{"url": "http://1.1.1.1/document", "max_bytes": 1000})
+	result, err := r.HandleToolCall(call)
+	if err != nil || !strings.HasSuffix(result.Content, page) {
+		t.Fatalf("WebFetch returned %d bytes, error %v", len(result.Content), err)
+	}
+	if limit := r.ResultOutputLimit(call); limit != 1000 {
+		t.Fatalf("preview limit = %d, want 1000", limit)
+	}
+}
+
+func TestWebFetchMarksHTTPCaptureLimit(t *testing.T) {
+	r := &Registry{HTTPClient: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return textResponse(200, "text/plain", strings.Repeat("x", maxToolHTTPBody)+"omitted"), nil
+	})}
+	result, err := r.HandleToolCall(makeToolCall("WebFetch", "fetch", map[string]any{"url": "http://1.1.1.1"}))
+	if err != nil || strings.Count(result.Content, "x") != maxToolHTTPBody || !strings.HasSuffix(result.Content, HTTPOutputLimitNotice) {
+		t.Fatalf("WebFetch cap failed: %d bytes, error %v", len(result.Content), err)
+	}
+}
+
 func TestRegistryToolDefinitions_WebSearchGatedByProviderKey(t *testing.T) {
 	withoutKey := (&Registry{}).ToolDefinitions()
 	if hasToolDefinition(withoutKey, "WebSearch") {

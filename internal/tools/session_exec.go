@@ -58,15 +58,15 @@ func (r *Registry) runSessionBash(ctx context.Context, toolCall llm.ToolCall, cw
 	stdout, stderr, runErr := session.Run(ctx, cwd, command, opts)
 	if runErr != nil {
 		if ctx.Err() != nil {
-			return llm.Message{Role: llm.RoleTool, ToolCallID: toolCall.ID, Content: TruncateBashOutput(stdout+stderr+fmt.Sprintf("\n[Command interrupted; output may be incomplete.]\n%v", runErr), MaxBashOutputBytes)}, errors.Join(ctx.Err(), runErr)
+			return llm.Message{Role: llm.RoleTool, ToolCallID: toolCall.ID, Content: stdout + stderr + fmt.Sprintf("\n[Command interrupted; output may be incomplete.]\n%v", runErr)}, errors.Join(ctx.Err(), runErr)
 		}
 		var blocked *sandbox.NetworkBlockedError
 		if errors.As(runErr, &blocked) {
 			return llm.Message{}, networkBlocked(toolCall.ID, command, stdout, stderr, blocked)
 		}
-		failed := llm.Message{Role: llm.RoleTool, Content: TruncateBashOutput(stdout+fmt.Sprintf("error: %v", runErr), MaxBashOutputBytes), ToolCallID: toolCall.ID}
+		failed := llm.Message{Role: llm.RoleTool, Content: stdout + fmt.Sprintf("error: %v", runErr), ToolCallID: toolCall.ID}
 		if stderr != "" {
-			failed.Content = TruncateBashOutput(stdout+"sandbox error: "+stderr, MaxBashOutputBytes)
+			failed.Content = stdout + "sandbox error: " + stderr
 		}
 		if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, background, failed, false); escalation != nil {
 			return llm.Message{}, escalation
@@ -78,7 +78,7 @@ func (r *Registry) runSessionBash(ctx context.Context, toolCall llm.ToolCall, cw
 	} else if background {
 		stdout += "\nNo message comes when it exits, and your task ends with your turn: check its log or exit status before you finish."
 	}
-	result := llm.Message{Role: llm.RoleTool, Content: TruncateBashOutput(stdout, MaxBashOutputBytes), ToolCallID: toolCall.ID}
+	result := llm.Message{Role: llm.RoleTool, Content: stdout, ToolCallID: toolCall.ID}
 	if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, background, result, true); escalation != nil {
 		return llm.Message{}, escalation
 	}

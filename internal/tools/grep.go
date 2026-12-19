@@ -22,24 +22,15 @@ type GrepToolArguments struct {
 }
 
 func TruncateLine(line string, maxChars int) string {
-	if len(line) <= maxChars {
-		return line
+	if len(line) > maxChars {
+		for i := range line {
+			if maxChars == 0 {
+				return line[:i] + "... [truncated]"
+			}
+			maxChars--
+		}
 	}
-	return line[:maxChars] + "... [truncated]"
-}
-
-func TruncateHead(output string, maxBytes int) (string, bool) {
-	if len(output) <= maxBytes {
-		return output, false
-	}
-	cutoff := maxBytes
-	for cutoff > 0 && output[cutoff-1] != '\n' {
-		cutoff--
-	}
-	if cutoff == 0 {
-		cutoff = maxBytes
-	}
-	return output[:cutoff], true
+	return line
 }
 
 func Shelljoin(args []string) string {
@@ -139,17 +130,12 @@ func (r *Registry) handleGrepToolCall(ctx context.Context, grepTool llm.ToolCall
 
 	output := strings.Join(processed, "\n")
 
-	output, byteTruncated := TruncateHead(output, MaxToolOutputBytes)
-
 	var notices []string
 	if matchCount >= limit {
 		notices = append(notices, fmt.Sprintf("[%d matches limit reached. Use limit=%d for more, or refine pattern]", limit, limit*2))
 	}
 	if lineTruncated {
 		notices = append(notices, fmt.Sprintf("[Some lines truncated to %d chars. Use Read tool to see full lines]", MaxGrepLineChars))
-	}
-	if byteTruncated {
-		notices = append(notices, "[Output truncated at 50KB limit]")
 	}
 	if skippedUnreadable {
 		notices = append(notices, "[Some paths are protected and were not searched]")
@@ -222,7 +208,7 @@ func ripgrepCommand(args GrepToolArguments, searchPath string, limit int) string
 }
 
 func grepFallbackCommand(args GrepToolArguments, searchPath string, limit int) string {
-	grepArgs := []string{"-R", "-n"}
+	grepArgs := []string{"-R", "-n", "--exclude-dir=tool-output"}
 	if args.IgnoreCase {
 		grepArgs = append(grepArgs, "-i")
 	}

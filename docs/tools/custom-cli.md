@@ -86,6 +86,10 @@ go build -o my-caretz .
   arguments as a JSON string in `call.Arguments`.
 - The returned string becomes the tool result. A returned error is shown to the
   model as `error: ...`, so it can correct its arguments and retry.
+- Custom tools automatically get [saved output and previews](_index.md#open-long-tool-results).
+  Leave `OutputLimit` at zero for the default 20 KiB. Set a positive byte
+  limit to request a shorter preview, with room for the saved-path notice,
+  or use `-1` when the tool pages its own results.
 - Names must be unique and can't reuse a built-in name such as `Bash`.
 - Custom tools follow `--tools`, `--disable-tool`, and profile tool lists.
 - Handlers run in your process with your permissions, not in the Bash sandbox.

@@ -35,11 +35,13 @@ Brave fails, for example when the free monthly quota runs out. A Tavily key also
 to 20. The model can narrow a search by domain, recency (`day`, `week`,
 `month`, `year`), or topic such as news.
 
-`WebFetch` reads one `http` or `https` URL and returns its readable content,
-20 KB by default and up to 50 KB. Tavily returns Markdown or text. Without
-Tavily, or when Tavily fails, Caretz fetches the page itself and turns HTML into
-plain text. It doesn't run JavaScript, so a page that renders in the browser
-may come back nearly empty.
+`WebFetch` reads one `http` or `https` URL and returns its readable content.
+It reads up to 1 MiB on direct fetches. The `max_bytes` argument can shorten
+the default 20 KiB model preview. Caretz still captures the page and saves
+the extracted text when it exceeds the preview budget. Tavily returns Markdown
+or text. Without Tavily, or when Tavily fails, Caretz fetches the page itself
+and turns HTML into plain text. It doesn't run JavaScript, so a page that
+renders in the browser may come back nearly empty.
 Direct fetches follow up to five redirects and refuse private, loopback, and
 link-local addresses.
 

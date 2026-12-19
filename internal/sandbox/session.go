@@ -47,15 +47,26 @@ type sessionRequest struct {
 }
 
 type sessionResponse struct {
-	ID       uint64 `json:"id"`
-	Type     string `json:"type"`
-	Stdout   string `json:"stdout,omitempty"`
-	Stderr   string `json:"stderr,omitempty"`
-	Error    string `json:"error,omitempty"`
-	ExitCode int    `json:"exit_code"`
-	PID      int    `json:"pid,omitempty"`
+	ID              uint64 `json:"id"`
+	Type            string `json:"type"`
+	Stdout          string `json:"stdout,omitempty"`
+	Stderr          string `json:"stderr,omitempty"`
+	StdoutTruncated bool   `json:"stdout_truncated,omitempty"`
+	StderrTruncated bool   `json:"stderr_truncated,omitempty"`
+	Error           string `json:"error,omitempty"`
+	ExitCode        int    `json:"exit_code"`
+	PID             int    `json:"pid,omitempty"`
 	// Signal names the signal that ended a background job ("exited" only).
 	Signal string `json:"signal,omitempty"`
+}
+
+func (r *sessionResponse) markTruncated() {
+	if r.StdoutTruncated {
+		r.Stdout += "\n" + OutputLimitNotice
+	}
+	if r.StderrTruncated {
+		r.Stderr += "\n" + OutputLimitNotice
+	}
 }
 
 type tailLogWriter struct {
@@ -297,10 +308,11 @@ func (s *Session) Run(ctx context.Context, cwd, command string, opts RunOptions)
 		select {
 		case result := <-done:
 			if result.err == nil {
-				resp.Stdout, resp.Stderr = result.resp.Stdout, result.resp.Stderr
+				resp = result.resp
 			}
 		default:
 		}
+		resp.markTruncated()
 		return resp.Stdout, resp.Stderr, errors.Join(ctx.Err(), cancelErr)
 	}
 	if got.err != nil {
@@ -316,6 +328,7 @@ func (s *Session) Run(ctx context.Context, cwd, command string, opts RunOptions)
 	if resp.ExitCode < -1 || resp.ExitCode > 255 {
 		return s.fail(fmt.Errorf("invalid supervisor exit status"))
 	}
+	resp.markTruncated()
 	if s.recreated {
 		resp.Stdout = "[Session execution supervisor was recreated; previous background jobs and temporary state were lost.]\n" + resp.Stdout
 		s.recreated = false
@@ -665,8 +678,8 @@ func runSessionSupervisor() {
 				}
 			}
 			if buffers, ok := outputs[req.CancelID]; ok {
-				ack.Stdout = buffers[0].String()
-				ack.Stderr = buffers[1].String()
+				ack.Stdout, ack.StdoutTruncated = buffers[0].snapshot()
+				ack.Stderr, ack.StderrTruncated = buffers[1].snapshot()
 			}
 			activeMu.Unlock()
 			respond(ack)
@@ -793,7 +806,8 @@ func runSessionSupervisor() {
 				delete(requestGroups, req.ID)
 			}
 			activeMu.Unlock()
-			resp.Stdout, resp.Stderr = stdout.String(), stderr.String()
+			resp.Stdout, resp.StdoutTruncated = stdout.snapshot()
+			resp.Stderr, resp.StderrTruncated = stderr.snapshot()
 			if timedOut {
 				resp.Error = fmt.Sprintf("command timed out after %d seconds", req.TimeoutSeconds)
 			} else if err != nil {

@@ -940,11 +940,37 @@ func TestConformanceProcessOutputBounded(t *testing.T) {
 		if len(out) > sandboxMaxOutput+256 {
 			t.Fatalf("output length %d exceeds limit %d", len(out), sandboxMaxOutput)
 		}
+		if !strings.HasSuffix(out, OutputLimitNotice) {
+			t.Fatal("missing sandbox output limit notice")
+		}
 	})
-	out, _, err := NewRunner(Config{}).Run(t.TempDir(), "seq 1 2000000")
-	if err != nil || !strings.HasSuffix(out, "[output truncated - exceeded 1MB limit]") {
-		t.Fatalf("one-shot truncation marker missing: tail=%q err=%v", out[max(0, len(out)-80):], err)
-	}
+}
+
+func TestConformanceToolOutputIsReadOnly(t *testing.T) {
+	requireConformance(t)
+	conformanceModes(t, NewRunner(Config{}), func(t *testing.T, run func(string, string, RunOptions) (string, string, error)) {
+		workspace := t.TempDir()
+		if err := os.MkdirAll(ToolOutputDir(workspace), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(ToolOutputDir(workspace), "result.txt")
+		if err := os.WriteFile(path, []byte("saved result\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, stderr, err := run(workspace, "cat .caretz/tool-output/result.txt", RunOptions{})
+		if err != nil || out != "saved result\n" {
+			t.Fatalf("read: stdout=%q stderr=%q err=%v", out, stderr, err)
+		}
+		for _, command := range []string{
+			"echo replaced > .caretz/tool-output/result.txt",
+			"echo new > .caretz/tool-output/other.txt",
+			"rm .caretz/tool-output/result.txt",
+		} {
+			if _, _, err := run(workspace, command, RunOptions{}); err == nil {
+				t.Errorf("sandbox allowed %q", command)
+			}
+		}
+	})
 }
 
 func TestConformanceProcessTimeoutKillsDescendants(t *testing.T) {

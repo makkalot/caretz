@@ -175,10 +175,15 @@ func (r *Registry) RunApprovedInteractiveCommand(ctx context.Context, command st
 }
 
 func (r *Registry) classifyCommandResult(ctx context.Context, cwd, command, stdout, stderr string, runErr error, errorPrefix string) (VerificationResult, error) {
-	result := VerificationResult{Command: command, ExitCode: -1}
+	result, err := r.classifyFullCommandResult(ctx, cwd, command, stdout, stderr, runErr, errorPrefix)
+	result.Stdout = TruncateBashOutput(result.Stdout, MaxBashOutputBytes)
+	result.Stderr = TruncateBashOutput(result.Stderr, MaxBashOutputBytes)
+	return result, err
+}
+
+func (r *Registry) classifyFullCommandResult(ctx context.Context, cwd, command, stdout, stderr string, runErr error, errorPrefix string) (VerificationResult, error) {
+	result := VerificationResult{Command: command, ExitCode: -1, Stdout: stdout, Stderr: stderr}
 	result.OutputFailure = verificationFailureOutput.MatchString(stdout) || verificationFailureOutput.MatchString(stderr)
-	result.Stdout = TruncateBashOutput(stdout, MaxBashOutputBytes)
-	result.Stderr = TruncateBashOutput(stderr, MaxBashOutputBytes)
 	if runErr == nil {
 		result.ExitCode = 0
 		return result, nil
