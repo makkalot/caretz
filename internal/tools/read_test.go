@@ -156,7 +156,10 @@ func TestReadPagesPastLongLines(t *testing.T) {
 		{"last", "before\n" + longLine, 2, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			workspace := t.TempDir()
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			const path = "big.txt"
 			if err := os.WriteFile(filepath.Join(workspace, path), []byte(tc.content), 0o600); err != nil {
 				t.Fatal(err)

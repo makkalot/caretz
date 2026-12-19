@@ -22,7 +22,10 @@ import (
 )
 
 func TestToolOutputPreviewLimits(t *testing.T) {
-	workspace := t.TempDir()
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	registry := (&tools.Registry{}).WithTool(tools.Tool{
 		Definition:  llm.ToolDefinition{Name: "Small", Description: "return text"},
 		Handler:     func(context.Context, llm.ToolCall) (string, error) { return "", nil },
@@ -123,7 +126,9 @@ func TestToolOutputStorageCapsAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := toolOutputStore{workspace: store.workspace, session: "other"}
-	other.initialize(now)
+	if err := other.initialize(now); err != nil {
+		t.Fatal(err)
+	}
 	assertMissingOutput(t, paths[2])
 	assertOutputMode(t, paths[1], 0o600)
 
@@ -170,7 +175,11 @@ func TestSessionStartupCleanupUsesClockAndSkipsLockedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	})
 	started := make(chan error, 1)
 	go func() { started <- start("locked") }()
 	select {
@@ -201,21 +210,42 @@ func assertMissingOutput(t *testing.T, path string) {
 
 func TestToolOutputRefusesSymlinks(t *testing.T) {
 	content := strings.Repeat("x", tools.MaxToolOutputBytes+1)
-	for _, name := range []string{".caretz", ".caretz/tool-output", ".caretz/tool-output/session", fmt.Sprintf(".caretz/tool-output/session/Bash-%x.txt", sha256.Sum256([]byte(content)))} {
+	outputFile := fmt.Sprintf(".caretz/tool-output/session/Bash-%x.txt", sha256.Sum256([]byte(content)))
+	for _, name := range []string{".caretz", ".caretz/tool-output", ".caretz/tool-output/session", outputFile} {
 		t.Run(name, func(t *testing.T) {
-			workspace, outside := t.TempDir(), t.TempDir()
+			workspace, _ := workspaceWithSymlinkedParent(t)
+			outside := t.TempDir()
 			link := filepath.Join(workspace, name)
 			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, link); err != nil {
+			target := outside
+			if name == outputFile {
+				target = filepath.Join(outside, "existing.txt")
+				if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, link); err != nil {
 				t.Fatal(err)
 			}
-			loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: toolOutputStore{workspace: workspace, session: "session"}}
-			loop.toolOutput.initialize(time.Now())
+			registry := &tools.Registry{WorkspaceDir: workspace}
+			loop := &AgentLoop{toolRegistry: registry, toolOutput: toolOutputStore{workspace: workspace, session: "session"}}
 			preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, content)
 			if path != "" || !strings.Contains(preview, "Full output was not saved") {
 				t.Fatal("did not report refused storage")
+			}
+			args, err := json.Marshal(map[string]string{"file_path": outputFile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = registry.HandleToolCallContext(t.Context(), llm.ToolCall{Name: "Read", ID: "read", Arguments: string(args)})
+			if err == nil || !strings.Contains(err.Error(), "symlink in path not allowed") {
+				t.Errorf("Read should refuse a link inside the workspace, got %v", err)
+			}
+			if name == outputFile {
+				assertSavedToolOutput(t, target, content)
+				return
 			}
 			entries, err := os.ReadDir(outside)
 			if err != nil || len(entries) != 0 {
@@ -223,6 +253,64 @@ func TestToolOutputRefusesSymlinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func workspaceWithSymlinkedParent(t *testing.T) (alias, canonical string) {
+	t.Helper()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical = filepath.Join(parent, "workspace")
+	if err := os.Mkdir(canonical, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(link, "workspace"), canonical
+}
+
+func TestSavedToolOutputUnderSymlinkedWorkspaceParent(t *testing.T) {
+	workspace, canonical := workspaceWithSymlinkedParent(t)
+	registry := &tools.Registry{WorkspaceDir: workspace}
+	session, err := NewAgentSession("test", "output", SessionParams{
+		BaseDir: t.TempDir(), WorkspaceDir: workspace, Provider: &mockProvider{}, ToolRegistry: registry,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeToolOutputTestSession(t, session)
+	content := strings.Repeat("saved line\n", 3000)
+	preview, path := session.previewToolOutput(llm.ToolCall{Name: "Bash"}, content)
+	rel := filepath.Join(".caretz", "tool-output", "output", fmt.Sprintf("Bash-%x.txt", sha256.Sum256([]byte(content))))
+	if path != filepath.Join(canonical, rel) || !strings.Contains(preview, path) {
+		t.Fatalf("preview did not identify the canonical saved file: %q", path)
+	}
+	assertSavedToolOutput(t, path, content)
+
+	for _, readPath := range []string{path, filepath.Join(workspace, rel), rel} {
+		args, err := json.Marshal(map[string]any{"file_path": readPath, "limit": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := session.ToolRegistry().HandleToolCallContext(t.Context(), llm.ToolCall{
+			Name: "Read", ID: "read", Arguments: string(args),
+		})
+		if err != nil || !strings.Contains(result.Content, "1: saved line") {
+			t.Errorf("Read %q: %q, %v", readPath, result.Content, err)
+		}
+	}
+}
+
+func closeToolOutputTestSession(t *testing.T, session *AgentSession) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := session.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestAgentToolOutputResultPaths(t *testing.T) {
@@ -274,7 +362,7 @@ func TestAgentToolOutputResultPaths(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer session.Close()
+			closeToolOutputTestSession(t, session)
 			_, err = session.Call(ctx, "run report")
 			if branch == "interrupted" {
 				if !errors.Is(err, context.Canceled) {
@@ -341,7 +429,7 @@ func TestAgentToolOutputResultPaths(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer resumed.Close()
+				closeToolOutputTestSession(t, resumed)
 				for _, message := range resumed.GetContextMessages() {
 					if message.ToolCallID == call.ID && message.Content == preview {
 						return
@@ -372,7 +460,7 @@ func TestSavedToolOutputReadableInPlanModeAndChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer parent.Close()
+	closeToolOutputTestSession(t, parent)
 	line := "middle of the saved result"
 	content := strings.Repeat("rows before\n", 3000) + line + "\n" + strings.Repeat("rows after\n", 3000)
 	_, path := parent.previewToolOutput(llm.ToolCall{Name: "Bash"}, content)
@@ -382,7 +470,7 @@ func TestSavedToolOutputReadableInPlanModeAndChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer child.Close()
+	closeToolOutputTestSession(t, child)
 	call := func(name string, args map[string]any) llm.ToolCall {
 		data, err := json.Marshal(args)
 		if err != nil {
