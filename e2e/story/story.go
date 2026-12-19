@@ -82,11 +82,22 @@ func New(t testing.TB) *Story {
 // arguments, so a .feature file never shows a temporary path.
 const ConfigRootPlaceholder = "$CONFIG_ROOT"
 
-// expandRuns replaces ConfigRootPlaceholder with the config root and each
+// WorkspacePlaceholder stands for the scenario's workspace in scripted tool arguments.
+const WorkspacePlaceholder = "$WORKSPACE"
+
+// expandRuns replaces the config root and workspace placeholders and each
 // ResumesRun placeholder with the child session ID of that agent's latest run.
 func (s *Story) expandRuns(arguments string) string {
 	arguments = strings.ReplaceAll(arguments, ProjectMemoryPlaceholder, filepath.ToSlash(s.projectMemoryDir()))
 	arguments = strings.ReplaceAll(arguments, ConfigRootPlaceholder, filepath.ToSlash(s.Env.ConfigRoot))
+	if strings.Contains(arguments, WorkspacePlaceholder) {
+		workspace, err := filepath.EvalSymlinks(s.Env.WorkDir())
+		if err != nil {
+			s.t.Errorf("resolve workspace: %v", err)
+			return arguments
+		}
+		arguments = strings.ReplaceAll(arguments, WorkspacePlaceholder, filepath.ToSlash(workspace))
+	}
 	if !strings.Contains(arguments, "$RUN(") {
 		return arguments
 	}

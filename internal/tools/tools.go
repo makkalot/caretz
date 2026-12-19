@@ -233,7 +233,7 @@ func (r *Registry) resolveWorkspacePath(path string) (string, string, error) {
 		return "", "", err
 	}
 	if filepath.IsAbs(path) {
-		return path, cwd, nil
+		return filepath.Clean(path), cwd, nil
 	}
 	return filepath.Join(cwd, path), cwd, nil
 }

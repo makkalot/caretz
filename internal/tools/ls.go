@@ -32,7 +32,7 @@ func (r *Registry) handleLsToolCall(ctx context.Context, lsTool llm.ToolCall) (l
 	}
 	targetPath := cwd
 	if args.Path != "" {
-		targetPath = args.Path
+		targetPath = filepath.Clean(args.Path)
 		if !filepath.IsAbs(targetPath) {
 			targetPath = filepath.Join(cwd, targetPath)
 		}

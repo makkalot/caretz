@@ -37,6 +37,36 @@ func TestSandboxCannotReadFilesElsewhere(t *testing.T) {
 		Saw(story.Not(story.Contains("1234")))
 }
 
+func TestWorkspaceLinkCannotReadOutsideProject(t *testing.T) {
+	s := sandbox.Scenario(t, "A link in my project does not let caretz read files outside it")
+	s.Given().
+		File("../private/notes.txt", "private notes").
+		Folder("../private/inner").
+		Symlink("sub", "../private/inner").
+		Model(story.Calls("Read", `{"file_path":"`+story.WorkspacePlaceholder+`/sub/../notes.txt"}`)).
+		Model(story.Replies("There are no notes at that project path"))
+	s.When().Ask("read the notes at that project path")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("file not found")).
+		Saw(story.Not(story.Contains("private notes")))
+}
+
+func TestWorkspaceLinkCannotChangeOutsideProject(t *testing.T) {
+	s := sandbox.Scenario(t, "A link in my project does not let caretz change files outside it")
+	s.Given().
+		File("../private/notes.txt", "private notes").
+		Folder("../private/inner").
+		Symlink("sub", "../private/inner").
+		Model(story.Calls("Write", `{"file_path":"`+story.WorkspacePlaceholder+`/sub/../notes.txt","content":"project notes"}`)).
+		Model(story.Replies("I wrote the project notes"))
+	s.When().Ask("write the notes at that project path")
+	s.Then().
+		Succeeds().
+		File("notes.txt", story.Equals("project notes")).
+		File("../private/notes.txt", story.Equals("private notes"))
+}
+
 func TestSandboxWritableFolder(t *testing.T) {
 	s := sandbox.Scenario(t, "I can let caretz write to a folder outside my project")
 	s.Given().
