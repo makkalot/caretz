@@ -123,7 +123,7 @@ func (r *Registry) fetchViaTavilyExtract(ctx context.Context, targetURL, query, 
 
 	var resp tavilyExtractResponse
 	provider := tavilySearchProvider{apiKey: r.TavilyAPIKey, client: r.httpClient()}
-	if err := provider.post(ctx, tavilyExtractURL, body, &resp); err != nil {
+	if err := provider.post(ctx, tavilyExtractEndpoint, body, &resp); err != nil {
 		return "", "", err
 	}
 	if len(resp.Results) > 0 {

@@ -435,12 +435,12 @@ func (s *Story) expandAll(args []string) []string {
 	return out
 }
 
-// Env sets an environment variable for every later run. ConfigRootPlaceholder
-// in value stands for the scenario's config root.
+// Env sets an environment variable for every later run. Website host names
+// and ConfigRootPlaceholder in value expand to their scenario equivalents.
 func (g *Given) Env(key, value string) *Given {
 	g.s.record(phaseGiven, fmt.Sprintf("my shell has %s set to %q", key, value), nil)
 	value = strings.ReplaceAll(value, ConfigRootPlaceholder, g.s.Env.ConfigRoot)
-	g.s.Env.ExtraEnv = append(g.s.Env.ExtraEnv, key+"="+value)
+	g.s.Env.ExtraEnv = append(g.s.Env.ExtraEnv, key+"="+g.s.expand(value))
 	return g
 }
 

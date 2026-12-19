@@ -18,6 +18,7 @@ import (
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/eventing"
 	"github.com/makkalot/caretz/lib/llm"
+	"golang.org/x/sys/unix"
 )
 
 func TestToolOutputPreviewLimits(t *testing.T) {
@@ -126,10 +127,69 @@ func TestToolOutputStorageCapsAndRetention(t *testing.T) {
 	assertMissingOutput(t, paths[2])
 	assertOutputMode(t, paths[1], 0o600)
 
-	preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, strings.Repeat("o", 1<<20)+"\n"+sandbox.OutputLimitNotice)
-	if path == "" || !strings.Contains(preview, "saved file is incomplete (sandbox 1 MiB") {
-		t.Fatal("missing sandbox limit note")
+	for _, tc := range []struct{ tool, marker, notice string }{
+		{"Bash", sandbox.OutputLimitNotice, "sandbox 1 MiB"},
+		{"WebFetch", tools.HTTPOutputLimitNotice, "HTTP 1 MiB"},
+	} {
+		preview, path := loop.previewToolOutput(llm.ToolCall{Name: tc.tool}, strings.Repeat("o", 1<<20)+"\n"+tc.marker)
+		if path == "" || !strings.Contains(preview, "saved file is incomplete ("+tc.notice) {
+			t.Errorf("%s preview missing its capture limit note", tc.tool)
+		}
 	}
+}
+
+func TestSessionStartupCleanupUsesClockAndSkipsLockedStore(t *testing.T) {
+	store := toolOutputStore{workspace: t.TempDir(), session: "prior"}
+	now := time.Date(2020, time.January, 10, 0, 0, 0, 0, time.UTC)
+	saveAt := func(content string, age time.Duration) string {
+		t.Helper()
+		path, err := store.save("Bash", content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := now.Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	old := saveAt("expired output", toolOutputRetention+time.Hour)
+	recent := saveAt("recent output", toolOutputRetention-time.Hour)
+	base := t.TempDir()
+	start := func(id string) error {
+		session, err := NewAgentSession("test", id, SessionParams{
+			BaseDir: base, WorkspaceDir: store.workspace, Provider: &mockProvider{},
+			Now: func() time.Time { return now },
+		})
+		if err != nil {
+			return err
+		}
+		return session.Close()
+	}
+	root, err := store.openRoot(unix.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	started := make(chan error, 1)
+	go func() { started <- start("locked") }()
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("session startup waited for the tool output lock")
+	}
+	assertSavedToolOutput(t, old, "expired output")
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := start("unlocked"); err != nil {
+		t.Fatal(err)
+	}
+	assertMissingOutput(t, old)
+	assertSavedToolOutput(t, recent, "recent output")
 }
 
 func assertMissingOutput(t *testing.T, path string) {

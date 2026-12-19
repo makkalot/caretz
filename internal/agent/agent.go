@@ -359,7 +359,11 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 	}
 	outputWorkspace, _ := filepath.Abs(workspaceDir)
 	loop.toolOutput = toolOutputStore{workspace: outputWorkspace, session: channelId, incognito: params.InMemorySessionStore}
-	loop.toolOutput.initialize(time.Now())
+	now := params.Now
+	if now == nil {
+		now = time.Now
+	}
+	loop.toolOutput.initialize(now())
 
 	session := &AgentSession{
 		AgentLoop: loop,
