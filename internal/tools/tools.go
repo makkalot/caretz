@@ -651,7 +651,17 @@ func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, 
 			rel, err = filepath.Rel(filepath.Join(parent, base), absPath)
 		}
 		if err != nil || !filepath.IsLocal(rel) {
-			continue
+			// Only check aliases using the spelling the tool will open.
+			// Cleaning an input containing ".." can change its meaning
+			// when the preceding component is a symlink.
+			if filePath != absPath {
+				continue
+			}
+			var ok bool
+			rel, ok = relativeThroughRootParentAlias(absPath, parent, base)
+			if !ok {
+				continue
+			}
 		}
 		componentPath := parent
 		for _, part := range strings.Split(filepath.Join(base, rel), string(filepath.Separator)) {
@@ -664,6 +674,34 @@ func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, 
 		return true, ""
 	}
 	return false, "path outside allowed directory"
+}
+
+// relativeThroughRootParentAlias recognizes an absolute input such as
+// /var/.../workspace/file when the allowed root uses /private/var.
+// Resolve candidate prefixes only up to the parent of the allowed root.
+func relativeThroughRootParentAlias(path, parent, base string) (string, bool) {
+	separator := string(filepath.Separator)
+	parts := strings.Split(strings.TrimPrefix(path, separator), separator)
+	prefix := separator
+	root := filepath.Join(parent, base)
+	for i, part := range parts {
+		if prefix == parent && part == base {
+			return filepath.Join(parts[i+1:]...), true
+		}
+		prefix = filepath.Join(prefix, part)
+		info, err := os.Lstat(prefix)
+		if err != nil {
+			return "", false
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		prefix, err = filepath.EvalSymlinks(prefix)
+		if err != nil || prefix == root || strings.HasPrefix(prefix, root+separator) {
+			return "", false
+		}
+	}
+	return "", false
 }
 
 func (r *Registry) readableRoots() []string {
