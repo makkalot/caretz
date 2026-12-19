@@ -23,9 +23,10 @@ type loopGuardHooks struct {
 	cfg loopguard.Config
 	// judgeProvider resolves one model of the judge's chain; an empty ref
 	// is the session's current model.
-	judgeProvider func(ctx context.Context, ref, reasoning string) (llm.Provider, error)
-	record        func(record LoopGuardJudged)
-	notify        func(message string)
+	judgeProvider    func(ctx context.Context, ref, reasoning string) (llm.Provider, error)
+	record           func(record LoopGuardJudged)
+	recordRepetition func(record repetitionRecord)
+	notify           func(message string)
 	// unreachable holds the judge models already reported unreachable, so
 	// each is announced once per session.
 	unreachable sync.Map
@@ -59,21 +60,31 @@ func (m judgeModel) name(provider llm.Provider) string {
 }
 
 // SetLoopGuard turns the loop guard on for this session's turns; child and
-// sibling sessions inherit it. A disabled config removes it.
+// sibling sessions inherit it.
 func (a *AgentSession) SetLoopGuard(cfg loopguard.Config) {
 	a.loopGuardMu.Lock()
 	defer a.loopGuardMu.Unlock()
-	if !cfg.Enabled() {
-		a.loopGuard = nil
-		return
-	}
 	a.loopGuard = &loopGuardHooks{
 		cfg:           cfg.WithDefaults(),
 		judgeProvider: a.loopGuardJudgeProvider,
 		record: func(record LoopGuardJudged) {
-			payload, _ := json.Marshal(record)
+			payload, err := json.Marshal(record)
+			if err != nil {
+				a.logger.Warn("loop guard: failed to encode judgment: %v", err)
+				return
+			}
 			if err := a.AppendAuditEvent(types.NewEvent(types.NewOriginator(a.channelId, 0), LoopGuardJudgedEvent, string(payload))); err != nil {
 				a.logger.Warn("loop guard: failed to record event: %v", err)
+			}
+		},
+		recordRepetition: func(record repetitionRecord) {
+			payload, err := json.Marshal(record)
+			if err != nil {
+				a.logger.Warn("loop guard: failed to encode repetition: %v", err)
+				return
+			}
+			if err := a.AppendAuditEvent(types.NewEvent(types.NewOriginator(a.channelId, 0), LoopGuardRepetitionEvent, string(payload))); err != nil {
+				a.logger.Warn("loop guard: failed to record repetition: %v", err)
 			}
 		},
 		notify: func(message string) {
@@ -151,7 +162,7 @@ func (a *AgentLoop) loopGuardHooks() *loopGuardHooks {
 // messages is the turn's request context, ending with its new message.
 func (a *AgentLoop) newTurnLoopGuard(messages []llm.Message, summary bool) *turnLoopGuard {
 	hooks := a.loopGuardHooks()
-	if hooks == nil || summary || len(messages) == 0 {
+	if hooks == nil || !hooks.cfg.Enabled() || summary || len(messages) == 0 {
 		return nil
 	}
 	if provider := a.currentProvider(); provider != nil && !hooks.cfg.AppliesTo(provider.GetModel(), provider.GetBaseURL()) {

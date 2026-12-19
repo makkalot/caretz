@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -22,7 +23,6 @@ import (
 	"time"
 
 	"github.com/makkalot/caretz/internal/agent"
-	"github.com/makkalot/caretz/internal/chatgptauth"
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/peers"
@@ -1410,16 +1410,12 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 
 	provider := s.rt.Provider
-	if runtimeSettings.Model != s.rt.Settings.Model || runtimeSettings.ActiveModelRef != s.rt.Settings.ActiveModelRef || runtimeSettings.ReasoningEffort != s.rt.Settings.ReasoningEffort || !sameRequestParams(runtimeSettings.Params, s.rt.Settings.Params) || runtimeSettings.BaseURL != s.rt.Settings.BaseURL || runtimeSettings.APIKey != s.rt.Settings.APIKey || runtimeSettings.Protocol != s.rt.Settings.Protocol {
-		provider = chatgptauth.NewProvider(runtimeSettings.APIKey, runtimeSettings.BaseURL, runtimeSettings.Model, llm.OpenAIProviderOptions{
-			RequestTimeout:        runtimeSettings.LLMTimeout,
-			DisableRequestTimeout: runtimeSettings.LLMTimeout == 0,
-			MaxAttempts:           runtimeSettings.LLMMaxAttempts,
-			ReasoningEffort:       runtimeSettings.ReasoningEffort,
-			Params:                runtimeSettings.Params,
-			Protocol:              runtimeSettings.Protocol,
-			Logf:                  s.rt.Logger.Info,
-		})
+	model := runtimeSettings.modelOptions(fileConfig)
+	if runtimeSettings.Model != s.rt.Settings.Model || runtimeSettings.ActiveModelRef != s.rt.Settings.ActiveModelRef || runtimeSettings.ReasoningEffort != s.rt.Settings.ReasoningEffort ||
+		!sameRequestParams(runtimeSettings.Params, s.rt.Settings.Params) || runtimeSettings.BaseURL != s.rt.Settings.BaseURL || runtimeSettings.APIKey != s.rt.Settings.APIKey ||
+		runtimeSettings.Protocol != s.rt.Settings.Protocol || !reflect.DeepEqual(runtimeSettings.ThinkingOffSupported, s.rt.Settings.ThinkingOffSupported) ||
+		model.LocalModel != s.rt.FileConfig.IsLocalModel(s.rt.Settings.ActiveModelRef, s.rt.Settings.BaseURL) {
+		provider = newRuntimeProvider(model, s.rt.Logger.Info)
 	}
 	session, err := agent.NewAgentSession(adapter, id, agent.SessionParams{
 		BaseDir:            s.rt.SessionsDir,
@@ -1901,15 +1897,10 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 	if err := confirmCloudModelSwitch(ctx, session, switched, &policy, s.rt.HomeConfigPath, session.WorkspaceDir(), ref, settings.BaseURL, warn); err != nil {
 		return slashcmd.ModelSwitchResult{}, err
 	}
-	provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
-		RequestTimeout:        s.rt.Settings.LLMTimeout,
-		DisableRequestTimeout: s.rt.Settings.LLMTimeout == 0,
-		MaxAttempts:           s.rt.Settings.LLMMaxAttempts,
-		ReasoningEffort:       settings.ReasoningEffort,
-		Params:                settings.Params,
-		Protocol:              settings.Protocol,
-		Logf:                  s.rt.Logger.Info,
-	})
+	settings.ActiveModelRef = ref
+	settings.LLMTimeout = s.rt.Settings.LLMTimeout
+	settings.LLMMaxAttempts = s.rt.Settings.LLMMaxAttempts
+	provider := newRuntimeProvider(settings.modelOptions(switched), s.rt.Logger.Info)
 	if err := session.SwitchModel(provider, settings.ContextWindow, settings.ReservedTokens, settings.KeepRecentTokens, settings.SummaryTokens); err != nil {
 		return slashcmd.ModelSwitchResult{}, err
 	}

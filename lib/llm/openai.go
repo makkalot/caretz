@@ -16,19 +16,21 @@ import (
 )
 
 type openAIProvider struct {
-	apiKey          string
-	model           string
-	baseURL         string
-	httpClient      *http.Client
-	requestTimeout  time.Duration
-	reasoningEffort string
-	params          map[string]json.RawMessage
-	protocol        string
-	maxAttempts     int
-	initialBackoff  time.Duration
-	maxBackoff      time.Duration
-	logf            func(string, ...any)
-	chatGPTPlan     bool
+	localModel           bool
+	thinkingOffSupported bool
+	apiKey               string
+	model                string
+	baseURL              string
+	httpClient           *http.Client
+	requestTimeout       time.Duration
+	reasoningEffort      string
+	params               map[string]json.RawMessage
+	protocol             string
+	maxAttempts          int
+	initialBackoff       time.Duration
+	maxBackoff           time.Duration
+	logf                 func(string, ...any)
+	chatGPTPlan          bool
 
 	// streamIdleTimeout ends a chat stream silent this long after its
 	// first byte; 0 disables it.
@@ -44,6 +46,8 @@ const (
 )
 
 type OpenAIProviderOptions struct {
+	LocalModel            bool
+	ThinkingOffSupported  *bool
 	RequestTimeout        time.Duration
 	DisableRequestTimeout bool
 	MaxAttempts           int
@@ -275,20 +279,26 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 	if opts.ChatGPTPlan {
 		opts.Protocol = ProtocolResponses
 	}
+	thinkingOffSupported := strings.Contains(strings.ToLower(model), "qwen")
+	if opts.ThinkingOffSupported != nil {
+		thinkingOffSupported = *opts.ThinkingOffSupported
+	}
 	return &openAIProvider{
-		apiKey:          apiKey,
-		model:           model,
-		baseURL:         strings.TrimRight(baseURL, "/"),
-		httpClient:      httpClient,
-		requestTimeout:  opts.RequestTimeout,
-		reasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
-		params:          opts.Params,
-		protocol:        normalizeProtocol(opts.Protocol),
-		maxAttempts:     opts.MaxAttempts,
-		initialBackoff:  opts.InitialBackoff,
-		maxBackoff:      opts.MaxBackoff,
-		logf:            opts.Logf,
-		chatGPTPlan:     opts.ChatGPTPlan,
+		localModel:           opts.LocalModel,
+		thinkingOffSupported: thinkingOffSupported && normalizeProtocol(opts.Protocol) == ProtocolChatCompletions,
+		apiKey:               apiKey,
+		model:                model,
+		baseURL:              strings.TrimRight(baseURL, "/"),
+		httpClient:           httpClient,
+		requestTimeout:       opts.RequestTimeout,
+		reasoningEffort:      strings.TrimSpace(opts.ReasoningEffort),
+		params:               opts.Params,
+		protocol:             normalizeProtocol(opts.Protocol),
+		maxAttempts:          opts.MaxAttempts,
+		initialBackoff:       opts.InitialBackoff,
+		maxBackoff:           opts.MaxBackoff,
+		logf:                 opts.Logf,
+		chatGPTPlan:          opts.ChatGPTPlan,
 
 		streamIdleTimeout: opts.StreamIdleTimeout,
 	}
@@ -373,6 +383,10 @@ func (p *openAIProvider) GetModel() string {
 	return p.model
 }
 
+func (p *openAIProvider) IsLocalModel() bool { return p.localModel }
+
+func (p *openAIProvider) SupportsThinkingOff() bool { return p.thinkingOffSupported }
+
 func (p *openAIProvider) GetBaseURL() string {
 	return p.baseURL
 }
@@ -411,6 +425,9 @@ func (p *openAIProvider) ChatContext(ctx context.Context, systemPrompt string, m
 		cancel()
 		if err == nil {
 			return result, nil
+		}
+		if IsRepetitionError(err) {
+			return Response{}, err
 		}
 		if ctx.Err() != nil {
 			return Response{}, ctx.Err()
@@ -485,12 +502,12 @@ func (p *openAIProvider) chatOnce(ctx context.Context, params chatCompletionPara
 	if err != nil {
 		// A stream that went idle worked until it stalled: retry it, not
 		// the fallbacks for servers that cannot stream.
-		if isRateLimitError(err) || IsContextSizeError(err) || errors.Is(err, errStreamIdle) {
+		if IsRepetitionError(err) || isRateLimitError(err) || IsContextSizeError(err) || errors.Is(err, errStreamIdle) {
 			return Response{}, err
 		}
 		result, err = p.chatStreaming(ctx, params, false, onDelta)
 		if err != nil {
-			if isRateLimitError(err) || IsContextSizeError(err) {
+			if IsRepetitionError(err) || isRateLimitError(err) || IsContextSizeError(err) {
 				return Response{}, err
 			}
 			result, err = p.chatNonStreaming(ctx, params, onDelta)
@@ -511,6 +528,8 @@ func normalizeProtocol(protocol string) string {
 }
 
 func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPrompt string, messages []Message, tools []ToolDefinition, onDelta func(string)) (Response, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	params := p.responseNewParams(systemPrompt, messages, tools)
 	params.Stream = true
 	// The cache key routes a session's requests to the same prompt cache,
@@ -537,6 +556,12 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 	var usage Usage
 	var toolCalls []ToolCall
 	reasoningHandler := ReasoningHandlerFromContext(ctx)
+	reasoningDetector, answerDetector := repetitionDetectors(ctx)
+	repetition := func(stream, source string) error {
+		cancel()
+		return p.repetitionError(params, stream, source, usage, contentBuf.Len()+reasoningBuf.Len())
+	}
+	lastStream := "unknown"
 
 	err = readSSE(resp.Body, func(data []byte) error {
 		var event responsesStreamEvent
@@ -546,20 +571,33 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 		switch event.Type {
 		case "response.output_text.delta":
 			if event.Delta != "" {
+				lastStream = "answer"
 				contentBuf.WriteString(event.Delta)
+				if answerDetector.add(event.Delta) {
+					return repetition("answer", "detector")
+				}
 				if onDelta != nil {
 					onDelta(event.Delta)
 				}
 			}
 		case "response.reasoning_summary_text.delta":
 			if event.Delta != "" {
+				lastStream = "reasoning"
 				reasoningBuf.WriteString(event.Delta)
+				if reasoningDetector.add(event.Delta) {
+					return repetition("reasoning", "detector")
+				}
 				if reasoningHandler != nil {
 					reasoningHandler(ReasoningUpdate{Delta: event.Delta})
 				}
 			}
 		case "response.reasoning_summary_text.done":
 			if strings.TrimSpace(event.Text) != "" {
+				lastStream = "reasoning"
+				if reasoningBuf.Len() == 0 && reasoningDetector.add(event.Text) {
+					reasoningBuf.WriteString(event.Text)
+					return repetition("reasoning", "detector")
+				}
 				reasoningBuf.Reset()
 				reasoningBuf.WriteString(event.Text)
 				if reasoningHandler != nil {
@@ -596,7 +634,12 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 			}
 			return fmt.Errorf("response failed: %s", event.Response.Error.Message)
 		case "response.incomplete":
-			return fmt.Errorf("response incomplete: %s", event.Response.IncompleteDetails.Reason)
+			reason := event.Response.IncompleteDetails.Reason
+			if answerDetector != nil && signalsRepetition(reason, nil) {
+				usage = fromOpenAIResponseUsage(event.Response.Usage)
+				return repetition(lastStream, "provider")
+			}
+			return fmt.Errorf("response incomplete: %s", reason)
 		case "error":
 			if event.Code != "" {
 				return streamAPIError(event.Code, event.Message)
@@ -606,7 +649,16 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 		return nil
 	})
 	if err != nil {
+		if IsRepetitionError(err) {
+			return Response{}, err
+		}
 		return Response{}, fmt.Errorf("responses stream error: %w", err)
+	}
+	if reasoningDetector.finish() {
+		return Response{}, repetition("reasoning", "detector")
+	}
+	if answerDetector.finish() {
+		return Response{}, repetition("answer", "detector")
 	}
 	end := time.Now()
 
@@ -770,6 +822,17 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 	var clock tokenClock
 	acc := chatStreamAccumulator{toolCalls: map[int]*chatToolCall{}}
 	reasoningHandler := ReasoningHandlerFromContext(ctx)
+	reasoningDetector, answerDetector := repetitionDetectors(ctx)
+	repetition := func(stream, source string) error {
+		var outputBytes = acc.content.Len() + len(acc.messageReasoning)
+		for _, call := range acc.toolCalls {
+			outputBytes += len(call.Function.Name) + len(call.Function.Arguments)
+		}
+		err := p.repetitionError(params, stream, source, usage, outputBytes)
+		cancel(err)
+		return err
+	}
+	lastStream := "unknown"
 
 	err = readSSE(body, func(data []byte) error {
 		var chunk chatCompletionChunk
@@ -783,7 +846,25 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 			return nil
 		}
 		choice := chunk.Choices[0]
+		if choice.Delta.Reasoning != "" {
+			choice.Delta.ReasoningContent = choice.Delta.Reasoning
+		}
 		acc.addDelta(choice.Delta)
+		if choice.Delta.ReasoningContent != "" {
+			lastStream = "reasoning"
+		}
+		if choice.Delta.Content != "" {
+			lastStream = "answer"
+		}
+		if answerDetector != nil && signalsRepetition(choice.FinishReason, choice.StopReason) {
+			return repetition(lastStream, "provider")
+		}
+		if reasoningDetector.add(choice.Delta.ReasoningContent) {
+			return repetition("reasoning", "detector")
+		}
+		if answerDetector.add(choice.Delta.Content) {
+			return repetition("answer", "detector")
+		}
 		if choice.Delta.Content != "" || choice.Delta.ReasoningContent != "" || len(choice.Delta.ToolCalls) > 0 {
 			clock.tick()
 		}
@@ -802,7 +883,16 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		return nil
 	})
 	if err != nil {
+		if IsRepetitionError(err) {
+			return Response{}, err
+		}
 		return Response{}, fmt.Errorf("stream error: %w", idleCause(streamCtx, err))
+	}
+	if reasoningDetector.finish() {
+		return Response{}, repetition("reasoning", "detector")
+	}
+	if answerDetector.finish() {
+		return Response{}, repetition("answer", "detector")
 	}
 	end := time.Now()
 
@@ -884,10 +974,32 @@ func (p *openAIProvider) chatNonStreaming(ctx context.Context, params chatComple
 	}
 
 	choice := completion.Choices[0]
+	reasoningSummary := strings.TrimSpace(choice.Message.Reasoning)
+	if reasoningSummary == "" {
+		reasoningSummary = strings.TrimSpace(choice.Message.ReasoningContent)
+	}
+	reasoningDetector, answerDetector := repetitionDetectors(ctx)
+	if answerDetector != nil {
+		usage := fromOpenAIUsage(completion.Usage)
+		outputBytes := len(choice.Message.Content) + len(reasoningSummary)
+		switch {
+		case signalsRepetition(choice.FinishReason, choice.StopReason):
+			stream := "unknown"
+			if choice.Message.Content != "" {
+				stream = "answer"
+			} else if reasoningSummary != "" {
+				stream = "reasoning"
+			}
+			return Response{}, p.repetitionError(params, stream, "provider", usage, outputBytes)
+		case reasoningDetector.add(reasoningSummary) || reasoningDetector.finish():
+			return Response{}, p.repetitionError(params, "reasoning", "detector", usage, outputBytes)
+		case answerDetector.add(choice.Message.Content) || answerDetector.finish():
+			return Response{}, p.repetitionError(params, "answer", "detector", usage, outputBytes)
+		}
+	}
 	if onDelta != nil && choice.Message.Content != "" {
 		onDelta(choice.Message.Content)
 	}
-	reasoningSummary := strings.TrimSpace(choice.Message.ReasoningContent)
 	if reasoningSummary != "" {
 		if reasoningHandler := ReasoningHandlerFromContext(ctx); reasoningHandler != nil {
 			reasoningHandler(ReasoningUpdate{Text: reasoningSummary, Done: true})
@@ -949,10 +1061,49 @@ func (p *openAIProvider) requestBody(payload any) ([]byte, error) {
 	return json.Marshal(fields)
 }
 
+func (p *openAIProvider) repetitionError(payload any, stream, source string, usage Usage, outputBytes int) *RepetitionError {
+	body, _ := p.requestBody(payload)
+	return newRepetitionError(stream, source, usage, len(body), outputBytes)
+}
+
+func signalsRepetition(finish string, stop json.RawMessage) bool {
+	var reason string
+	if len(stop) != 0 && stop[0] == '"' {
+		_ = json.Unmarshal(stop, &reason)
+	}
+	return strings.Contains(strings.ToLower(finish), "repetition") ||
+		strings.Contains(strings.ToLower(reason), "repetition")
+}
+
+func disableThinking(body []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	var kwargs map[string]json.RawMessage
+	if raw := fields["chat_template_kwargs"]; raw != nil {
+		if err := json.Unmarshal(raw, &kwargs); err != nil {
+			return nil, fmt.Errorf("merge chat_template_kwargs: %w", err)
+		}
+	}
+	if kwargs == nil {
+		kwargs = make(map[string]json.RawMessage)
+	}
+	kwargs["enable_thinking"] = json.RawMessage("false")
+	fields["chat_template_kwargs"], _ = json.Marshal(kwargs)
+	return json.Marshal(fields)
+}
+
 func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any, stream bool) (*http.Response, error) {
 	body, err := p.requestBody(payload)
 	if err != nil {
 		return nil, err
+	}
+	if off, _ := ctx.Value(thinkingOffKey{}).(bool); off && path == "/chat/completions" {
+		body, err = disableThinking(body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint(path), bytes.NewReader(body))
 	if err != nil {
@@ -1275,7 +1426,9 @@ func (p *openAIProvider) fromOpenAIToolCalls(toolCalls []chatToolCall) []ToolCal
 
 type chatCompletionResponse struct {
 	Choices []struct {
-		Message chatCompletionMessage `json:"message"`
+		Message      chatCompletionMessage `json:"message"`
+		FinishReason string                `json:"finish_reason"`
+		StopReason   json.RawMessage       `json:"stop_reason"`
 	} `json:"choices"`
 	Usage openAIUsage `json:"usage"`
 }
@@ -1285,11 +1438,14 @@ type chatCompletionMessage struct {
 	Content          string         `json:"content"`
 	ToolCalls        []chatToolCall `json:"tool_calls"`
 	ReasoningContent string         `json:"reasoning_content"`
+	Reasoning        string         `json:"reasoning"`
 }
 
 type chatCompletionChunk struct {
 	Choices []struct {
-		Delta chatCompletionDelta `json:"delta"`
+		Delta        chatCompletionDelta `json:"delta"`
+		FinishReason string              `json:"finish_reason"`
+		StopReason   json.RawMessage     `json:"stop_reason"`
 	} `json:"choices"`
 	Usage *openAIUsage `json:"usage"`
 }
@@ -1298,6 +1454,7 @@ type chatCompletionDelta struct {
 	Role             string              `json:"role"`
 	Content          string              `json:"content"`
 	ReasoningContent string              `json:"reasoning_content"`
+	Reasoning        string              `json:"reasoning"`
 	ToolCalls        []chatToolCallDelta `json:"tool_calls"`
 }
 

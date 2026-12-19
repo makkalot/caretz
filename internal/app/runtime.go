@@ -14,7 +14,6 @@ import (
 
 	caretz "github.com/makkalot/caretz"
 	"github.com/makkalot/caretz/internal/agent"
-	"github.com/makkalot/caretz/internal/chatgptauth"
 	"github.com/makkalot/caretz/internal/clicmd"
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/log"
@@ -230,19 +229,14 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 		promptOptions.Memory = rt.memoryPrompt(memoryScope)
 		systemPrompt = skills.BuildSystemPromptWithOptions(promptOptions)
 	}
+	model := settings.modelOptions(rt.FileConfig)
 	session, err := rt.Client.NewSession(channelID, caretz.SessionOptions{
 		Adapter:           adapterType,
 		WorkspaceDir:      workspace,
 		FileSender:        opts.FileSender,
 		SystemPrompt:      systemPrompt,
 		PermissionTimeout: rt.PermissionTimeout,
-		Model: &caretz.ModelOptions{
-			APIKey: settings.APIKey, BaseURL: settings.BaseURL, Model: settings.Model,
-			Protocol: settings.Protocol, ReasoningEffort: settings.ReasoningEffort, Params: settings.Params,
-			ContextWindow: settings.ContextWindow, ReservedTokens: settings.ReservedTokens,
-			KeepRecentTokens: settings.KeepRecentTokens, SummaryTokens: settings.SummaryTokens,
-			Timeout: settings.LLMTimeout, MaxAttempts: settings.LLMMaxAttempts,
-		},
+		Model:             &model,
 	})
 	if err != nil {
 		return nil, err
@@ -691,35 +685,15 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		Tavily:             registry.TavilyAPIKey != "",
 	}))
 
-	provider := chatgptauth.NewProvider(runtimeConfig.APIKey, runtimeConfig.BaseURL, runtimeConfig.Model, llm.OpenAIProviderOptions{
-		RequestTimeout:        runtimeConfig.LLMTimeout,
-		DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,
-		MaxAttempts:           runtimeConfig.LLMMaxAttempts,
-		ReasoningEffort:       runtimeConfig.ReasoningEffort,
-		Params:                runtimeConfig.Params,
-		Protocol:              runtimeConfig.Protocol,
-		Logf:                  logger.Info,
-	})
+	model := runtimeConfig.modelOptions(fileConfig)
+	provider := newRuntimeProvider(model, logger.Info)
 
 	stateDir := configRoot
 	if baseFlags.Incognito {
 		stateDir = ""
 	}
 	client, err := caretz.NewClient(ctx, caretz.ClientOptions{
-		Model: caretz.ModelOptions{
-			APIKey:           runtimeConfig.APIKey,
-			BaseURL:          runtimeConfig.BaseURL,
-			Model:            runtimeConfig.Model,
-			ReasoningEffort:  runtimeConfig.ReasoningEffort,
-			Params:           runtimeConfig.Params,
-			Protocol:         runtimeConfig.Protocol,
-			ContextWindow:    runtimeConfig.ContextWindow,
-			ReservedTokens:   runtimeConfig.ReservedTokens,
-			KeepRecentTokens: runtimeConfig.KeepRecentTokens,
-			SummaryTokens:    runtimeConfig.SummaryTokens,
-			Timeout:          runtimeConfig.LLMTimeout,
-			MaxAttempts:      runtimeConfig.LLMMaxAttempts,
-		},
+		Model:                model,
 		WorkspaceDir:         cwd,
 		PreparedSystemPrompt: systemPrompt,
 		Tools:                opts.Tools,

@@ -136,14 +136,31 @@ func (s *Story) Then() *Then {
 // part carries the sentence the .feature file shows for it, so tool names and
 // JSON arguments stay out of the user story.
 type Part struct {
-	text string
-	call *fakellm.ToolCall
-	hang bool
+	text       string
+	reasoning  string
+	stopReason string
+	call       *fakellm.ToolCall
+	hang       bool
 
 	speaker string  // "the assistant" unless As names an agent
 	verb    string  // what the speaker does: "runs:", "reads \"x\""
 	doc     *string // doc string shown under the sentence
 	source  string  // what a tool result came from, for Then().Saw
+}
+
+// RepeatsReasoning scripts a loop without printing every repetition in the feature.
+func RepeatsReasoning(text string, count int) Part {
+	return Part{reasoning: strings.Repeat(text, count), verb: fmt.Sprintf("repeats %q %d times in its reasoning", text, count)}
+}
+
+// RepeatsAnswer scripts a loop in the visible answer.
+func RepeatsAnswer(text string, count int) Part {
+	return Part{text: strings.Repeat(text, count), verb: fmt.Sprintf("repeats %q %d times in its answer", text, count)}
+}
+
+// StopsWithReason scripts the provider's stop reason for the reply.
+func StopsWithReason(reason string) Part {
+	return Part{stopReason: reason, verb: fmt.Sprintf("reports the stop reason %q", reason)}
 }
 
 // Replies is reply text.
@@ -278,6 +295,10 @@ func (g *Given) Model(parts ...Part) *Given {
 		}
 		if p.call == nil {
 			turn.Text += p.text
+			turn.Reasoning += p.reasoning
+			if p.stopReason != "" {
+				turn.StopReason = p.stopReason
+			}
 			continue
 		}
 		call := *p.call
@@ -320,11 +341,12 @@ func (g *Given) HomeFile(rel, content string) *Given {
 	return g
 }
 
-// Config writes the config root's config.json.
+// Config writes the config root's config.json. $MODEL_URL expands to the fake model's base URL.
 func (g *Given) Config(json string) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, "my caretz config is:", &json)
-	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), g.s.expand(json))
+	config := strings.ReplaceAll(g.s.expand(json), "$MODEL_URL", g.s.LLM.URL)
+	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), config)
 	return g
 }
 
@@ -717,6 +739,18 @@ func (th *Then) Stdout(m Matcher) *Then {
 func (th *Then) Stderr(m Matcher) *Then {
 	th.s.t.Helper()
 	th.assert("caretz's error output", th.s.Res.Stderr, m)
+	return th
+}
+
+// ContextHistory checks the persisted prompt-mode conversation.
+func (th *Then) ContextHistory(m Matcher) *Then {
+	th.s.t.Helper()
+	path := filepath.Join(th.s.Env.ConfigRoot, "sessions", "cli", th.s.lastSession(), "context.jsonpl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		th.s.t.Fatalf("read session context: %v", err)
+	}
+	th.assert("the session history", string(data), m)
 	return th
 }
 
