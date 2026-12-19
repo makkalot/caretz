@@ -91,7 +91,7 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 
 	if err != nil {
 		if ctx.Err() != nil {
-			return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: stdout + stderr + "\n[Command interrupted; output may be incomplete.]"}, ctx.Err()
+			return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: stdout + stderr + "\n" + CommandInterruptedNotice}, ctx.Err()
 		}
 		var blocked *sandbox.NetworkBlockedError
 		if errors.As(err, &blocked) {
@@ -218,7 +218,7 @@ func (r *Registry) runUnsandboxedBash(ctx context.Context, bashTool llm.ToolCall
 	r.logInfo("Bash tool running outside the sandbox %s: %s", where, command)
 	stdout, stderr, err := run(ctx, cwd, command, sandbox.RunOptions{TimeoutSeconds: timeoutSeconds, Env: env})
 	if err != nil && ctx.Err() != nil {
-		return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: stdout + stderr + "\n[Command interrupted; output may be incomplete.]"}, ctx.Err()
+		return llm.Message{Role: llm.RoleTool, ToolCallID: bashTool.ID, Content: stdout + stderr + "\n" + CommandInterruptedNotice}, ctx.Err()
 	}
 	content := stdout
 	if err != nil {
@@ -256,6 +256,9 @@ func (r *Registry) outsideSandboxEnv(ctx context.Context) (map[string]string, er
 	maps.Copy(env, ActorMetadataEnv(ctx))
 	return env, nil
 }
+
+// CommandInterruptedNotice marks partial output from an interrupted command.
+const CommandInterruptedNotice = "[Command interrupted; output may be incomplete.]"
 
 const unsandboxedResultNote = "[The user approved running this command outside the sandbox; later commands run sandboxed again.]\n"
 

@@ -32,7 +32,14 @@ func IsBinaryContent(content []byte, filePath string) bool {
 	}
 	sample := content
 	if len(sample) > 4096 {
-		sample = sample[:4096]
+		end := 4096
+		for end > 4096-utf8.UTFMax && !utf8.RuneStart(sample[end]) {
+			end--
+		}
+		if end == 4096-utf8.UTFMax {
+			return true
+		}
+		sample = sample[:end]
 	}
 	if bytesContainZero(sample) {
 		return true
