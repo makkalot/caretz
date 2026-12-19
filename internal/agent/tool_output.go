@@ -121,47 +121,62 @@ func openOutputDir(parent *os.File, name string, create bool) (*os.File, error) 
 	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }
 
-func (s toolOutputStore) openRoot(lockMode int) (*os.File, error) {
+func (s toolOutputStore) openRoot(lockMode int) (root *os.File, err error) {
 	if s.incognito || s.workspace == "" {
 		return nil, errors.New("tool output storage is disabled")
 	}
-	workspace, err := os.Open(s.workspace)
+	absWorkspace, err := filepath.Abs(s.workspace)
 	if err != nil {
 		return nil, err
 	}
-	defer workspace.Close()
+	// Ancestors of the workspace can be aliases, such as /var on macOS.
+	// Open the workspace and every component below it without following links.
+	parent, err := filepath.EvalSymlinks(filepath.Dir(absWorkspace))
+	if err != nil {
+		return nil, err
+	}
+	workspacePath := filepath.Join(parent, filepath.Base(absWorkspace))
+	fd, err := unix.Open(workspacePath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	workspace := os.NewFile(uintptr(fd), workspacePath)
 	caretz, err := openOutputDir(workspace, ".caretz", true)
+	defer func() {
+		if caretz != nil {
+			err = errors.Join(err, caretz.Close())
+		}
+		err = errors.Join(err, workspace.Close())
+		if err != nil && root != nil {
+			err = errors.Join(err, root.Close())
+			root = nil
+		}
+	}()
 	if err != nil {
 		return nil, err
 	}
-	defer caretz.Close()
-	root, err := openOutputDir(caretz, "tool-output", true)
+	root, err = openOutputDir(caretz, "tool-output", true)
 	if err != nil {
 		return nil, err
 	}
 	if err := unix.Flock(int(root.Fd()), lockMode); err != nil {
-		root.Close()
-		return nil, err
+		return root, err
 	}
 	err = root.Chmod(0o700)
 	if err == nil {
 		err = writeOutputFile(root, ".gitignore", "*\n")
 	}
-	if err != nil {
-		root.Close()
-		return nil, err
-	}
-	return root, nil
+	return root, err
 }
 
 // Publish a complete file exclusively. A pre-existing name is reusable only
 // if it already holds the same bytes and has the expected private permissions.
-func writeOutputFile(dir *os.File, name, content string) error {
+func writeOutputFile(dir *os.File, name, content string) (err error) {
 	fd := int(dir.Fd())
 	existing, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err == nil {
 		file := os.NewFile(uintptr(existing), name)
-		defer file.Close()
+		defer func() { err = errors.Join(err, file.Close()) }()
 		info, err := file.Stat()
 		if err != nil {
 			return err
@@ -186,11 +201,10 @@ func writeOutputFile(dir *os.File, name, content string) error {
 	if err != nil {
 		return err
 	}
-	defer unix.Unlinkat(fd, tmp, 0)
+	defer func() { err = errors.Join(err, unix.Unlinkat(fd, tmp, 0)) }()
 	file := os.NewFile(uintptr(output), tmp)
 	if err := file.Chmod(0o600); err != nil {
-		file.Close()
-		return err
+		return errors.Join(err, file.Close())
 	}
 	_, writeErr := file.WriteString(content)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
@@ -199,17 +213,17 @@ func writeOutputFile(dir *os.File, name, content string) error {
 	return unix.Linkat(fd, tmp, fd, name, 0)
 }
 
-func (s toolOutputStore) save(tool, content string) (string, error) {
+func (s toolOutputStore) save(tool, content string) (_ string, err error) {
 	root, err := s.openRoot(unix.LOCK_EX)
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	dir, err := openOutputDir(root, outputPathComponent(s.session), true)
 	if err != nil {
 		return "", err
 	}
-	defer dir.Close()
+	defer func() { err = errors.Join(err, dir.Close()) }()
 	if err := dir.Chmod(0o700); err != nil {
 		return "", err
 	}
@@ -223,27 +237,37 @@ func (s toolOutputStore) save(tool, content string) (string, error) {
 	return filepath.Join(dir.Name(), name), nil
 }
 
-func (s toolOutputStore) initialize(now time.Time) {
-	root, err := s.openRoot(unix.LOCK_EX | unix.LOCK_NB)
-	if err != nil {
-		return
+func (s toolOutputStore) initialize(now time.Time) (err error) {
+	if s.incognito {
+		return nil
 	}
-	defer root.Close()
+	root, err := s.openRoot(unix.LOCK_EX | unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
 	entries, err := root.Readdirnames(-1)
 	if err != nil {
-		return
+		return err
 	}
 	for _, name := range entries {
 		if !safeOutputName.MatchString(name) {
 			continue
 		}
-		dir, err := openOutputDir(root, name, false)
-		if err == nil {
-			_ = pruneOutputFiles(dir, now.Add(-toolOutputRetention), "")
-			dir.Close()
-			_ = unix.Unlinkat(int(root.Fd()), name, unix.AT_REMOVEDIR)
+		dir, openErr := openOutputDir(root, name, false)
+		if openErr != nil {
+			continue
+		}
+		err = errors.Join(err, pruneOutputFiles(dir, now.Add(-toolOutputRetention), ""), dir.Close())
+		removeErr := unix.Unlinkat(int(root.Fd()), name, unix.AT_REMOVEDIR)
+		if removeErr != nil && !errors.Is(removeErr, unix.ENOTEMPTY) && !errors.Is(removeErr, unix.EEXIST) {
+			err = errors.Join(err, removeErr)
 		}
 	}
+	return err
 }
 
 func pruneOutputFiles(dir *os.File, before time.Time, keep string) error {

@@ -357,13 +357,14 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 	if len(llmMessages) > 0 {
 		logger.Info("context restored %d messages, ~%d tokens", len(llmMessages), contextManager.EstimateRawTokens(llmMessages, llmToolDefinitions))
 	}
-	outputWorkspace, _ := filepath.Abs(workspaceDir)
-	loop.toolOutput = toolOutputStore{workspace: outputWorkspace, session: channelId, incognito: params.InMemorySessionStore}
+	loop.toolOutput = toolOutputStore{workspace: workspaceDir, session: channelId, incognito: params.InMemorySessionStore}
 	now := params.Now
 	if now == nil {
 		now = time.Now
 	}
-	loop.toolOutput.initialize(now())
+	if err := loop.toolOutput.initialize(now()); err != nil {
+		logger.Debug("Tool output cleanup: %v", err)
+	}
 
 	session := &AgentSession{
 		AgentLoop: loop,

@@ -279,7 +279,10 @@ func TestHandleToolCall_LocalImageMalformedResponse(t *testing.T) {
 }
 
 func TestHandleToolCall_LocalImageReturnsLargeResponse(t *testing.T) {
-	workspace := t.TempDir()
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(workspace, "sample.png"), []byte("image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
