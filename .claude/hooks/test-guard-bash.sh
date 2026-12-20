@@ -26,6 +26,15 @@ check deny "cat <<EOF > file" "cat <<'EOF' > notes.txt${nl}x${nl}EOF"
 check deny "tee file <<EOF" "tee notes.txt <<EOF${nl}x${nl}EOF"
 check deny "redirect after the heredoc block" "{ cat <<EOF${nl}x${nl}EOF${nl}} > notes.txt"
 
+# Quoted text is data, not code.
+check allow "commit message naming the sed flag" 'git commit -m "loosen the sed -i rule"'
+check allow "commit message quoting a heredoc and a redirect" "git commit -m \"reads <<'EOF' and a > b\""
+check allow "ANSI-C string with an escaped quote" "printf \$'it\\'s perl -pi\\n'"
+check deny "quoted redirect target still counts" "cat > \"notes.txt\" <<EOF${nl}x${nl}EOF"
+check deny "sed -i with a quoted script" 'sed -i "s/a/b/" f'
+check deny "apostrophe in a heredoc body opens no string" "{ cat <<EOF${nl}don't${nl}EOF${nl}} > notes.txt"
+check allow "<< inside quotes is no heredoc" "echo \"a <<EOF b\"${nl}grep x f > /dev/null"
+
 # The other rules.
 check deny "sed -i" "sed -i 's/a/b/' f"
 check deny "perl -pi" "perl -pi -e 's/a/b/' f"
