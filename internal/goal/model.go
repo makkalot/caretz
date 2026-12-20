@@ -479,7 +479,7 @@ type Limits struct {
 // last revised it, before the task goes back to the planner.
 const MaxTaskAttempts = 3
 
-var DefaultLimits = Limits{MaxTokens: 10_000_000, MaxActiveTime: 120 * time.Minute}
+var DefaultLimits = Limits{MaxTokens: 10_000_000, MaxActiveTime: 12 * time.Hour}
 
 // BillableTokens counts what a model call costs against the budget:
 // completion and uncached prompt tokens.
@@ -549,14 +549,17 @@ type State struct {
 	TamperedEvidence []string `json:"tampered_evidence,omitempty"`
 	// Blocked holds the checks the sandbox refused while the goal is paused
 	// on them; an answer clears it.
-	Blocked          []Failure `json:"blocked,omitempty"`
-	ExitReason       string    `json:"exit_reason,omitempty"`
-	Summary          string    `json:"summary,omitempty"`
-	WorkerAttempts   int       `json:"worker_attempts"`
-	Replans          int       `json:"replans"`
-	TokensUsed       int64     `json:"tokens_used"`
-	NoProgressKey    string    `json:"no_progress_key,omitempty"`
-	NoProgressPasses int       `json:"no_progress_passes,omitempty"`
+	Blocked        []Failure `json:"blocked,omitempty"`
+	ExitReason     string    `json:"exit_reason,omitempty"`
+	Summary        string    `json:"summary,omitempty"`
+	WorkerAttempts int       `json:"worker_attempts"`
+	Replans        int       `json:"replans"`
+	TokensUsed     int64     `json:"tokens_used"`
+	// BudgetGrants counts the extra budgets the user granted when the goal
+	// ran out; each adds the configured limits again (see BudgetLimits).
+	BudgetGrants     int    `json:"budget_grants,omitempty"`
+	NoProgressKey    string `json:"no_progress_key,omitempty"`
+	NoProgressPasses int    `json:"no_progress_passes,omitempty"`
 	// PrevEvidenceFailures holds the evidence IDs that alone failed the last
 	// verification, to detect evidence that keeps failing across replans.
 	PrevEvidenceFailures []string      `json:"prev_evidence_failures,omitempty"`
@@ -589,6 +592,19 @@ func (s State) TaskID(name string) string {
 		}
 	}
 	return ""
+}
+
+// BudgetLimits is limits widened by the extra budgets the user granted:
+// each grant adds the configured limits once more.
+func (s State) BudgetLimits(limits Limits) Limits {
+	n := int64(s.BudgetGrants) + 1
+	return Limits{MaxTokens: limits.MaxTokens * n, MaxActiveTime: limits.MaxActiveTime * time.Duration(n)}
+}
+
+// AwaitingBudget reports whether the goal ran out of budget and waits for
+// the user to grant another one or stop.
+func (s State) AwaitingBudget() bool {
+	return s.Stage == AwaitingInput && s.QuestionFrom == AskerBudget
 }
 
 // Active returns the time spent running, including the current run.
@@ -735,9 +751,9 @@ func (s State) NextCommand() string {
 		return "/goal:approve"
 	case AwaitingInput:
 		return "/goal:answer <answer>"
-	case Working, Verifying, Replanning:
+	case Working, Verifying, Replanning, OverBudget:
 		return "/goal:resume"
-	case Stalled, OverBudget:
+	case Stalled:
 		if s.EvidenceFailureIDs(s.Failures) != nil {
 			return "/goal:evidence --edit"
 		}

@@ -18,7 +18,7 @@ caretz --disable-tool Bash -p "review this diff without running anything"
 
 | Tool | What it does | Available |
 | --- | --- | --- |
-| `Read`, `Edit`, `Write` | Read and change files in the workspace | Always |
+| `Read`, `Edit`, `MultiEdit`, `Write` | Read and change files in the workspace | Always |
 | `Ls`, `Find`, `Grep` | List, find, and search files | Always |
 | `Bash` | Run commands in the [sandbox](../sandboxing/_index.md) | Always |
 | `UpdateTasks`, `ListTasks` | Track multi-step work | Unless `--no-tasks` |

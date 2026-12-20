@@ -67,9 +67,11 @@ func TestGoalPlannerFixesBrokenEvidenceBeforeApproval(t *testing.T) {
 	}
 }
 
-// Evidence runs before the user approves the plan, so it must not change
-// the workspace. The planner sees a failure once and is not asked again.
-func TestEvidenceTrialsRunReadOnlyAndOnce(t *testing.T) {
+// Evidence is tried in the sandbox workers, investigators and grading use:
+// test suites write fixtures, databases and caches as they run, so a
+// read-only trial would fail good checks. The planner sees a failure once
+// and is not asked again.
+func TestEvidenceTrialsRunWritableAndOnce(t *testing.T) {
 	var readOnly []bool
 	registry := &tools.Registry{WorkspaceDir: t.TempDir(), RunSandboxedOptions: func(_ context.Context, _, _ string, opts sandbox.RunOptions) (string, string, error) {
 		readOnly = append(readOnly, opts.ReadOnly)
@@ -84,54 +86,8 @@ func TestEvidenceTrialsRunReadOnlyAndOnce(t *testing.T) {
 	if err := goal.ValidateTrials(context.Background(), trials, goal.State{}, plan, goal.EvidenceProposal); err != nil {
 		t.Fatalf("seen failure rejected again: %v", err)
 	}
-	if len(readOnly) != 1 || !readOnly[0] {
-		t.Fatalf("runs read-only = %v, want one read-only run", readOnly)
-	}
-}
-
-// A check that writes, such as a build into the workspace, fails in the
-// read-only trial for no fault of its own. The run before the first task,
-// which may write, grades it instead.
-func TestEvidenceThatOnlyNeedsWritesIsLeftToTheBaseline(t *testing.T) {
-	registry, commands, _ := trialRegistry(t, func(string) (string, error) {
-		return "mkdir: bin: Read-only file system", errors.New("exit status 1")
-	})
-	trials := newGoalTrials(registry)
-	if err := goal.ValidateTrials(context.Background(), trials, goal.State{}, evidencePlan(goal.ExpectPass, "make build"), goal.EvidenceProposal); err != nil {
-		t.Fatalf("writing evidence rejected: %v", err)
-	}
-	if len(*commands) != 1 {
-		t.Fatalf("commands = %q", *commands)
-	}
-}
-
-func TestTrialNeededWritesOnlyForWorkspaceWrites(t *testing.T) {
-	workspace, root := t.TempDir(), t.TempDir()
-	trials := newGoalTrials(&tools.Registry{WorkspaceDir: workspace, WritableRoots: []string{root}})
-	failed := goal.CheckOutcome{Status: goal.CheckEnvBlocked}
-	denied := func(denials ...sandbox.Denial) tools.VerificationResult {
-		return tools.VerificationResult{ExitCode: 1, Denials: denials}
-	}
-	tests := []struct {
-		name    string
-		outcome goal.CheckOutcome
-		result  tools.VerificationResult
-		want    bool
-	}{
-		{"workspace write", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: workspace + "/bin/app"}), true},
-		{"writable root", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: root + "/cache"}), true},
-		{"outside the workspace", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: "/etc/hosts"}), false},
-		{"read-only mount", failed, denied(sandbox.Denial{Kind: sandbox.DenialOS, Target: "mkdir: bin: Read-only file system"}), true},
-		{"other os refusal", failed, denied(sandbox.SudoDenial), false},
-		{"network", failed, denied(sandbox.Denial{Kind: sandbox.DenialNetwork, Target: "pypi.org:443"}), false},
-		{"mixed", failed, denied(sandbox.Denial{Kind: sandbox.DenialFilesystem, Target: workspace + "/x"}, sandbox.Denial{Kind: sandbox.DenialNetwork, Target: "pypi.org:443"}), false},
-		{"passed", goal.CheckOutcome{Status: goal.CheckPassed}, tools.VerificationResult{Stderr: "Read-only file system"}, false},
-		{"plain failure", goal.CheckOutcome{Status: goal.CheckFailed}, tools.VerificationResult{ExitCode: 1, Stdout: "FAIL"}, false},
-	}
-	for _, test := range tests {
-		if got := trials.neededWrites(test.outcome, test.result); got != test.want {
-			t.Errorf("%s: neededWrites = %v, want %v", test.name, got, test.want)
-		}
+	if len(readOnly) != 1 || readOnly[0] {
+		t.Fatalf("runs read-only = %v, want one writable run", readOnly)
 	}
 }
 

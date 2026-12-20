@@ -31,10 +31,9 @@ func TestHandleEditToolCall(t *testing.T) {
 		}
 
 		toolCall := makeToolCall("Edit", "edit-1", map[string]any{
-			"file_path": filePath,
-			"edits": []map[string]any{
-				{"old_text": "foo bar", "new_text": "FOO BAR"},
-			},
+			"file_path":  filePath,
+			"old_string": "foo bar",
+			"new_string": "FOO BAR",
 		})
 
 		msg, err := registry.HandleToolCall(toolCall)
@@ -76,10 +75,9 @@ func TestHandleEditToolCall(t *testing.T) {
 
 		nonexistentPath := filepath.Join(resolvedTmpDir, "nonexistent.txt")
 		toolCall := makeToolCall("Edit", "edit-2", map[string]any{
-			"file_path": nonexistentPath,
-			"edits": []map[string]any{
-				{"old_text": "x", "new_text": "y"},
-			},
+			"file_path":  nonexistentPath,
+			"old_string": "x",
+			"new_string": "y",
 		})
 
 		_, err = registry.HandleToolCall(toolCall)
@@ -93,10 +91,9 @@ func TestHandleEditToolCall(t *testing.T) {
 
 	t.Run("path safety rejection", func(t *testing.T) {
 		toolCall := makeToolCall("Edit", "edit-3", map[string]any{
-			"file_path": "/etc/passwd",
-			"edits": []map[string]any{
-				{"old_text": "x", "new_text": "y"},
-			},
+			"file_path":  "/etc/passwd",
+			"old_string": "x",
+			"new_string": "y",
 		})
 
 		_, err := registry.HandleToolCall(toolCall)
@@ -128,7 +125,7 @@ func TestHandleEditToolCall(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		toolCall := makeToolCall("Edit", "edit-4", map[string]any{
+		toolCall := makeToolCall("MultiEdit", "edit-4", map[string]any{
 			"file_path": filePath,
 			"edits":     []map[string]any{},
 		})
@@ -163,10 +160,9 @@ func TestHandleEditToolCall(t *testing.T) {
 		}
 
 		toolCall := makeToolCall("Edit", "edit-5", map[string]any{
-			"file_path": filePath,
-			"edits": []map[string]any{
-				{"old_text": "nonexistent text", "new_text": "replacement"},
-			},
+			"file_path":  filePath,
+			"old_string": "nonexistent text",
+			"new_string": "replacement",
 		})
 
 		_, err = registry.HandleToolCall(toolCall)
@@ -177,4 +173,77 @@ func TestHandleEditToolCall(t *testing.T) {
 			t.Errorf("error should mention not found, got: %v", err)
 		}
 	})
+
+	t.Run("multi edit and replace_all", func(t *testing.T) {
+		dir := t.TempDir()
+		resolvedDir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origCwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(resolvedDir); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chdir(origCwd) }()
+
+		filePath := filepath.Join(resolvedDir, "multi.txt")
+		if err := os.WriteFile(filePath, []byte("a x\nb x\nc\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		toolCall := makeToolCall("MultiEdit", "edit-6", map[string]any{
+			"file_path": filePath,
+			"edits": []map[string]any{
+				{"old_string": "x", "new_string": "y", "replace_all": true},
+				{"old_string": "c", "new_string": "C"},
+			},
+		})
+		if _, err := registry.HandleToolCall(toolCall); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		content, _ := os.ReadFile(filePath)
+		if string(content) != "a y\nb y\nC\n" {
+			t.Fatalf("content = %q", content)
+		}
+
+		ambiguous := makeToolCall("Edit", "edit-7", map[string]any{
+			"file_path": filePath, "old_string": "y", "new_string": "z",
+		})
+		if _, err := registry.HandleToolCall(ambiguous); err == nil || !strings.Contains(err.Error(), "multiple") {
+			t.Fatalf("a non-unique old_string without replace_all: err = %v", err)
+		}
+	})
+
+	t.Run("old field names are refused with a hint", func(t *testing.T) {
+		for _, tool := range []string{"Edit", "MultiEdit"} {
+			toolCall := makeToolCall(tool, "edit-8", map[string]any{
+				"file_path": "a.txt",
+				"edits":     []map[string]any{{"old_text": "x", "new_text": "y"}},
+			})
+			_, err := registry.HandleToolCall(toolCall)
+			if err == nil || !strings.Contains(err.Error(), "old_string") {
+				t.Fatalf("%s with old_text: err = %v, want a hint naming old_string", tool, err)
+			}
+		}
+	})
+}
+
+func TestMultiEditFollowsEdit(t *testing.T) {
+	registry := newTestRegistry()
+	registry.DisabledTools = map[string]bool{"Edit": true}
+	if registry.IsToolEnabled("MultiEdit") {
+		t.Fatal("disabling Edit should disable MultiEdit")
+	}
+	registry.DisabledTools = nil
+	registry.EnabledTools = map[string]bool{"Read": true, "Edit": true}
+	if !registry.IsToolEnabled("MultiEdit") {
+		t.Fatal("enabling Edit should enable MultiEdit")
+	}
+	registry.EnabledTools = map[string]bool{"Edit": true}
+	registry.DisabledTools = map[string]bool{"MultiEdit": true}
+	if registry.IsToolEnabled("MultiEdit") {
+		t.Fatal("MultiEdit can be disabled on its own")
+	}
 }

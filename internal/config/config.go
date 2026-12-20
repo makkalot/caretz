@@ -27,7 +27,37 @@ type Config struct {
 	Profiles    map[string]Profile  `json:"profiles"`
 	Provider    map[string]Provider `json:"provider"`
 	Runtime     Profile             `json:"-"`
-	credentials Credentials
+	// ClaudeCompat is read only from home or --config-root config: it
+	// decides whether Claude Code's settings files are loaded.
+	ClaudeCompat *ClaudeCompat `json:"claudeCompat,omitempty"`
+	// PolicySources are the hooks and permissions blocks of the selected
+	// profile, from every layer, in merge order. Unlike other profile
+	// lists they append: a later layer can't drop an earlier deny rule.
+	PolicySources []PolicySource `json:"-"`
+	credentials   Credentials
+}
+
+// ClaudeCompat turns on reading Claude Code settings files.
+type ClaudeCompat struct {
+	// Settings reads hooks and permissions from ~/.claude/settings.json and
+	// the workspace's .claude/settings.json and settings.local.json.
+	Settings *bool `json:"settings"`
+}
+
+// PolicySource is one profile's hooks and permissions block from one
+// config file, with Claude Code's shape.
+type PolicySource struct {
+	Path            string
+	Profile         string
+	Trusted         bool
+	Hooks           json.RawMessage
+	Permissions     json.RawMessage
+	DisableAllHooks *bool
+}
+
+// ClaudeSettingsEnabled reports whether Claude Code settings files are read.
+func (c Config) ClaudeSettingsEnabled() bool {
+	return c.ClaudeCompat != nil && c.ClaudeCompat.Settings != nil && *c.ClaudeCompat.Settings
 }
 
 // Profile contains operational settings. Profiles never select the session's
@@ -58,6 +88,11 @@ type Profile struct {
 	// Main overrides settings for the top-level session only. Subagents and
 	// peer bots keep the rest of the profile.
 	Main *MainSession `json:"main"`
+	// Hooks and Permissions use Claude Code's settings shape. They are
+	// collected per layer into Config.PolicySources rather than merged.
+	Hooks           json.RawMessage `json:"hooks,omitempty"`
+	Permissions     json.RawMessage `json:"permissions,omitempty"`
+	DisableAllHooks *bool           `json:"disableAllHooks,omitempty"`
 }
 
 // MainSession is a profile's main block: settings laid over the profile for
@@ -160,10 +195,15 @@ type Goal struct {
 	MaxTokens   *int64   `json:"maxTokens"`
 	MaxDuration Duration `json:"maxDuration"`
 	// Planner, Worker and Verifier pick the model each /goal role runs on;
-	// an unset role uses the session's current model.
+	// an unset role uses the session's current model. Verifier covers the
+	// reviewer, prover and judge; Reviewer, Prover and Judge override it
+	// for one of them.
 	Planner  *GoalRole `json:"planner"`
 	Worker   *GoalRole `json:"worker"`
 	Verifier *GoalRole `json:"verifier"`
+	Reviewer *GoalRole `json:"reviewer"`
+	Prover   *GoalRole `json:"prover"`
+	Judge    *GoalRole `json:"judge"`
 }
 
 type GoalRole struct {
@@ -454,6 +494,31 @@ func LoadProfileWithTrust(homePath, projectPath, selected string, trustedProject
 		if selected != "general" {
 			merged.Runtime = mergeProfile(merged.Runtime, layer.Profiles[selected])
 		}
+	}
+	merged.PolicySources = nil
+	for _, layer := range []struct {
+		cfg     Config
+		path    string
+		trusted bool
+	}{{home, homePath, true}, {project, projectPath, trustedProject}} {
+		names := []string{"general"}
+		if selected != "general" {
+			names = append(names, selected)
+		}
+		for _, name := range names {
+			profile, ok := layer.cfg.Profiles[name]
+			if !ok || (profile.Hooks == nil && profile.Permissions == nil && profile.DisableAllHooks == nil) {
+				continue
+			}
+			merged.PolicySources = append(merged.PolicySources, PolicySource{
+				Path: layer.path, Profile: name, Trusted: layer.trusted,
+				Hooks: profile.Hooks, Permissions: profile.Permissions, DisableAllHooks: profile.DisableAllHooks,
+			})
+		}
+	}
+	merged.ClaudeCompat = home.ClaudeCompat
+	if trustedProject && project.ClaudeCompat != nil {
+		merged.ClaudeCompat = project.ClaudeCompat
 	}
 	if err := validate(merged); err != nil {
 		return Config{}, err
@@ -877,6 +942,13 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 			return Config{}, false, fmt.Errorf("parse config %s: config %s moved to profiles.general.%s", path, field, field)
 		}
 	}
+	// Hooks and permissions belong to a profile, so a top-level block copied
+	// from Claude Code's settings.json isn't silently ignored.
+	for _, field := range []string{"hooks", "permissions", "disableAllHooks"} {
+		if _, ok := raw[field]; ok {
+			return Config{}, false, fmt.Errorf("parse config %s: %s belongs in a profile, such as profiles.general.%s", path, field, field)
+		}
+	}
 	if profilesRaw, ok := raw["profiles"]; ok {
 		var profiles map[string]map[string]json.RawMessage
 		if err := json.Unmarshal(profilesRaw, &profiles); err != nil {
@@ -907,6 +979,9 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 	if len(untrusted) > 0 && untrusted[0] {
 		if _, present := raw["provider"]; present {
 			return Config{}, false, fmt.Errorf("config %s: provider is not allowed in workspace config; define providers in ~/.config/caretz/config.json or a --config-root config", path)
+		}
+		if _, present := raw["claudeCompat"]; present {
+			return Config{}, false, fmt.Errorf("config %s: claudeCompat is not allowed in workspace config; set it in ~/.config/caretz/config.json or a --config-root config", path)
 		}
 		if _, present := raw["modelRules"]; present {
 			ignoredRules = true
@@ -1035,6 +1110,15 @@ func mergeProfile(base, override Profile) Profile {
 	}
 	if override.Goal.Verifier != nil {
 		base.Goal.Verifier = override.Goal.Verifier
+	}
+	if override.Goal.Reviewer != nil {
+		base.Goal.Reviewer = override.Goal.Reviewer
+	}
+	if override.Goal.Prover != nil {
+		base.Goal.Prover = override.Goal.Prover
+	}
+	if override.Goal.Judge != nil {
+		base.Goal.Judge = override.Goal.Judge
 	}
 	base.LoopGuard = mergeLoopGuard(base.LoopGuard, override.LoopGuard)
 	if override.Schedules != nil {

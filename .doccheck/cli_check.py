@@ -47,7 +47,7 @@ SUBCOMMANDS = ("session", "skill", "agent", "acp", "setup", "local", "models", "
 
 # ---- known-good vocabularies ------------------------------------------------
 MAKE_TARGETS = set(re.findall(r'^([a-z][a-z0-9-]*):', open("Makefile").read(), re.M))
-env_sources = ["internal/app/main.go", "internal/app/runtime_config.go", "internal/config/config.go", "internal/config/credentials.go","internal/sandbox/network_proxy.go", "internal/sandbox/socks_connect.go", "install.sh"]
+env_sources = ["internal/app/main.go", "internal/app/runtime_config.go", "internal/config/config.go", "internal/config/credentials.go","internal/sandbox/network_proxy.go", "internal/sandbox/socks_connect.go", "internal/hooks/engine.go", "install.sh"]
 ENV_VARS = set()
 for f in env_sources:
     ENV_VARS |= set(re.findall(r'\b(CARETZ_[A-Z0-9_]+|OPENAI_[A-Z_]+|TELEGRAM_[A-Z_]+|SLACK_[A-Z_]+)\b', open(f).read()))

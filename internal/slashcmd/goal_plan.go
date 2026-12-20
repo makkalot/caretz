@@ -69,6 +69,7 @@ func goalPlanPrompt(state goal.State, mode goal.EvidenceMode, reason, workspace,
 Rules:
 - Evidence is what the harness reruns at the end to prove the goal. %s
 - Task kinds: a "work" task changes the product. A "check" task only writes verification (tests or scripts); it must not implement the feature, and what it writes should fail until the work is done.
+- Never invert a check to make it pass while something fails (test $? -ne 0, ! cmd, grep for an error): it passes only until the work is done. A check task's own check shows the verification exists and runs, such as the test file collecting; the proof that something fails before the work and passes after is evidence with expect "fail", or the check of the work task, written_by that check task.
 - Every task needs exactly one check. A work task is never graded by a check it writes itself: its check exists already, or written_by names the check task that writes it (the harness adds that dependency). written_by "self" is allowed only on check tasks.
 - Work tasks cannot modify approved evidence or the test files it runs: the sandbox makes them read-only, and neither you nor the user can unlock them for a work task. Put every change to tests or verification scripts, including reverting or restoring them, in a check task.
 - Evidence with status "missing" must set written_by to the check task that writes it.
@@ -114,7 +115,7 @@ func formatGoalFailures(failures []goal.Failure) string {
 // session, so the planner corrects its own mistakes.
 func planGoal(ctx context.Context, session *agent.AgentSession, state goal.State, request goal.PlanRequest) (goal.Proposal, error) {
 	registry := goalRegistry(session)
-	validator, trials := newGoalCheckValidator(registry), newGoalTrials(registry)
+	validator, trials := newGoalCheckValidator(registry), newGoalTrials(registry, state.ProtectedFiles()...)
 	plan := goalPlanResponse{validate: func(candidate goal.Proposal) error {
 		if err := goal.ValidatePlan(ctx, validator, state, candidate, request.Mode); err != nil {
 			return err

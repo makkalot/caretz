@@ -270,10 +270,14 @@ func toolGuidelines(defs []llm.ToolDefinition) []string {
 	var guidelines []string
 	if hasPromptTool(defs, "Edit") {
 		guidelines = append(guidelines,
-			"Use Edit for precise changes (edits[].old_text must match exactly).",
-			"When changing multiple separate locations in one file, use one Edit call with multiple entries in edits[] instead of multiple Edit calls.",
-			"Each edits[].old_text is matched against the original file, not after earlier edits are applied. Do not emit overlapping or nested edits.",
-			"Keep edits[].old_text as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
+			"Use Edit for precise changes (old_string must match exactly).",
+			"Keep old_string as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
+		)
+	}
+	if hasPromptTool(defs, "MultiEdit") {
+		guidelines = append(guidelines,
+			"When changing multiple separate locations in one file, use one MultiEdit call instead of multiple Edit calls.",
+			"Each MultiEdit edits[].old_string is matched against the original file, not after earlier edits are applied. Do not emit overlapping or nested edits.",
 		)
 	}
 	if hasPromptTool(defs, "Write") {
@@ -297,7 +301,7 @@ func toolGuidelines(defs []llm.ToolDefinition) []string {
 func toolConstraints(defs []llm.ToolDefinition) []string {
 	constraintByName := map[string]string{
 		"Read":       "**Read** returns at most 200 lines and 20KB at a time. Use offset/limit for large files.",
-		"Edit":       "**Edit** rejects paths outside the current working directory and paths containing symlinks.",
+		"Edit":       "**Edit** and **MultiEdit** reject paths outside the current working directory and paths containing symlinks.",
 		"Write":      "**Write** rejects paths outside the current working directory and paths containing symlinks. Creates parent directories automatically.",
 		"Bash":       "**Bash** runs in a sandbox. Commands time out after 120 seconds by default; set timeout_seconds to request more time, capped at 600 seconds. Output is capped at 1MB. File writes are restricted to the current working directory. On Linux, network access is denied by default; configured HTTP/HTTPS hosts may be reached through the sandbox proxy.",
 		"Grep":       "**Grep** returns at most 100 matches and 50KB. Each line is truncated to 500 chars.",

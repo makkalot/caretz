@@ -303,6 +303,8 @@ func (a *AgentSession) NewSubagentChildSession(ctx context.Context, def subagent
 	if err != nil {
 		return nil, err
 	}
+	child.SetHookAgentType(def.Name)
+	child.AddAgentHooks(def.Path, def.Hooks)
 
 	modelRef := strings.TrimSpace(opts.ModelRefOverride)
 	if modelRef == "" {
@@ -504,9 +506,24 @@ func subagentActivityFor(name string, eventType string, raw []byte) ([]subagentA
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return nil, err
 		}
-		return []subagentActivity{{message: fmt.Sprintf("subagent %s context compacted: %d → %d tokens", name, payload.BeforeTokens, payload.AfterTokens)}}, nil
+		return []subagentActivity{{message: fmt.Sprintf("subagent %s %s%d → %d tokens", name, subagentCompactedMarker, payload.BeforeTokens, payload.AfterTokens)}}, nil
 	}
 	return nil, nil
+}
+
+const subagentCompactedMarker = "context compacted: "
+
+// SubagentCompactionProgress returns the context size before and after a
+// subagent compaction, if message reports one.
+func SubagentCompactionProgress(name, message string) (before, after int, ok bool) {
+	rest, ok := strings.CutPrefix(message, fmt.Sprintf("subagent %s %s", name, subagentCompactedMarker))
+	if !ok {
+		return 0, 0, false
+	}
+	if _, err := fmt.Sscanf(rest, "%d → %d tokens", &before, &after); err != nil {
+		return 0, 0, false
+	}
+	return before, after, true
 }
 
 func RegisterSubagentProgressHandlers(parent, child *AgentSession, name string) error {

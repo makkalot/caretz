@@ -170,6 +170,20 @@ func TestIsCleanStopKeepsCleanupFailuresVisible(t *testing.T) {
 	}
 }
 
+func TestHookStopIsACleanStop(t *testing.T) {
+	stopped := fmt.Errorf("failed to run llm loop: %w", &HookStopError{Reason: "build broken"})
+	if !IsCleanStop(stopped) || !IsHookStop(stopped) {
+		t.Fatal("a hook's continue:false must end the turn cleanly")
+	}
+	failed := errors.Join(&HookStopError{}, errors.New("persist interrupted response failed"))
+	if IsCleanStop(failed) || IsHookStop(failed) {
+		t.Fatal("a persistence failure behind a hook stop was suppressed")
+	}
+	if IsHookStop(context.Canceled) {
+		t.Fatal("a user cancel is not a hook stop")
+	}
+}
+
 func TestCancellationInterruptsBlockedModelPromptly(t *testing.T) {
 	session, _, cleanup := setupAgentSession(t, nil)
 	defer cleanup()

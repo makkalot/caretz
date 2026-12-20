@@ -273,6 +273,24 @@ func TestGrepFallbackCommand_LiteralUsesFixedStrings(t *testing.T) {
 	}
 }
 
+func TestOnlyUnreadablePaths(t *testing.T) {
+	tests := []struct {
+		stderr string
+		want   bool
+	}{
+		{"rg: /w/secrets: Operation not permitted (os error 1)\n", true},
+		{"grep: /w/secrets/api.key: Permission denied\ngrep: /w/secrets/b: Permission denied\n", true},
+		{"rg: /w/secrets: Operation not permitted (os error 1)\nrg: regex parse error\n", false},
+		{"rg: regex parse error\n", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := onlyUnreadablePaths(tt.stderr); got != tt.want {
+			t.Errorf("onlyUnreadablePaths(%q) = %v, want %v", tt.stderr, got, tt.want)
+		}
+	}
+}
+
 func TestShellquote(t *testing.T) {
 	tests := []struct {
 		name  string

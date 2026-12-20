@@ -41,6 +41,8 @@ type Stats struct {
 	CompletionTokens   int64          `json:"completion_tokens"`
 	TotalTokens        int64          `json:"total_tokens"`
 	ToolCalls          map[string]int `json:"tool_calls,omitempty"`
+	// Compactions counts how often the context was summarized to fit.
+	Compactions int `json:"compactions,omitempty"`
 }
 
 type Update struct {

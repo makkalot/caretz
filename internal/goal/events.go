@@ -53,6 +53,9 @@ type PlanBody struct {
 // RunStartedData freezes evidence files that exist now (see Freeze).
 type RunStartedData struct {
 	Frozen map[string]map[string]string `json:"frozen,omitempty"`
+	// BudgetGranted resumes a goal that ended over budget with another
+	// budget, where it stopped.
+	BudgetGranted bool `json:"budget_granted,omitempty"`
 }
 
 // BaselineData records evidence checks run before the work, by evidence ID.
@@ -139,6 +142,9 @@ type AnsweredData struct {
 	Accepted map[string]map[string]string `json:"accepted,omitempty"`
 	// KeptEvidence is the key of an evidence change the user declined.
 	KeptEvidence string `json:"kept_evidence,omitempty"`
+	// BudgetGranted is the user's yes to another budget after the goal ran
+	// out of one.
+	BudgetGranted bool `json:"budget_granted,omitempty"`
 }
 
 type EditData struct {

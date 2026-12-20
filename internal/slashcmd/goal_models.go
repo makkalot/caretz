@@ -20,6 +20,9 @@ var goalModelOptionDefs = []optionDef{
 	{Name: "planner-model", TakesValue: true}, {Name: "planner-reasoning", TakesValue: true},
 	{Name: "worker-model", TakesValue: true}, {Name: "worker-reasoning", TakesValue: true},
 	{Name: "verifier-model", TakesValue: true}, {Name: "verifier-reasoning", TakesValue: true},
+	{Name: "reviewer-model", TakesValue: true}, {Name: "reviewer-reasoning", TakesValue: true},
+	{Name: "prover-model", TakesValue: true}, {Name: "prover-reasoning", TakesValue: true},
+	{Name: "judge-model", TakesValue: true}, {Name: "judge-reasoning", TakesValue: true},
 }
 
 var (
@@ -28,7 +31,7 @@ var (
 	goalApproveOptionDefs = append(append([]optionDef{{Name: "auto"}}, goalModelOptionDefs...), optionDef{Name: "edit", TakesValue: true})
 )
 
-const goalModelUsage = "[--model REF] [--planner-model REF] [--worker-model REF] [--verifier-model REF] [--<role>-reasoning VALUE]"
+const goalModelUsage = "[--model REF] [--planner-model REF] [--worker-model REF] [--verifier-model REF] [--reviewer-model REF] [--prover-model REF] [--judge-model REF] [--<role>-reasoning VALUE]"
 
 func goalRoleModel(role *config.GoalRole) goal.RoleModel {
 	if role == nil {
@@ -91,12 +94,22 @@ func scanGoalOptions(input string, defs []optionDef) (map[string]string, string,
 }
 
 // goalModelsFromOptions builds the role models the flags set, or nil when
-// none is set. --model and --reasoning set every role; a role flag wins. A
-// reasoning value without a model applies to the current model.
+// none is set. --model and --reasoning set the planner, worker and verifier;
+// a role flag wins. The reviewer, prover and judge follow the verifier unless
+// their own flag is set. A reasoning value without a model applies to the
+// verifier's model for those three, and otherwise to the current model.
 func goalModelsFromOptions(options map[string]string, session *agent.AgentSession, currentRef func(*agent.AgentSession) string) (*goal.Models, error) {
 	set := false
+	var models goal.Models
 	role := func(name string) (goal.RoleModel, error) {
 		model := goal.RoleModel{Model: options["model"], Reasoning: options["reasoning"]}
+		switch name {
+		case "reviewer", "prover", "judge":
+			model = goal.RoleModel{}
+			if options[name+"-reasoning"] != "" {
+				model.Model = models.Verifier.Model
+			}
+		}
 		if value := options[name+"-model"]; value != "" {
 			model.Model = value
 		}
@@ -114,16 +127,17 @@ func goalModelsFromOptions(options map[string]string, session *agent.AgentSessio
 		}
 		return model, nil
 	}
-	var models goal.Models
 	var err error
-	if models.Planner, err = role("planner"); err != nil {
-		return nil, err
-	}
-	if models.Worker, err = role("worker"); err != nil {
-		return nil, err
-	}
-	if models.Verifier, err = role("verifier"); err != nil {
-		return nil, err
+	for _, target := range []struct {
+		name  string
+		model *goal.RoleModel
+	}{
+		{"planner", &models.Planner}, {"worker", &models.Worker}, {"verifier", &models.Verifier},
+		{"reviewer", &models.Reviewer}, {"prover", &models.Prover}, {"judge", &models.Judge},
+	} {
+		if *target.model, err = role(target.name); err != nil {
+			return nil, err
+		}
 	}
 	if !set {
 		return nil, nil

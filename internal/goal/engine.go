@@ -27,9 +27,17 @@ type Handoff struct {
 	Discoveries []string `json:"discoveries"`
 	// Invalid is set when the worker returned no valid handoff; its check
 	// still decides whether the work is done.
-	Invalid bool         `json:"-"`
+	Invalid bool `json:"-"`
+	// Crashed is why the worker's run broke off because its model could
+	// not be reached. The work it did is kept, and its check still decides.
+	Crashed string       `json:"-"`
 	Stats   *tasks.Stats `json:"-"`
 }
+
+// WorkerCrashWait is how long the engine waits after a worker lost its
+// model before it checks the work and lets the next attempt start, so a
+// short outage does not use up the task's attempts.
+const WorkerCrashWait = time.Minute
 
 type PlanRequest struct {
 	Reason string
@@ -129,6 +137,8 @@ type Engine struct {
 	Limits Limits
 	Now    func() time.Time
 	Notify func(ctx context.Context, message string)
+	// Sleep waits for d or until ctx ends; nil uses a timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 
 	state State
 }
@@ -176,7 +186,7 @@ func (e *Engine) Step(ctx context.Context, in Input) (State, error) {
 		if found && state.AnswerAwaitsPlan() {
 			return e.planThenRun(ctx, nil, "plan after user answer")
 		}
-		if !found || (!state.Stage.Running() && state.Stage != Interrupted) {
+		if !found || (!state.Stage.Running() && state.Stage != Interrupted && state.Stage != OverBudget) {
 			return state, resumeError(state, found)
 		}
 		return e.run(ctx)
@@ -241,6 +251,9 @@ func (e *Engine) answer(ctx context.Context, state State, found bool, in Answer)
 	if state.PendingEvidence != nil {
 		return e.decideEvidence(ctx, state, in)
 	}
+	if state.AwaitingBudget() {
+		return e.decideBudget(ctx, state, in)
+	}
 	data := AnsweredData{Answer: in.Text}
 	if len(state.TamperedEvidence) > 0 {
 		// The user reviewed the changed evidence; accept it as the new baseline.
@@ -292,7 +305,7 @@ func (e *Engine) retry(ctx context.Context, state State, found bool, in Retry) (
 func resumeError(state State, found bool) error {
 	if found {
 		switch state.Stage {
-		case Stalled, Stopped, OverBudget:
+		case Stalled, Stopped:
 			return fmt.Errorf("goal is %s; use /goal:retry", state.Stage)
 		case AwaitingApproval:
 			return fmt.Errorf("goal is awaiting approval; use /goal:approve")
@@ -454,20 +467,63 @@ func (e *Engine) run(ctx context.Context) (State, error) {
 	}
 }
 
-// startRun starts the clock and freezes evidence files that exist now.
+// startRun starts the clock and freezes evidence files that exist now. A
+// run started over budget is the user's /goal:resume: it grants another
+// budget and continues where the goal stopped.
 func (e *Engine) startRun() error {
-	return e.emit(EventRunStarted, "Goal execution started", "", RunStartedData{Frozen: Freeze(e.Exec, e.state, false)})
+	data := RunStartedData{Frozen: Freeze(e.Exec, e.state, false), BudgetGranted: e.state.Stage == OverBudget}
+	summary := "Goal execution started"
+	if data.BudgetGranted {
+		summary = "Goal resumed with another budget"
+	}
+	return e.emit(EventRunStarted, summary, "", data)
 }
 
 // overBudget explains an exhausted budget, or returns "".
 func (e *Engine) overBudget() string {
-	if e.Limits.MaxTokens > 0 && e.state.TokensUsed >= e.Limits.MaxTokens {
-		return fmt.Sprintf("token budget exhausted: %d of %d tokens used", e.state.TokensUsed, e.Limits.MaxTokens)
+	limits := e.state.BudgetLimits(e.Limits)
+	if limits.MaxTokens > 0 && e.state.TokensUsed >= limits.MaxTokens {
+		return fmt.Sprintf("token budget exhausted: %d of %d tokens used", e.state.TokensUsed, limits.MaxTokens)
 	}
-	if e.Limits.MaxActiveTime > 0 && e.state.Active(e.now()) >= e.Limits.MaxActiveTime {
-		return fmt.Sprintf("time budget exhausted: ran %s of %s", e.state.Active(e.now()).Round(time.Minute), e.Limits.MaxActiveTime)
+	if limits.MaxActiveTime > 0 && e.state.Active(e.now()) >= limits.MaxActiveTime {
+		return fmt.Sprintf("time budget exhausted: ran %s of %s", e.state.Active(e.now()).Round(time.Minute), limits.MaxActiveTime)
 	}
 	return ""
+}
+
+// budgetSpent asks the user whether to continue with another budget; an
+// unattended goal has nobody to ask and ends over budget.
+func (e *Engine) budgetSpent(reason string) error {
+	if e.state.Unattended {
+		_, err := e.end(EventBudgetExceeded, reason)
+		return err
+	}
+	question := BudgetQuestion(reason, e.Limits)
+	return e.emit(EventPaused, question, "", PausedData{Question: question, AskedBy: AskerBudget})
+}
+
+// decideBudget applies the user's answer to a budget question: stop ends
+// the goal; anything else grants another budget and continues, passing
+// text other than a plain yes on as guidance.
+func (e *Engine) decideBudget(ctx context.Context, state State, in Answer) (State, error) {
+	if in.Defer {
+		return state, fmt.Errorf("only the user can grant the goal another budget; suggest /goal:answer continue or /goal:answer stop")
+	}
+	text := strings.TrimSpace(in.Text)
+	if text == "" {
+		return state, fmt.Errorf("answer continue, stop, or guidance to continue with")
+	}
+	data := AnsweredData{BudgetGranted: true}
+	switch BudgetDecision(text) {
+	case BudgetStop:
+		return e.end(EventStopped, "the user stopped the goal when it ran out of budget")
+	case "":
+		data.Answer = text
+	}
+	if err := e.emit(EventAnswered, "User granted another budget", "", data); err != nil {
+		return e.state, err
+	}
+	return e.run(ctx)
 }
 
 func (e *Engine) work(ctx context.Context) error {
@@ -487,8 +543,7 @@ func (e *Engine) work(ctx context.Context) error {
 		return e.checkTask(ctx, index)
 	}
 	if reason := e.overBudget(); reason != "" {
-		_, err := e.end(EventBudgetExceeded, reason)
-		return err
+		return e.budgetSpent(reason)
 	}
 	checkValid := false
 	if strings.HasPrefix(task.CheckStatus, "pending-") && task.CheckStatus != "pending-self" {
@@ -516,6 +571,8 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 	data := TaskWorkedData{TaskID: task.ID, Result: handoff.Result, Notes: handoff.Notes, Discoveries: handoff.Discoveries, Stats: handoff.Stats, Status: TaskAttempted, WorkerStatus: WorkerBlocked}
 	switch {
+	case handoff.Crashed != "":
+		data.Result, data.Notes, data.WorkerStatus = "crashed", "worker run broke off: "+handoff.Crashed, WorkerContinue
 	case handoff.Invalid:
 		data.Result, data.Notes, data.WorkerStatus = "ok", "worker returned no valid handoff", WorkerContinue
 	case handoff.Result == "ok":
@@ -529,6 +586,11 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 	if err := e.emit(EventTaskWorked, Compact(data.Notes, 500), task.ID, data); err != nil {
 		return err
+	}
+	if handoff.Crashed != "" {
+		// The check then runs, and a failing one retries the task as usual.
+		e.notify(ctx, fmt.Sprintf("goal worker lost its model; checking its work in %s: %s", WorkerCrashWait, Preview(handoff.Crashed, 120)))
+		return e.sleep(ctx, WorkerCrashWait)
 	}
 	e.notify(ctx, "goal worker finished: "+Preview(task.Title, 80))
 	task = e.state.Tasks[index]
@@ -646,8 +708,11 @@ type evidenceReport struct {
 }
 
 // runEvidence runs every approved evidence check, then each distinct check
-// of a done task as a regression. A task check that runs the same script as
-// an evidence check runs once.
+// of a done work task as a regression. A task check that runs the same
+// script as an evidence check runs once. A check task's check is not rerun:
+// it shows the verification was written, often by passing while that
+// verification still fails, and the work that follows rightly breaks it;
+// the checks of the work tasks guard the behavior.
 func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 	type namedCheck struct {
 		source string
@@ -662,7 +727,7 @@ func (e *Engine) runEvidence(ctx context.Context) (evidenceReport, error) {
 	}
 	evidenceTotal := len(checks)
 	for _, task := range e.state.Tasks {
-		if task.Status != TaskDone || task.Check.Empty() || seen[task.Check.ScriptKey()] {
+		if task.Status != TaskDone || task.Kind == KindCheck || task.Check.Empty() || seen[task.Check.ScriptKey()] {
 			continue
 		}
 		seen[task.Check.ScriptKey()] = true
@@ -843,8 +908,7 @@ func (e *Engine) stuckEvidence(failures []Failure, data *VerificationData) []Fai
 
 func (e *Engine) replan(ctx context.Context) error {
 	if reason := e.overBudget(); reason != "" {
-		_, err := e.end(EventBudgetExceeded, reason)
-		return err
+		return e.budgetSpent(reason)
 	}
 	if e.state.NoProgressPasses >= 2 {
 		_, err := e.end(EventStalled, "no progress: the same failures repeated across two passes: "+SummarizeFailures(e.state.Failures))
@@ -1071,5 +1135,19 @@ func (e *Engine) now() time.Time {
 func (e *Engine) notify(ctx context.Context, message string) {
 	if e.Notify != nil {
 		e.Notify(ctx, message)
+	}
+}
+
+func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
+	if e.Sleep != nil {
+		return e.Sleep(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }

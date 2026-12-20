@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/config"
@@ -16,6 +17,7 @@ import (
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/internal/uuid"
 	"github.com/makkalot/caretz/lib/eventing"
+	"github.com/makkalot/caretz/lib/llm"
 	"github.com/makkalot/caretz/lib/types"
 )
 
@@ -74,7 +76,7 @@ func (GoalEvidenceCommand) Usage() string       { return `/goal:evidence --edit 
 func (GoalEvidenceCommand) Aliases() []string   { return nil }
 
 func (GoalResumeCommand) Name() string        { return "goal:resume" }
-func (GoalResumeCommand) Description() string { return "Resume an interrupted goal run" }
+func (GoalResumeCommand) Description() string { return "Resume an interrupted or over-budget goal" }
 func (GoalResumeCommand) Usage() string       { return "/goal:resume" }
 func (GoalResumeCommand) Aliases() []string   { return nil }
 
@@ -125,7 +127,10 @@ func ConfigureGoal(cfg config.Goal) {
 		limits.MaxActiveTime = cfg.MaxDuration.Duration
 	}
 	goalLimits = limits
-	goalDefaultModels = goal.Models{Planner: goalRoleModel(cfg.Planner), Worker: goalRoleModel(cfg.Worker), Verifier: goalRoleModel(cfg.Verifier)}
+	goalDefaultModels = goal.Models{
+		Planner: goalRoleModel(cfg.Planner), Worker: goalRoleModel(cfg.Worker), Verifier: goalRoleModel(cfg.Verifier),
+		Reviewer: goalRoleModel(cfg.Reviewer), Prover: goalRoleModel(cfg.Prover), Judge: goalRoleModel(cfg.Judge),
+	}
 }
 
 func (c GoalCommand) Complete(args string, cursor int) (Completion, bool) {
@@ -164,8 +169,13 @@ func newGoalEngine(ctx context.Context, session *agent.AgentSession) *goal.Engin
 		Exec:   goalExec{session: session},
 		Limits: goalLimits,
 		Notify: EmitProgress,
+		Sleep:  goalSleep,
 	}
 }
+
+// goalSleep is the engine's wait after a worker lost its model; nil uses a
+// timer. Tests replace it.
+var goalSleep func(ctx context.Context, d time.Duration) error
 
 // stepGoal feeds one input to the goal engine and reports the stage it
 // stopped in. Exit codes come from that stage.
@@ -443,7 +453,8 @@ func (e goalExec) ValidateCheck(ctx context.Context, check goal.Check) error {
 }
 
 // goalRoles runs the goal roles as subagents of the session: the planner,
-// workers, and the reviewer and judge, which share the verifier model.
+// workers, and the reviewer, prover and judge, which default to the verifier
+// model.
 type goalRoles struct{ session *agent.AgentSession }
 
 func (r goalRoles) Plan(ctx context.Context, state goal.State, request goal.PlanRequest) (goal.Proposal, error) {
@@ -542,6 +553,7 @@ func finishGoalChild(session, child *agent.AgentSession, name string, callErr er
 		eventStats = &eventing.SubagentStats{
 			PromptTokens: stats.PromptTokens, CachedPromptTokens: stats.CachedPromptTokens,
 			CompletionTokens: stats.CompletionTokens, TotalTokens: stats.TotalTokens, ToolCalls: stats.ToolCalls,
+			Compactions: stats.Compactions,
 		}
 	}
 	var event *types.Event
@@ -588,7 +600,7 @@ func (v *goalVerdict) ValidateStructuredCandidate(candidate any) error {
 }
 
 // judgeGoal makes the final decision from the check results and the review
-// report on the verifier model. It has no tools; it weighs evidence others
+// report on the judge model. It has no tools; it weighs evidence others
 // gathered.
 func judgeGoal(ctx context.Context, session *agent.AgentSession, state goal.State, checks string, review goal.Review) (goal.Verdict, error) {
 	prompt := fmt.Sprintf(`You are an independent judge making the final decision on a goal. All deterministic checks passed, an independent reviewer inspected the changes, and a prover tried to demonstrate each blocker and major finding, which the harness then replayed itself. Weigh the check results, the review report with each proof, the evidence sources and the changes below, then decide. You have no tools, and worker prose is not evidence. A zero exit is necessary but not sufficient: the goal is not done when output contradicts it, when a check is too weak to prove what it covers, when a requirement is unmet, or when the review leaves a criterion unclear and nothing else here proves it.
@@ -612,7 +624,7 @@ Changes since the goal started:
 Tasks:
 %s`, state.Goal, formatGoalReferences(state.References, goalReferencePromptSize), strings.Join(state.Evidence.Criteria, "\n"), goal.FormatEvidence(state.Evidence), checks, goal.FormatReview(review), goalEvidenceSources(session.WorkspaceDir(), state), renderGoalChanges(ctx, session, state, goalJudgeDiffLimit), goalReviewTaskView(state))
 	verdict := goalVerdict{validate: func(candidate goal.Verdict) error { return candidate.Validate(review) }}
-	stats, err := callGoalJSON(ctx, session, "judge", "Decide the goal", prompt, goalWorkspaceTools(session), state.Models.Verifier, &verdict)
+	stats, err := callGoalJSON(ctx, session, "judge", "Decide the goal", prompt, goalWorkspaceTools(session), state.Models.JudgeModel(), &verdict)
 	if err != nil {
 		return goal.Verdict{}, err
 	}
@@ -720,12 +732,18 @@ func runGoalWorker(ctx context.Context, session *agent.AgentSession, state goal.
 		// The worker may still have done the work; its check decides.
 		callErr = nil
 	}
+	crashed := ""
+	if callErr != nil && ctx.Err() == nil && llm.IsUnreachable(callErr) {
+		// The model went away mid-task, after the provider's own retries:
+		// the engine waits, checks the work, and retries the task.
+		crashed = callErr.Error()
+	}
 	stats, finishErr := finishGoalChild(session, child, "goal-worker", callErr)
 	_ = child.Close()
-	if finishErr != nil {
+	if finishErr != nil && crashed == "" {
 		return goal.Handoff{}, finishErr
 	}
-	return goal.Handoff{Result: handoff.Result, Notes: handoff.Notes, Discoveries: handoff.Discoveries, Invalid: invalid, Stats: stats}, nil
+	return goal.Handoff{Result: handoff.Result, Notes: handoff.Notes, Discoveries: handoff.Discoveries, Invalid: invalid, Crashed: crashed, Stats: stats}, nil
 }
 
 func goalWorkerPrompt(state goal.State, task goal.Task, protected []string) string {

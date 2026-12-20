@@ -61,6 +61,8 @@ type fakeRoles struct {
 	verdicts []Verdict
 	requests []PlanRequest
 	workers  int
+	// crashes is how many worker runs lose their model before one finishes.
+	crashes int
 	// review, when set, replaces the default review.
 	review *Review
 	// prove returns the proof of each finding; nil leaves every finding
@@ -97,6 +99,10 @@ func (r *fakeRoles) Plan(_ context.Context, _ State, request PlanRequest) (Propo
 
 func (r *fakeRoles) Work(context.Context, State, Task) (Handoff, error) {
 	r.workers++
+	if r.crashes > 0 {
+		r.crashes--
+		return Handoff{Crashed: "dial tcp 10.0.0.1:8001: i/o timeout", Stats: &tasks.Stats{TotalTokens: 500}}, nil
+	}
 	return Handoff{Result: "ok", Notes: "done", Stats: &tasks.Stats{TotalTokens: 1000, CachedPromptTokens: 400}}, nil
 }
 
@@ -193,6 +199,39 @@ func TestEngineFailedPlannerLeavesGoalUnchanged(t *testing.T) {
 	}
 }
 
+// A first plan that never got approved leaves no evidence to lock, so a
+// retry must let the planner propose evidence again.
+func TestRetryBeforeFirstApprovalProposesEvidence(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}, planErr: errors.New("structured output invalid")}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	if _, err := engine.Step(context.Background(), start(true)); err == nil {
+		t.Fatal("first plan succeeded; want it to fail")
+	}
+	roles.planErr = nil
+	state, err := engine.Step(context.Background(), Retry{})
+	if err != nil || roles.requests[len(roles.requests)-1].Mode != EvidenceProposal || len(state.Evidence.Items) != 1 {
+		t.Fatalf("retry: mode %v, evidence %d, stage %s, %v", roles.requests[len(roles.requests)-1].Mode, len(state.Evidence.Items), state.Stage, err)
+	}
+}
+
+// A check task's check that passes only while its tests fail is broken by
+// the work it prepares; the final verification must not rerun it.
+func TestCheckTaskChecksAreNotRerunAsRegressions(t *testing.T) {
+	plan := onePlan("unused")
+	plan.Ops = []PlanOp{
+		{Op: OpAdd, Ref: "tests", Kind: KindCheck, Title: "write tests", NextAction: "write", Validation: []string{"ok"}, Check: &Check{Shell: "./run_tests.sh; test $? -ne 0"}},
+		{Op: OpAdd, Ref: "impl", Title: "implement", NextAction: "do", Validation: []string{"ok"}, Check: &Check{Shell: "./run_tests.sh", WrittenBy: "tests"}},
+	}
+	failed := CheckOutcome{Status: CheckFailed, Reason: "exit 1: tests pass now"}
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{"./run_tests.sh; test $? -ne 0": {{Status: CheckPassed, Reason: "exit 0"}, failed}}}
+	roles := &fakeRoles{plans: []Proposal{plan}, verdicts: []Verdict{done}}
+	engine, _, _ := newTestEngine(roles, exec)
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil || state.Stage != Done || state.Checks.RegressionTotal != 1 {
+		t.Fatalf("stage %s %q, regressions %d, ran %v, %v", state.Stage, state.ExitReason, state.Checks.RegressionTotal, exec.ran, err)
+	}
+}
+
 func TestEngineRetriesTaskCheckThenEscalates(t *testing.T) {
 	failed := CheckOutcome{Status: CheckFailed, Reason: "exit 1: mismatch after 0.12s", Tail: "mismatch"}
 	slower := CheckOutcome{Status: CheckFailed, Reason: "exit 1: mismatch after 0.31s", Tail: "mismatch"}
@@ -208,6 +247,52 @@ func TestEngineRetriesTaskCheckThenEscalates(t *testing.T) {
 	// masked) fails it, and the same failure report twice stalls the goal.
 	if state.Stage != Stalled || !strings.Contains(state.ExitReason, "no progress") || roles.workers != 6 {
 		t.Fatalf("state = %s %q, workers %d", state.Stage, state.ExitReason, roles.workers)
+	}
+}
+
+// A worker that loses its model is a failed attempt, not a stalled goal:
+// the engine waits, checks the work, and retries the task.
+func TestEngineRetriesWorkerThatLostItsModel(t *testing.T) {
+	exec := &fakeExec{outcomes: map[string][]CheckOutcome{"check-1": {{Status: CheckFailed, Reason: "exit 1: not done", Tail: "not done"}}}}
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}, crashes: 1}
+	engine, store, _ := newTestEngine(roles, exec)
+	var waits []time.Duration
+	engine.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil || state.Stage != Done || roles.workers != 2 || state.Tasks[0].Attempts != 2 {
+		t.Fatalf("stage %s %q, workers %d, task %+v, %v", state.Stage, state.ExitReason, roles.workers, state.Tasks[0], err)
+	}
+	if !reflect.DeepEqual(waits, []time.Duration{WorkerCrashWait}) {
+		t.Fatalf("waits = %v, want one %s", waits, WorkerCrashWait)
+	}
+	var crashed TaskWorkedData
+	for _, event := range store.events {
+		if event.Type == EventTaskWorked {
+			_ = json.Unmarshal(event.Data, &crashed)
+			break
+		}
+	}
+	if crashed.Result != "crashed" || crashed.Status != TaskAttempted || !strings.Contains(crashed.Notes, "i/o timeout") {
+		t.Fatalf("first attempt = %+v", crashed)
+	}
+}
+
+// Stopping the goal during the wait interrupts it and keeps the work, so a
+// resume runs the task's check first.
+func TestEngineInterruptedWhileWaitingAfterWorkerCrash(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1")}, verdicts: []Verdict{done}, crashes: 1}
+	exec := &fakeExec{}
+	engine, _, _ := newTestEngine(roles, exec)
+	ctx, cancel := context.WithCancel(context.Background())
+	engine.Sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
+	state, err := engine.Step(ctx, start(true))
+	if err != nil || state.Stage != Interrupted || state.Tasks[0].Status != TaskAttempted {
+		t.Fatalf("stage %s, task %s, %v", state.Stage, state.Tasks[0].Status, err)
+	}
+	engine.Sleep = nil
+	state, err = engine.Step(context.Background(), Resume{})
+	if err != nil || state.Stage != Done || roles.workers != 1 || !slices.Contains(exec.ran, "check-1") {
+		t.Fatalf("resumed: stage %s %q, workers %d, ran %v, %v", state.Stage, state.ExitReason, roles.workers, exec.ran, err)
 	}
 }
 
@@ -264,13 +349,69 @@ func TestReplayUsesLatestGoalAndFlagsLegacy(t *testing.T) {
 	}
 }
 
-func TestEngineStopsWhenTokenBudgetIsSpent(t *testing.T) {
+func TestEngineAsksToContinueWhenTokenBudgetIsSpent(t *testing.T) {
 	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), onePlan("check-2")}, verdicts: []Verdict{{Done: false, Reason: "gap", Gaps: []string{"x"}}}}
 	engine, _, _ := newTestEngine(roles, &fakeExec{})
 	engine.Limits.MaxTokens = 500
 	state, err := engine.Step(context.Background(), start(true))
-	if err != nil || state.Stage != OverBudget || !strings.Contains(state.ExitReason, "token budget") || roles.workers != 1 {
-		t.Fatalf("state = %s %q, workers %d, %v", state.Stage, state.ExitReason, roles.workers, err)
+	if err != nil || !state.AwaitingBudget() || !strings.Contains(state.Question, "token budget") || roles.workers != 1 {
+		t.Fatalf("state = %s %q, workers %d, %v", state.Stage, state.Question, roles.workers, err)
+	}
+	if _, err := engine.Step(context.Background(), Answer{Text: "continue", Defer: true}); err == nil || !strings.Contains(err.Error(), "only the user") {
+		t.Fatalf("deferred answer = %v; want refused", err)
+	}
+	state, err = engine.Step(context.Background(), Answer{Text: "continue"})
+	if err != nil || state.BudgetGrants != 1 || state.Answer != "" || roles.workers != 2 {
+		t.Fatalf("continue: stage %s, grants %d, answer %q, workers %d, %v", state.Stage, state.BudgetGrants, state.Answer, roles.workers, err)
+	}
+	if limits := state.BudgetLimits(engine.Limits); limits.MaxTokens != 1000 {
+		t.Fatalf("BudgetLimits = %+v; want 1000 tokens after one grant", limits)
+	}
+}
+
+func TestEngineStopsAtBudgetWhenUserSaysStop(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), onePlan("check-2")}, verdicts: []Verdict{{Done: false, Reason: "gap", Gaps: []string{"x"}}}}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	engine.Limits.MaxTokens = 500
+	state, err := engine.Step(context.Background(), start(true))
+	if err != nil || !state.AwaitingBudget() {
+		t.Fatalf("state = %s, %v", state.Stage, err)
+	}
+	state, err = engine.Step(context.Background(), Answer{Text: "stop"})
+	if err != nil || state.Stage != Stopped || state.BudgetGrants != 0 {
+		t.Fatalf("stop: stage %s, grants %d, %v", state.Stage, state.BudgetGrants, err)
+	}
+}
+
+func TestEngineUnattendedEndsOverBudget(t *testing.T) {
+	roles := &fakeRoles{plans: []Proposal{onePlan("check-1"), onePlan("check-2")}, verdicts: []Verdict{{Done: false, Reason: "gap", Gaps: []string{"x"}}}}
+	engine, _, _ := newTestEngine(roles, &fakeExec{})
+	engine.Limits.MaxTokens = 500
+	in := start(true)
+	in.Created.Unattended = true
+	state, err := engine.Step(context.Background(), in)
+	if err != nil || state.Stage != OverBudget || !strings.Contains(state.ExitReason, "token budget") || state.NextCommand() != "/goal:resume" {
+		t.Fatalf("state = %s %q, next %q, %v", state.Stage, state.ExitReason, state.NextCommand(), err)
+	}
+	workers := roles.workers
+	// /goal:resume continues where the goal stopped, with another budget.
+	state, err = engine.Step(context.Background(), Resume{})
+	if err != nil || state.BudgetGrants != 1 || roles.workers <= workers || len(roles.requests) != 2 {
+		t.Fatalf("resume: stage %s %q, grants %d, workers %d->%d, plans %d, %v", state.Stage, state.ExitReason, state.BudgetGrants, workers, roles.workers, len(roles.requests), err)
+	}
+}
+
+func TestBudgetGrantOnlyAfterOverBudget(t *testing.T) {
+	state := State{Stage: Working, PausedFrom: Working}
+	if err := state.applyRunStarted(RunStartedData{BudgetGranted: true}, time.Now()); err == nil {
+		t.Fatal("granted a budget to a running goal")
+	}
+	state = State{Stage: OverBudget, PausedFrom: Replanning}
+	if err := state.applyRunStarted(RunStartedData{}, time.Now()); err == nil {
+		t.Fatal("ran an over_budget goal without a grant")
+	}
+	if err := state.applyRunStarted(RunStartedData{BudgetGranted: true}, time.Now()); err != nil || state.Stage != Replanning || state.BudgetGrants != 1 {
+		t.Fatalf("grant: stage %s, grants %d, %v", state.Stage, state.BudgetGrants, err)
 	}
 }
 

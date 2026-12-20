@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,14 +12,67 @@ import (
 	"github.com/makkalot/caretz/lib/llm"
 )
 
+// EditEntry is one replacement, in Claude Code's field names.
 type EditEntry struct {
-	OldText string `json:"old_text"`
-	NewText string `json:"new_text"`
+	OldText    string `json:"old_string"`
+	NewText    string `json:"new_string"`
+	ReplaceAll bool   `json:"replace_all,omitempty"`
 }
 
+// EditToolArguments are the Edit tool's: one replacement in one file.
 type EditToolArguments struct {
+	FilePath   string `json:"file_path"`
+	OldString  string `json:"old_string"`
+	NewString  string `json:"new_string"`
+	ReplaceAll bool   `json:"replace_all,omitempty"`
+}
+
+// MultiEditToolArguments are the MultiEdit tool's: several replacements in
+// one file, each matched against the file as it was before any of them.
+type MultiEditToolArguments struct {
 	FilePath string      `json:"file_path"`
 	Edits    []EditEntry `json:"edits"`
+}
+
+var (
+	editOldStringSchema = map[string]any{
+		"type":        "string",
+		"description": "Exact text to replace. Must be unique in the file unless replace_all is set.",
+	}
+	editNewStringSchema = map[string]any{
+		"type":        "string",
+		"description": "The text to put in its place.",
+	}
+	editReplaceAllSchema = map[string]any{
+		"type":        "boolean",
+		"description": "Replace every occurrence of old_string (default false).",
+	}
+)
+
+// oldEditFieldsError explains a call in the shape Edit had before it took
+// Claude Code's field names, which a resumed session's history may show.
+func oldEditFieldsError(call llm.ToolCall) error {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(call.Arguments), &raw); err != nil {
+		return nil
+	}
+	old := false
+	if edits, ok := raw["edits"].([]any); ok {
+		for _, item := range edits {
+			if edit, ok := item.(map[string]any); ok {
+				if _, has := edit["old_text"]; has {
+					old = true
+				}
+			}
+		}
+	}
+	if !old {
+		return nil
+	}
+	if call.Name == "MultiEdit" {
+		return fmt.Errorf("edits[].old_text and new_text are no longer accepted; use edits[].old_string and new_string")
+	}
+	return fmt.Errorf("edits[].old_text and new_text are no longer accepted; use old_string and new_string for one change, or the MultiEdit tool for several")
 }
 
 func NormalizeText(s string) string {
@@ -116,6 +170,21 @@ func ApplyEdits(content string, edits []EditEntry) (string, error) {
 	var resolved []resolvedEdit
 
 	for i, edit := range edits {
+		if edit.OldText == "" {
+			return "", fmt.Errorf("edit %d: old_string is empty", i+1)
+		}
+		if edit.ReplaceAll && strings.Contains(content, edit.OldText) {
+			for offset := 0; ; {
+				idx := strings.Index(content[offset:], edit.OldText)
+				if idx < 0 {
+					break
+				}
+				start := offset + idx
+				resolved = append(resolved, resolvedEdit{start: start, end: start + len(edit.OldText), newText: edit.NewText})
+				offset = start + len(edit.OldText)
+			}
+			continue
+		}
 		start, end, err := FindEditMatch(content, edit.OldText)
 		if errors.Is(err, errEditNotFound) {
 			err = editMissError(content, edit)
@@ -204,21 +273,44 @@ func GenerateDiff(original, modified string, contextLines int) string {
 }
 
 func (r *Registry) handleEditToolCall(ctx context.Context, editTool llm.ToolCall) (llm.Message, error) {
+	if err := oldEditFieldsError(editTool); err != nil {
+		return llm.Message{}, err
+	}
 	var args EditToolArguments
 	if err := parseToolArgs(editTool, &args); err != nil {
 		return llm.Message{}, fmt.Errorf("invalid arguments: %w", err)
 	}
+	if strings.TrimSpace(args.FilePath) == "" {
+		return llm.Message{}, withUnexpectedArgs(editTool, &args, fmt.Errorf("file_path is required"))
+	}
+	if args.OldString == "" {
+		return llm.Message{}, withUnexpectedArgs(editTool, &args, fmt.Errorf("old_string is required"))
+	}
+	edits := []EditEntry{{OldText: args.OldString, NewText: args.NewString, ReplaceAll: args.ReplaceAll}}
+	return r.applyFileEdits(ctx, editTool, args.FilePath, edits)
+}
 
+func (r *Registry) handleMultiEditToolCall(ctx context.Context, editTool llm.ToolCall) (llm.Message, error) {
+	if err := oldEditFieldsError(editTool); err != nil {
+		return llm.Message{}, err
+	}
+	var args MultiEditToolArguments
+	if err := parseToolArgs(editTool, &args); err != nil {
+		return llm.Message{}, fmt.Errorf("invalid arguments: %w", err)
+	}
 	if strings.TrimSpace(args.FilePath) == "" {
 		return llm.Message{}, withUnexpectedArgs(editTool, &args, fmt.Errorf("file_path is required"))
 	}
 	if len(args.Edits) == 0 {
 		return llm.Message{}, withUnexpectedArgs(editTool, &args, fmt.Errorf("edits array is empty"))
 	}
+	return r.applyFileEdits(ctx, editTool, args.FilePath, args.Edits)
+}
 
-	r.logDebug("Edit tool called: %s (%d edits)", args.FilePath, len(args.Edits))
+func (r *Registry) applyFileEdits(ctx context.Context, editTool llm.ToolCall, path string, edits []EditEntry) (llm.Message, error) {
+	r.logDebug("%s tool called: %s (%d edits)", editTool.Name, path, len(edits))
 
-	filePath, cwd, err := r.resolveWorkspacePath(args.FilePath)
+	filePath, cwd, err := r.resolveWorkspacePath(path)
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
@@ -229,11 +321,11 @@ func (r *Registry) handleEditToolCall(ctx context.Context, editTool llm.ToolCall
 
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return llm.Message{}, fmt.Errorf("file not found: %s", args.FilePath)
+		return llm.Message{}, fmt.Errorf("file not found: %s", path)
 	}
 
 	original := string(data)
-	modified, err := ApplyEdits(original, args.Edits)
+	modified, err := ApplyEdits(original, edits)
 	if err != nil {
 		return llm.Message{}, err
 	}
@@ -243,8 +335,8 @@ func (r *Registry) handleEditToolCall(ctx context.Context, editTool llm.ToolCall
 	}
 
 	diff := GenerateDiff(original, modified, DiffContextLines)
-	result := fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(args.Edits), args.FilePath, diff)
+	result := fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(edits), path, diff)
 
-	r.logDebug("Edit tool completed: %d edits applied to %s", len(args.Edits), filePath)
+	r.logDebug("%s tool completed: %d edits applied to %s", editTool.Name, len(edits), filePath)
 	return llm.Message{Role: llm.RoleTool, Content: result, ToolCallID: editTool.ID}, nil
 }

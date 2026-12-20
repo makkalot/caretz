@@ -48,3 +48,32 @@ func TestFilesEdits(t *testing.T) {
 		Succeeds().
 		File("config.yaml", story.Equals("port: 9090\nhost: localhost\n"))
 }
+
+func TestFilesMultiEdit(t *testing.T) {
+	s := files.Scenario(t, "caretz changes several places in a file in one call")
+	s.Describe("MultiEdit takes Claude Code's fields; replace_all changes every match.")
+	s.Given().
+		File("config.yaml", "port: 8080\nhost: localhost\nadmin_host: localhost\n").
+		Model(story.Calls("MultiEdit", `{"file_path":"config.yaml","edits":[`+
+			`{"old_string":"port: 8080","new_string":"port: 9090"},`+
+			`{"old_string":"localhost","new_string":"example.com","replace_all":true}]}`)).
+		Model(story.Replies("Port and hosts are updated"))
+	s.When().Ask("move the service to example.com on port 9090")
+	s.Then().
+		Succeeds().
+		File("config.yaml", story.Equals("port: 9090\nhost: example.com\nadmin_host: example.com\n"))
+}
+
+func TestFilesEditRefusesTheOldFields(t *testing.T) {
+	s := files.Scenario(t, "an Edit call with the old field names is refused with a hint")
+	s.Describe("Saved sessions show Edit's old shape; a model that copies it is told the new fields.")
+	s.Given().
+		File("config.yaml", "port: 8080\n").
+		Model(story.Calls("Edit", `{"file_path":"config.yaml","edits":[{"old_text":"port: 8080","new_text":"port: 9090"}]}`).ID("old")).
+		Model(story.Replies("I'll retry with old_string"))
+	s.When().Ask("change the port to 9090")
+	s.Then().
+		Succeeds().
+		File("config.yaml", story.Equals("port: 8080\n")).
+		LastRequest().ToolResult("old", story.Contains("use old_string and new_string"))
+}

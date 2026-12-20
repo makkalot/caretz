@@ -19,7 +19,7 @@ var transitions = map[string][]Stage{
 	EventCreated:              {StageNone},
 	EventPlanCreated:          {Planning},
 	EventApproved:             {AwaitingApproval},
-	EventRunStarted:           {Working, Verifying, Replanning, Interrupted},
+	EventRunStarted:           {Working, Verifying, Replanning, Interrupted, OverBudget},
 	EventBaselineChecked:      {Working},
 	EventTaskStarted:          {Working},
 	EventTaskWorked:           {Working},
@@ -138,7 +138,7 @@ func (s *State) apply(event eventing.GoalEvent) error {
 	case EventApproved:
 		return on(event, s.applyApproved)
 	case EventRunStarted:
-		return on(event, func(d RunStartedData) error { s.applyRunStarted(d, at); return nil })
+		return on(event, func(d RunStartedData) error { return s.applyRunStarted(d, at) })
 	case EventBaselineChecked:
 		return on(event, func(d BaselineData) error { s.applyBaselineChecked(d); return nil })
 	case EventTaskStarted:
@@ -212,7 +212,18 @@ func (s *State) applyApproved(data ApprovedData) error {
 	return nil
 }
 
-func (s *State) applyRunStarted(data RunStartedData, at time.Time) {
+func (s *State) applyRunStarted(data RunStartedData, at time.Time) error {
+	if (s.Stage == OverBudget) != data.BudgetGranted {
+		return fmt.Errorf("a run after over_budget, and only that, grants another budget")
+	}
+	if data.BudgetGranted {
+		if !s.PausedFrom.Running() {
+			return fmt.Errorf("over_budget goal has no step to continue")
+		}
+		s.BudgetGrants++
+		s.Stage, s.ExitReason = s.PausedFrom, ""
+		s.logf("", "user granted budget %d", s.BudgetGrants+1)
+	}
 	for i := range s.Tasks {
 		if s.Tasks[i].Status == TaskRunning {
 			// The previous process died mid-worker; rerun that attempt.
@@ -226,6 +237,7 @@ func (s *State) applyRunStarted(data RunStartedData, at time.Time) {
 	// A saved start time belongs to an interrupted process; time between
 	// processes is not charged to the active-time budget.
 	s.RunningSince, s.Question = &at, ""
+	return nil
 }
 
 func (s *State) applyBaselineChecked(data BaselineData) {
@@ -381,7 +393,13 @@ func (s *State) applyAnswered(data AnsweredData) error {
 	if s.Question == "" {
 		return fmt.Errorf("no question is pending")
 	}
-	s.note(EntryFeedback, "", Compact("User answered: "+Preview(s.Question, 200)+" → "+data.Answer, 500))
+	if data.BudgetGranted {
+		s.BudgetGrants++
+		s.logf("", "user granted budget %d", s.BudgetGrants+1)
+	}
+	if data.Answer != "" || !data.BudgetGranted {
+		s.note(EntryFeedback, "", Compact("User answered: "+Preview(s.Question, 200)+" → "+data.Answer, 500))
+	}
 	if len(s.TamperedEvidence) > 0 {
 		s.mergeFrozen(data.Accepted)
 		s.logf("", "user accepted evidence change: %s", joinComma(s.TamperedEvidence))
@@ -429,7 +447,7 @@ func (s *State) applyRetryRequested(data RetryData) {
 		s.Models = s.Models.Override(*data.Models)
 	}
 	s.ExitReason, s.Question, s.Answer, s.PendingEdit, s.PendingEvidence = "", "", "", nil, nil
-	s.Replans, s.WorkerAttempts, s.TokensUsed, s.ActiveTime, s.RunningSince = 0, 0, 0, 0, nil
+	s.Replans, s.WorkerAttempts, s.TokensUsed, s.ActiveTime, s.RunningSince, s.BudgetGrants = 0, 0, 0, 0, nil, 0
 	s.Checks, s.NoProgressKey, s.NoProgressPasses = CheckTally{}, "", 0
 	s.PrevEvidenceFailures, s.TamperedEvidence = nil, nil
 	s.Pass++
@@ -445,6 +463,11 @@ func (s *State) applyRetryRequested(data RetryData) {
 		s.note(EntryFeedback, "", Compact("retry requested: "+data.Feedback, 500))
 		s.PlanMode = EvidenceRetry
 	}
+	if !s.Approved {
+		// No plan was ever approved, so there is no evidence to lock: the
+		// retry proposes evidence as the first plan would have.
+		s.PlanMode = EvidenceProposal
+	}
 	s.Stage = Planning
 }
 
@@ -458,7 +481,8 @@ func (s *State) applyEnded(eventType string, data EndedData, at time.Time) {
 	case EventStalled:
 		s.Stage = Stalled
 	case EventBudgetExceeded:
-		s.Stage = OverBudget
+		// The step it stopped in is where /goal:resume continues.
+		s.PausedFrom, s.Stage = s.Stage, OverBudget
 	case EventInterrupted:
 		// A cancelled run keeps its step so Resume can continue it; an
 		// interrupted first plan has nothing to continue.

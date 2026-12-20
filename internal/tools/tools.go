@@ -467,6 +467,11 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 			return llm.Message{}, fmt.Errorf("%s: Edit tool is disabled", r.readOnlyReason())
 		}
 		return r.handleEditToolCall(ctx, toolCall)
+	case "MultiEdit":
+		if r.WorkspaceReadOnly() {
+			return llm.Message{}, fmt.Errorf("%s: MultiEdit tool is disabled", r.readOnlyReason())
+		}
+		return r.handleMultiEditToolCall(ctx, toolCall)
 	case "Write":
 		if r.WorkspaceReadOnly() {
 			return llm.Message{}, fmt.Errorf("%s: Write tool is disabled", r.readOnlyReason())
@@ -803,7 +808,24 @@ func ToolDefinitions() []llm.ToolDefinition {
 		},
 		{
 			Name:        "Edit",
-			Description: "Edit a file using exact text replacement. Every edits[].old_text must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+			Description: "Edit a file by replacing exact text. old_string must match a unique region of the file unless replace_all is set. Keep old_string small but unique; don't include large unchanged regions. For several changes to one file, use MultiEdit.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"file_path": map[string]any{
+						"type":        "string",
+						"description": "Path to the file to edit",
+					},
+					"old_string":  editOldStringSchema,
+					"new_string":  editNewStringSchema,
+					"replace_all": editReplaceAllSchema,
+				},
+				"required": []string{"file_path", "old_string", "new_string"},
+			},
+		},
+		{
+			Name:        "MultiEdit",
+			Description: "Make several exact text replacements in one file at once. Every edits[].old_string is matched against the file as it was before any edit, and must match a unique, non-overlapping region unless replace_all is set. If two changes affect the same block or nearby lines, merge them into one edit.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -813,20 +835,15 @@ func ToolDefinitions() []llm.ToolDefinition {
 					},
 					"edits": map[string]any{
 						"type":        "array",
-						"description": "Array of edits. Each edit replaces old_text with new_text.",
+						"description": "The replacements to make.",
 						"items": map[string]any{
 							"type": "object",
 							"properties": map[string]any{
-								"old_text": map[string]any{
-									"type":        "string",
-									"description": "Exact text to find for replacement. Must be unique in the file.",
-								},
-								"new_text": map[string]any{
-									"type":        "string",
-									"description": "Replacement text.",
-								},
+								"old_string":  editOldStringSchema,
+								"new_string":  editNewStringSchema,
+								"replace_all": editReplaceAllSchema,
 							},
-							"required": []string{"old_text", "new_text"},
+							"required": []string{"old_string", "new_string"},
 						},
 					},
 				},
@@ -1159,6 +1176,11 @@ func (r *Registry) isToolExplicitlyDisabled(name string) bool {
 	if r == nil {
 		return false
 	}
+	// MultiEdit is Edit for several changes: it follows Edit's setting, so a
+	// profile or plan mode that turns Edit off turns it off too.
+	if name == "MultiEdit" {
+		return toolNameInMap(r.DisabledTools, name) || r.isToolExplicitlyDisabled("Edit")
+	}
 	if toolNameInMap(r.DisabledTools, name) {
 		return true
 	}
@@ -1194,7 +1216,7 @@ func toolNameInMap(names map[string]bool, name string) bool {
 
 func isBuiltInToolName(name string) bool {
 	switch name {
-	case "Read", "Edit", "Write", "Find", "Bash", "Grep", "Ls",
+	case "Read", "Edit", "MultiEdit", "Write", "Find", "Bash", "Grep", "Ls",
 		"UpdateTasks", "ListTasks", "CallSubagent",
 		"WebSearch", "WebFetch", "LocalImage", "SendFile", AskUserToolName:
 		return true

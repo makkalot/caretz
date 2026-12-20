@@ -52,6 +52,10 @@ check:
   attempt fails differently, for up to three attempts. The same failure twice,
   or a third failed attempt, sends the task back to the planner, which sees
   how many attempts it took.
+- A worker whose model server becomes unreachable mid-task counts as a
+  failed attempt, not a failed goal: Caretz keeps its work, waits a minute,
+  runs the check, and retries the task if it fails. Any other worker error
+  stops the goal; `/goal:retry` picks it up again.
 - If a check fails again after the planner changed course, Caretz pauses and
   asks you what to do differently. This compares which check failed, not its
   output, so output that changes from run to run, such as temp file names,
@@ -67,9 +71,9 @@ A check with a typo fails before the work just like a good one, and would only
 show up once the work is finished. So the plan you approve contains evidence
 that already ran: before Caretz accepts a plan, it runs each new evidence
 check and sends a broken one back to the planner with its output. These runs
-happen before you approve the plan, in a read-only sandbox, so nothing changes
-your workspace yet. A check that fails only because it writes files, such as
-a build into `bin/`, is left to the run before the work.
+use the same sandbox as investigators, workers and grading, so tests that
+write fixtures, databases or caches behave as they will in the real run.
+Frozen evidence stays read-only.
 
 The planner gets three forms of each check, and ten minutes for all of them. A
 check that needs more than five minutes is left to the run before the work,
@@ -106,7 +110,9 @@ final result, so "failed before, passes now" counts as proof.
 ## Review, Proof and Judge
 
 Once the tasks pass, Caretz reruns the approved goal evidence and each distinct
-task check to catch regressions. Only when every check passes, an independent
+work task check to catch regressions. Check tasks' own checks aren't rerun:
+they often pass only while the new tests still fail, which the work then
+changes. Only when every check passes, an independent
 reviewer reads the files the goal changed (with read-only tools) and answers
 two questions: was the plan implemented, citing the code for each criterion,
 and does the evidence test the right thing, so that a check would fail if its

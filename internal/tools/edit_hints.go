@@ -31,15 +31,15 @@ const (
 // seems to be applied already, or these are the closest lines in the file.
 func editMissError(content string, edit EditEntry) error {
 	if line, ok := appliedEditLine(content, edit); ok {
-		return fmt.Errorf("%w, but new_text is already in the file at line %d; the edit seems to be applied already, so re-read the file before editing it again", errEditNotFound, line)
+		return fmt.Errorf("%w, but new_string is already in the file at line %d; the edit seems to be applied already, so re-read the file before editing it again", errEditNotFound, line)
 	}
 	matches := closestEditMatches(content, edit.OldText, editHintMatches)
 	if len(matches) == 0 {
-		return fmt.Errorf("%w and no similar lines were found; re-read the file and copy old_text exactly", errEditNotFound)
+		return fmt.Errorf("%w and no similar lines were found; re-read the file and copy old_string exactly", errEditNotFound)
 	}
 	lines := strings.Split(content, "\n")
 	var b strings.Builder
-	b.WriteString("; closest matches (re-read these lines and copy old_text exactly):")
+	b.WriteString("; closest matches (re-read these lines and copy old_string exactly):")
 	for _, m := range matches {
 		_, _ = fmt.Fprintf(&b, "\nlines %d-%d (%d%% similar):", m.start+1, m.end, int(m.score*100+0.5))
 		shown := m.end

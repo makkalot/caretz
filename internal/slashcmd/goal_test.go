@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,6 +38,8 @@ type goalMockProvider struct {
 	// chat, when set, answers the session's own model first; ok=false
 	// falls through to the goal roles.
 	chat func(messages []llm.Message) (response llm.Response, ok bool)
+	// workerErr, when it returns an error, fails that worker call.
+	workerErr func(call int) error
 
 	planCalls, workerCalls, reviewCalls, judgeCalls, proveCalls           int
 	planPrompts, workerPrompts, reviewPrompts, judgePrompts, provePrompts []string
@@ -106,6 +109,11 @@ func (m *goalMockProvider) Chat(_ string, messages []llm.Message, defs []llm.Too
 		m.workerCalls++
 		m.calls = append(m.calls, "worker")
 		m.workerPrompts = append(m.workerPrompts, prompt)
+		if m.workerErr != nil {
+			if err := m.workerErr(m.workerCalls); err != nil {
+				return llm.Response{}, err
+			}
+		}
 		if m.worker != nil {
 			return goalMockAnswer(m.worker(m.workerCalls, prompt)), nil
 		}
@@ -1019,6 +1027,58 @@ func TestGoalInvalidWorkerHandoffStillRunsCheck(t *testing.T) {
 	}
 }
 
+// stubGoalSleep records the engine's waits instead of sleeping.
+func stubGoalSleep(t *testing.T) *[]time.Duration {
+	t.Helper()
+	var waits []time.Duration
+	goalSleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	t.Cleanup(func() { goalSleep = nil })
+	return &waits
+}
+
+func TestGoalWorkerThatLostItsModelIsRetried(t *testing.T) {
+	waits := stubGoalSleep(t)
+	unreachable := fmt.Errorf("LLM request failed after 3 attempts: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")})
+	provider := &goalMockProvider{workerErr: func(call int) error {
+		if call == 1 {
+			return unreachable
+		}
+		return nil
+	}}
+	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
+	defer closeGoalTestSession(t, session)
+	checks := 0
+	setGoalRunner(session, func(command string) (string, string, error) {
+		if strings.HasPrefix(command, "true # task") {
+			if checks++; checks == 1 {
+				return "", "rows missing", fmt.Errorf("exit status 1")
+			}
+		}
+		return defaultGoalRunner(command)
+	})
+	result := runGoalCommand(t, session, GoalCommand{}, "--yes export rows")
+	state := mustLoadGoal(t, session)
+	if result.ExitCode != 0 || state.Stage != goal.Done || provider.workerCalls != 2 || state.Tasks[0].Attempts != 2 {
+		t.Fatalf("result = %+v, stage %s %q, workers %d, task %+v", result, state.Stage, state.ExitReason, provider.workerCalls, state.Tasks[0])
+	}
+	if len(*waits) != 1 || (*waits)[0] != goal.WorkerCrashWait {
+		t.Fatalf("waits = %v", *waits)
+	}
+}
+
+// Only a lost model is retried; any other worker failure still stops the goal.
+func TestGoalWorkerFailingOtherwiseStalls(t *testing.T) {
+	waits := stubGoalSleep(t)
+	provider := &goalMockProvider{workerErr: func(int) error { return errors.New("model rejected the request") }}
+	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
+	defer closeGoalTestSession(t, session)
+	runGoalCommand(t, session, GoalCommand{}, "--yes export rows")
+	state := mustLoadGoal(t, session)
+	if state.Stage != goal.Stalled || !strings.Contains(state.ExitReason, "model rejected the request") || provider.workerCalls != 1 || len(*waits) != 0 {
+		t.Fatalf("stage %s %q, workers %d, waits %v", state.Stage, state.ExitReason, provider.workerCalls, *waits)
+	}
+}
+
 func TestGoalBudgetStopsBeforeAnotherWorker(t *testing.T) {
 	provider := &goalMockProvider{}
 	session := newGoalTestSession(t, t.TempDir(), t.TempDir(), provider)
@@ -1028,8 +1088,13 @@ func TestGoalBudgetStopsBeforeAnotherWorker(t *testing.T) {
 	goalLimits.MaxActiveTime = time.Nanosecond
 	result := runGoalCommand(t, session, GoalApproveCommand{}, "")
 	state := mustLoadGoal(t, session)
-	if result.ExitCode != 5 || provider.workerCalls != 0 || provider.judgeCalls != 0 || state.Stage != goal.OverBudget || !strings.Contains(state.ExitReason, "time budget") {
+	if result.ExitCode != 4 || provider.workerCalls != 0 || provider.judgeCalls != 0 || !state.AwaitingBudget() || !strings.Contains(result.Message, "/goal:answer continue") {
 		t.Fatalf("budget = %+v, calls %v", result, provider.calls)
+	}
+	goalLimits.MaxActiveTime = time.Hour
+	result = runGoalCommand(t, session, GoalAnswerCommand{}, "continue")
+	if state := mustLoadGoal(t, session); result.ExitCode != 0 || provider.workerCalls != 1 || state.BudgetGrants != 1 {
+		t.Fatalf("continue = %+v, grants %d, calls %v", result, state.BudgetGrants, provider.calls)
 	}
 }
 
@@ -1075,6 +1140,17 @@ func TestGoalModelsFromOptions(t *testing.T) {
 	if _, err := goalModelsFromOptions(map[string]string{"planner-reasoning": "high"}, nil, nil); err == nil || !strings.Contains(err.Error(), "--planner-reasoning needs a model") {
 		t.Fatalf("reasoning without a model = %v", err)
 	}
+	// --model leaves the reviewer, prover and judge to follow the verifier;
+	// their own flags override it, and reasoning alone keeps its model.
+	models, err = goalModelsFromOptions(map[string]string{"model": "a/all", "verifier-model": "a/v", "prover-model": "a/p", "judge-reasoning": "low"}, nil, current)
+	if err != nil || models.Reviewer != (goal.RoleModel{}) || models.ReviewerModel() != (goal.RoleModel{Model: "a/v"}) ||
+		models.ProverModel() != (goal.RoleModel{Model: "a/p"}) || models.JudgeModel() != (goal.RoleModel{Model: "a/v", Reasoning: "low"}) {
+		t.Fatalf("verifier roles = %+v, %v", models, err)
+	}
+	models, err = goalModelsFromOptions(map[string]string{"reviewer-reasoning": "high"}, nil, current)
+	if err != nil || models.Reviewer != (goal.RoleModel{Model: "local/current", Reasoning: "high"}) || models.Verifier.Model != "" {
+		t.Fatalf("reviewer reasoning on the current model = %+v, %v", models, err)
+	}
 	if models, err := goalModelsFromOptions(map[string]string{"yes": "true"}, nil, current); models != nil || err != nil {
 		t.Fatalf("no model flags = %+v, %v", models, err)
 	}
@@ -1104,28 +1180,28 @@ func TestGoalRunsEachRoleOnItsModel(t *testing.T) {
 	if _, err := (GoalCommand{}).Run(context.Background(), session, "--yes --planner-model bad/p export rows"); err == nil || !strings.Contains(err.Error(), "planner model bad/p") || provider.planCalls != 0 {
 		t.Fatalf("unknown model = %v, plan calls %d", err, provider.planCalls)
 	}
-	result := runGoalCommand(t, session, GoalCommand{}, "--yes --planner-model a/p --planner-reasoning high --worker-model a/w --verifier-model a/v export rows")
+	result := runGoalCommand(t, session, GoalCommand{}, "--yes --planner-model a/p --planner-reasoning high --worker-model a/w --verifier-model a/v --judge-model a/j export rows")
 	if result.ExitCode != 0 {
 		t.Fatalf("result = %+v", result)
 	}
-	// Three validations, then one child per role call; the reviewer and the
-	// judge both run on the verifier model.
-	want := []string{"a/p@high", "a/v@", "a/w@", "a/p@high", "a/w@", "a/v@", "a/v@"}
+	// Four validations, then one child per role call; the reviewer runs on
+	// the verifier model and the judge on its own.
+	want := []string{"a/j@", "a/p@high", "a/v@", "a/w@", "a/p@high", "a/w@", "a/v@", "a/j@"}
 	if !reflect.DeepEqual(resolver.refs, want) {
 		t.Fatalf("model requests = %v, want %v", resolver.refs, want)
 	}
 	state := mustLoadGoal(t, session)
-	if state.Models.Line() != "planner a/p (high) · worker a/w · verifier a/v" {
+	if state.Models.Line() != "planner a/p (high) · worker a/w · verifier a/v · judge a/j" {
 		t.Fatalf("models = %s", state.Models.Line())
 	}
 	// Retry escalates only the worker; the choice survives in the events.
 	resolver.refs = nil
 	retry := runGoalCommand(t, session, GoalRetryCommand{}, "--worker-model a/x")
-	if !strings.Contains(retry.Message, "Models: planner a/p (high) · worker a/x · verifier a/v") {
+	if !strings.Contains(retry.Message, "Models: planner a/p (high) · worker a/x · verifier a/v · judge a/j") {
 		t.Fatalf("retry approval lacks the models:\n%s", retry.Message)
 	}
 	markdown, err := os.ReadFile(goalStateFile(session))
-	if err != nil || !strings.Contains(string(markdown), "models: planner a/p (high) · worker a/x · verifier a/v") {
+	if err != nil || !strings.Contains(string(markdown), "models: planner a/p (high) · worker a/x · verifier a/v · judge a/j") {
 		t.Fatalf("state.md models = %q, %v", markdown, err)
 	}
 	if !reflect.DeepEqual(resolver.refs, []string{"a/x@", "a/p@high"}) {
