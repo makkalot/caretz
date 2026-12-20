@@ -343,6 +343,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			Protocol:         runtimeConfig.Protocol,
 			ReasoningEffort:  runtimeConfig.ReasoningEffort,
 			Params:           runtimeConfig.Params,
+			ReasoningReplay:  runtimeConfig.ReasoningReplay,
 			ContextWindow:    runtimeConfig.ContextWindow,
 			ReservedTokens:   runtimeConfig.ReservedTokens,
 			KeepRecentTokens: runtimeConfig.KeepRecentTokens,
@@ -448,6 +449,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			MaxAttempts:           runtimeConfig.LLMMaxAttempts,
 			ReasoningEffort:       settings.ReasoningEffort,
 			Params:                settings.Params,
+			ReasoningReplay:       settings.ReasoningReplay,
 			Protocol:              settings.Protocol,
 			Logf:                  logger.Info,
 		})

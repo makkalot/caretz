@@ -8,6 +8,7 @@ Feature: Working in long conversations
   Scenario: caretz summarizes the conversation and keeps working
     When the conversation no longer fits, caretz replaces older messages with a summary written by the assistant. The assistant can still use its tools afterwards.
     Given the assistant replies "The flow starts in auth.go"
+    And in the same reply the assistant thinks "Check whether the middleware verifies the token."
     And the assistant replies "I'll start with the token check"
     And the assistant summarizes the conversation as "Mapped the auth flow; fixing the token check next"
     And the assistant writes "test_output.txt":
@@ -20,6 +21,8 @@ Feature: Working in long conversations
     And I continue that session with "write the result to test_output.txt"
     Then caretz finishes successfully
     And the conversation the assistant received contains "<summary>\nMapped the auth flow; fixing the token check next"
+    And the user message in request 3 does not contain "Check whether the middleware verifies the token."
+    And the assistant's prior thinking in request 3 is ""
     And the file "test_output.txt" is "compaction_e2e_passed"
     And caretz's answer contains "I wrote test_output.txt"
 

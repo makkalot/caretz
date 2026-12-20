@@ -284,11 +284,12 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 // Request is a chat completion request as caretz sent it.
 type Request struct {
-	Model         string    `json:"model"`
-	Messages      []Message `json:"messages"`
-	Tools         []Tool    `json:"tools"`
-	Stream        bool      `json:"stream"`
-	StreamOptions *struct {
+	Model              string                     `json:"model"`
+	Messages           []Message                  `json:"messages"`
+	Tools              []Tool                     `json:"tools"`
+	Stream             bool                       `json:"stream"`
+	ChatTemplateKwargs map[string]json.RawMessage `json:"chat_template_kwargs"`
+	StreamOptions      *struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
 	Raw []byte `json:"-"`
@@ -299,6 +300,7 @@ type Message struct {
 	Role       string `json:"role"`
 	Content    string `json:"content"`
 	ToolCallID string `json:"tool_call_id"`
+	Reasoning  string `json:"reasoning"`
 	ToolCalls  []struct {
 		ID       string `json:"id"`
 		Function struct {

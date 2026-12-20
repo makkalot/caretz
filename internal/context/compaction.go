@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +29,7 @@ const (
 	summaryPromptBudgetNumerator    = 9
 	summaryPromptBudgetDenominator  = 10
 	summaryPromptMinReservedTokens  = 1024
+	conversationScope               = "conversation"
 	activeToolChainScope            = "active_tool_chain"
 )
 
@@ -104,11 +106,12 @@ func estimateToolsOverhead(tools []llm.ToolDefinition) int {
 }
 
 func estimateMessageTokens(msg llm.Message) int {
+	reasoningTokens := msg.Reasoning.Tokens()
 	data, err := json.Marshal(toRequestMessage(msg))
 	if err != nil {
-		return tokenEstimateMessageOverhead + estimateStringTokens(extractMessageText(msg))
+		return tokenEstimateMessageOverhead + estimateStringTokens(extractMessageText(msg)) + reasoningTokens
 	}
-	total := tokenEstimateMessageOverhead + estimateStringTokens(string(data))
+	total := tokenEstimateMessageOverhead + estimateStringTokens(string(data)) + reasoningTokens
 	total += len(msg.ToolCalls) * tokenEstimateToolCallOverhead
 	return total
 }
@@ -274,6 +277,7 @@ Include all continuation-critical context. Remove stale completed detail only wh
 // --- CompactionManager ---
 
 type CompactionManager struct {
+	replay       func([]llm.Message) []llm.Message
 	contextStore *ContextSessionStore
 	debugf       func(format string, args ...interface{})
 	// total context window ceiling (e.g. 128000, 200000)
@@ -335,7 +339,18 @@ func (cm *CompactionManager) EstimateTokens(messages []llm.Message, tools []llm.
 
 // EstimateRawTokens returns the uncalibrated token estimate for a request.
 func (cm *CompactionManager) EstimateRawTokens(messages []llm.Message, tools []llm.ToolDefinition) int {
-	return estimateTokens(messages, tools, cm.systemPromptTokens)
+	return estimateTokens(cm.replayMessages(messages), tools, cm.systemPromptTokens)
+}
+
+func (cm *CompactionManager) SetReasoningReplay(replay func([]llm.Message) []llm.Message) {
+	cm.replay = replay
+}
+
+func (cm *CompactionManager) replayMessages(messages []llm.Message) []llm.Message {
+	if cm.replay == nil {
+		return llm.ReplayMessages(nil, messages)
+	}
+	return cm.replay(messages)
 }
 
 // UpdateTokenCalibration adjusts future estimates using provider-reported prompt tokens.
@@ -431,18 +446,18 @@ func (cm *CompactionManager) getConversationMessages(originatorID string) ([]llm
 }
 
 func (cm *CompactionManager) GetSummaryPromptEvent(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState string) (*types.Event, error) {
-	return cm.GetSummaryPromptEventWithActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, "")
+	return cm.GetSummaryPromptEventWithActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, "", false)
 }
 
-func (cm *CompactionManager) GetSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string) (*types.Event, error) {
-	return cm.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, activeUserRequest, cm.contextWindow)
+func (cm *CompactionManager) GetSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, pendingUser bool) (*types.Event, error) {
+	return cm.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, activeUserRequest, cm.contextWindow, pendingUser)
 }
 
 func (cm *CompactionManager) GetSummaryPromptEventWithContextLimit(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState string, effectiveContextWindow int) (*types.Event, error) {
-	return cm.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, "", effectiveContextWindow)
+	return cm.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, "", effectiveContextWindow, false)
 }
 
-func (cm *CompactionManager) GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int) (*types.Event, error) {
+func (cm *CompactionManager) GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int, pendingUser bool) (*types.Event, error) {
 	latestSummaryEvent, previousSummary, _, err := cm.getLatestSummaryEvent(originatorID)
 	if err != nil {
 		return nil, err
@@ -463,32 +478,36 @@ func (cm *CompactionManager) GetSummaryPromptEventWithContextLimitAndActiveReque
 	}
 	hasPreviousSummary := previousSummary != ""
 
-	messages, err := cm.getMessagesToSummarize(originatorID, hasPreviousSummary)
+	items, err := cm.getMessagesToSummarize(originatorID, hasPreviousSummary)
 	if err != nil {
 		return nil, err
 	}
-	if len(messages) == 0 {
+	if len(items) == 0 {
 		return nil, nil
 	}
 
-	cutPoint := cm.findCuttingPoint(messages)
-	if cutPoint <= 0 {
-		if !hasPreviousSummary {
-			// Nothing old enough to summarize
-			return nil, nil
-		}
-		cutPoint = len(messages)
-	} else {
-		cutPoint = alignToUserTurnBoundary(messages, cutPoint)
-		if cutPoint <= 0 {
-			if !hasPreviousSummary {
-				return nil, nil
-			}
-			cutPoint = len(messages)
+	messages := versionedMessagesOnly(items)
+	history := messages
+	if latestSummaryEvent != nil {
+		history, err = cm.GetNewContext(originatorID)
+		if err != nil {
+			return nil, err
 		}
 	}
+	cutPoint := alignToUserTurnBoundary(messages, cm.findConversationCut(messages, history, pendingUser))
+	summaryEnd := cutPoint
+	var coversThrough uint64
+	if cutPoint > 0 {
+		coversThrough = items[cutPoint-1].event.Originator.Version
+	} else {
+		if !hasPreviousSummary {
+			return nil, nil
+		}
+		// Refresh the previous summary while keeping the recent turn intact.
+		summaryEnd = len(messages)
+	}
 
-	oldMessages := messages[:cutPoint]
+	oldMessages := messages[:summaryEnd]
 	prompt, droppedMessages, droppedTurns, estimatedTokens, budget, err := cm.buildBoundedSummaryPrompt(oldMessages, previousSummary, renderedTaskState, activeUserRequest, effectiveContextWindow)
 	if err != nil {
 		return nil, err
@@ -497,7 +516,7 @@ func (cm *CompactionManager) GetSummaryPromptEventWithContextLimitAndActiveReque
 		cm.logDebug("Compaction summary prompt emergency-trimmed: dropped_messages=%d dropped_turns=%d estimated_tokens=%d budget=%d effective_context=%d", droppedMessages, droppedTurns, estimatedTokens, budget, effectiveContextWindow)
 	}
 
-	return eventing.NewSummaryPromptCreated(originatorID, parentOriginatorID, parentOriginatorVersion, prompt), nil
+	return eventing.NewSummaryPromptCreatedWithMetadata(originatorID, parentOriginatorID, parentOriginatorVersion, prompt, conversationScope, 0, coversThrough), nil
 }
 
 func (cm *CompactionManager) GetActiveToolChainSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string) (*types.Event, error) {
@@ -553,7 +572,18 @@ func (cm *CompactionManager) GetActiveToolChainSummaryPromptEventWithContextLimi
 	}
 
 	candidateMessages := versionedMessagesOnly(candidates)
-	cutPoint := cm.findCuttingPoint(candidateMessages)
+	latestSummary, _, _, err := cm.getLatestSummaryEvent(originatorID)
+	if err != nil {
+		return nil, err
+	}
+	history := versionedMessagesOnly(items)
+	if latestSummary != nil {
+		history, err = cm.GetNewContext(originatorID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cutPoint := cm.findConversationCut(candidateMessages, history, false)
 	if cutPoint <= 0 {
 		return nil, nil
 	}
@@ -656,17 +686,19 @@ func summaryOmissionNotice(droppedMessages, droppedTurns int) string {
 	return fmt.Sprintf("<omitted-context>\nEmergency compaction trimmed %d oldest message(s) from %d complete conversation turn(s) so the summary request fits the model context. The remaining conversation and previous summary are authoritative.\n</omitted-context>", droppedMessages, droppedTurns)
 }
 
-func (cm *CompactionManager) getMessagesToSummarize(originatorID string, hasPreviousSummary bool) ([]llm.Message, error) {
-	if !hasPreviousSummary {
-		return cm.getConversationMessages(originatorID)
+func (cm *CompactionManager) getMessagesToSummarize(originatorID string, hasPreviousSummary bool) ([]versionedMessage, error) {
+	var events []*types.Event
+	var err error
+	if hasPreviousSummary {
+		events, err = cm.findEventsSinceLastSummary(originatorID)
+	} else {
+		events, err = cm.contextStore.GetAllContextEvents(originatorID)
 	}
-
-	events, err := cm.findEventsSinceLastSummary(originatorID)
 	if err != nil {
 		return nil, err
 	}
 
-	return conversationMessages(events)
+	return versionedConversationMessages(events)
 }
 
 func (cm *CompactionManager) GetNewContext(originatorID string) ([]llm.Message, error) {
@@ -727,33 +759,34 @@ func (cm *CompactionManager) GetNewContext(originatorID string) ([]llm.Message, 
 	}
 	cm.logDebug("Compaction GetNewContext: split around summary=%s before_events=%d after_events=%d before_types=%s after_types=%s", eventDebugRef(lastSummaryEvent), len(beforeLast), len(afterLast), eventTypeCounts(beforeLast), eventTypeCounts(afterLast))
 
-	beforeLastMsgs, err := conversationMessages(beforeLast)
+	beforeItems, err := versionedConversationMessages(beforeLast)
 	if err != nil {
 		return nil, err
 	}
+	beforeLastMsgs := versionedMessagesOnly(beforeItems)
 	afterLastMsgs, err := conversationMessages(afterLast)
 	if err != nil {
 		return nil, err
 	}
 	cm.logDebug("Compaction GetNewContext: conversation_messages before=%d after=%d before_roles=%s after_roles=%s", len(beforeLastMsgs), len(afterLastMsgs), messageRoleCounts(beforeLastMsgs), messageRoleCounts(afterLastMsgs))
 
-	cutPoint := cm.findCuttingPoint(beforeLastMsgs)
-	if cutPoint < 0 {
-		cutPoint = 0
-	}
-	// Retreat to the nearest preceding user message so keepRecent starts at a
-	// clean turn boundary. Going backward (not forward) ensures we never lose
-	// all context when the cut lands in a tail of tool-call sequences that has
-	// no following user message.
-	for cutPoint > 0 && beforeLastMsgs[cutPoint].Role != llm.RoleUser {
-		cutPoint--
+	cutPoint := 0
+	if meta, ok := summaryEventMetadata(lastSummaryEvent); ok && meta.CompactionScope == conversationScope {
+		// Preserve the original cut when resuming with another model or budget.
+		for cutPoint < len(beforeItems) && beforeItems[cutPoint].event.Originator.Version <= meta.CoversThroughVersion {
+			cutPoint++
+		}
+	} else {
+		// Old summaries lack a saved cutoff. Reconstruct their recent window.
+		cutPoint = max(0, alignToUserTurnBoundary(beforeLastMsgs, cm.findCuttingPointForReplay(llm.ReplayMessages(nil, beforeLastMsgs))))
 	}
 	keepRecent := beforeLastMsgs[cutPoint:]
 	cm.logDebug("Compaction GetNewContext: keep_recent cut_point=%d keep_messages=%d summary_bytes=%d", cutPoint, len(keepRecent), len(previousSummary))
 
 	summaryUserMsg := llm.Message{
-		Role:    llm.RoleUser,
-		Content: fmt.Sprintf("The conversation history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", previousSummary),
+		Role:      llm.RoleUser,
+		Content:   fmt.Sprintf("The conversation history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", previousSummary),
+		Synthetic: true,
 	}
 
 	// Chronological order: keepRecent → summary (compaction point) → new msgs
@@ -926,8 +959,9 @@ func (cm *CompactionManager) getActiveToolChainContext(originatorID, previousSum
 
 	result := []llm.Message{items[activeUserIdx].msg}
 	result = append(result, llm.Message{
-		Role:    llm.RoleUser,
-		Content: fmt.Sprintf("The active tool-call history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", previousSummary),
+		Role:      llm.RoleUser,
+		Content:   fmt.Sprintf("The active tool-call history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", previousSummary),
+		Synthetic: true,
 	})
 	for _, item := range items {
 		if item.event.Originator.Version > meta.CoversThroughVersion {
@@ -1272,6 +1306,38 @@ func messageRoleCounts(messages []llm.Message) string {
 }
 
 func (cm *CompactionManager) findCuttingPoint(messages []llm.Message) int {
+	return cm.findCuttingPointForReplay(cm.replayMessages(messages))
+}
+
+// Estimate the candidates in their full request context so reasoning budget
+// drops that involved earlier retained messages still apply at the cut.
+func (cm *CompactionManager) findConversationCut(candidates, history []llm.Message, pendingUser bool) int {
+	if pendingUser {
+		history = append(slices.Clone(history), llm.Message{Role: llm.RoleUser})
+	}
+	replayed := cm.replayMessages(history)
+	if pendingUser {
+		replayed = replayed[:len(replayed)-1]
+	}
+	// Candidates are a suffix of the conversation events. The reconstructed
+	// request can also contain a summary user message between those events.
+	projected := slices.Clone(candidates)
+	i := len(projected) - 1
+	for j := len(replayed) - 1; j >= 0 && i >= 0; j-- {
+		msg := replayed[j]
+		if msg.Role == llm.RoleUser && msg.Synthetic {
+			continue
+		}
+		projected[i].Reasoning = msg.Reasoning
+		i--
+	}
+	for ; i >= 0; i-- {
+		projected[i].Reasoning = nil
+	}
+	return cm.findCuttingPointForReplay(projected)
+}
+
+func (cm *CompactionManager) findCuttingPointForReplay(messages []llm.Message) int {
 	if len(messages) == 0 {
 		return -1
 	}

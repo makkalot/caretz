@@ -21,14 +21,15 @@ type Manager interface {
 	KeepRecentTokens() int
 	SummaryTokens() int
 	EstimateSummaryTokens(summary string) int
-	GetSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string) (*types.Event, error)
-	GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int) (*types.Event, error)
+	GetSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, pendingUser bool) (*types.Event, error)
+	GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int, pendingUser bool) (*types.Event, error)
 	GetActiveToolChainSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string) (*types.Event, error)
 	GetActiveToolChainSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int) (*types.Event, error)
 	GetNewContext(originatorID string) ([]llm.Message, error)
 }
 
 type DisabledManager struct {
+	replay                  func([]llm.Message) []llm.Message
 	contextStore            *ContextSessionStore
 	contextWindow           int
 	reservedTokens          int
@@ -81,7 +82,16 @@ func (dm *DisabledManager) EstimateTokens(messages []llm.Message, tools []llm.To
 }
 
 func (dm *DisabledManager) EstimateRawTokens(messages []llm.Message, tools []llm.ToolDefinition) int {
+	if dm.replay != nil {
+		messages = dm.replay(messages)
+	} else {
+		messages = llm.ReplayMessages(nil, messages)
+	}
 	return estimateTokens(messages, tools, dm.systemPromptTokens)
+}
+
+func (dm *DisabledManager) SetReasoningReplay(replay func([]llm.Message) []llm.Message) {
+	dm.replay = replay
 }
 
 func (dm *DisabledManager) UpdateTokenCalibration(estimatedTokens int, actualPromptTokens int64) {
@@ -139,11 +149,11 @@ func (dm *DisabledManager) EstimateSummaryTokens(summary string) int {
 	return estimateStringTokens(summary)
 }
 
-func (dm *DisabledManager) GetSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string) (*types.Event, error) {
+func (dm *DisabledManager) GetSummaryPromptEventWithActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, pendingUser bool) (*types.Event, error) {
 	return nil, nil
 }
 
-func (dm *DisabledManager) GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int) (*types.Event, error) {
+func (dm *DisabledManager) GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState, activeUserRequest string, effectiveContextWindow int, pendingUser bool) (*types.Event, error) {
 	return nil, nil
 }
 

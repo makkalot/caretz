@@ -338,10 +338,6 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 	if err != nil {
 		return nil, fmt.Errorf("failed to restore task state: %w", err)
 	}
-	if len(llmMessages) > 0 {
-		logger.Info("context restored %d messages, ~%d tokens", len(llmMessages), contextManager.EstimateRawTokens(llmMessages, llmToolDefinitions))
-	}
-
 	loop := NewAgentLoop(AgentLoopParams{
 		Logger:                     logger,
 		Provider:                   llmProvider,
@@ -358,6 +354,9 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 		Now:                        params.Now,
 	})
 	loop.ownsSessionExecution = ownsSessionExecution
+	if len(llmMessages) > 0 {
+		logger.Info("context restored %d messages, ~%d tokens", len(llmMessages), contextManager.EstimateRawTokens(llmMessages, llmToolDefinitions))
+	}
 
 	session := &AgentSession{
 		AgentLoop: loop,
@@ -680,7 +679,7 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		return nil, fmt.Errorf("failed to append agent event to event session store: %w", err)
 	}
 
-	if ctx.Err() == nil && a.contextManager != nil && a.contextManager.IsCompactionRequired(a.activeMessages(), a.llmToolDefinitions) {
+	if ctx.Err() == nil && a.contextManager != nil && a.contextManager.IsCompactionRequired(a.nextTurnHistory(), a.llmToolDefinitions) {
 		if _, err := a.compactContext(ctx, newEvent.Originator.ID, e.Originator.ID, e.Originator.Version, "post-response", newLLMmessage.Content); err != nil {
 			if ctx.Err() != nil {
 				return resp, nil
@@ -997,7 +996,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		if !summary {
 			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
 			systemPrompt = a.systemPrompt
-			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(messages, toolDefs) {
+			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(loopGuard.request(messages), toolDefs) {
 				result, err := a.compactContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "mid-loop", newMessage.Content)
 				if err != nil {
 					return nil, err
@@ -1008,7 +1007,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 					a.logger.Debug("Iteration %d: compacted context before LLM request: before=%d after=%d",
 						iteration, result.BeforeTokens, result.AfterTokens)
 				} else {
-					estimatedTokens := a.contextManager.EstimateTokens(messages, toolDefs)
+					estimatedTokens := a.contextManager.EstimateTokens(loopGuard.request(messages), toolDefs)
 					threshold := a.contextManager.ContextWindow() - a.contextManager.ReservedTokens()
 					if estimatedTokens > threshold {
 						a.logger.Info("Iteration %d: compaction skipped but request remains above threshold: calibrated=%d threshold=%d; no older complete turns are available to summarize",
@@ -1032,10 +1031,11 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			toolDefs = nil
 		}
 
+		requestMessages := loopGuard.request(messages)
 		requestEstimate := 0
 		if a.contextManager != nil && !summary {
-			requestEstimate = a.contextManager.EstimateRawTokens(messages, toolDefs)
-			a.logger.Info("%s #%d → ~%d tokens msgs=%d", requestKind, iteration, a.contextManager.EstimateTokens(messages, toolDefs), len(messages))
+			requestEstimate = a.contextManager.EstimateRawTokens(requestMessages, toolDefs)
+			a.logger.Info("%s #%d → ~%d tokens msgs=%d", requestKind, iteration, a.contextManager.EstimateTokens(requestMessages, toolDefs), len(requestMessages))
 			a.logger.Debug("Iteration %d: raw request tokens=%d multiplier=%.2f",
 				iteration, requestEstimate, a.contextManager.TokenEstimateMultiplier())
 		} else {
@@ -1057,7 +1057,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		if !summary {
 			a.publishLLMReasoningStarted(originatorID, parentOriginatorID, parentOriginatorVersion)
 		}
-		result, err := llm.ChatContext(requestCtx, provider, systemPrompt, loopGuard.request(messages), toolDefs, func(delta string) {
+		result, err := llm.ChatContext(requestCtx, provider, systemPrompt, requestMessages, toolDefs, func(delta string) {
 			if !summary {
 				a.publishAssistantDelta(delta, false)
 			}
@@ -1595,7 +1595,7 @@ func (a *AgentSession) finalizeInterruptedTurnWithNotes(originatorID, parentOrig
 	if _, err := a.contextSessionStore.AppendAgentResponse(responseEvent); err != nil {
 		return fmt.Errorf("append interrupted assistant response: %w", err)
 	}
-	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: message})
+	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: message, Synthetic: true})
 
 	auditEvent := eventing.NewAgentInterruptedLogMessage(originatorID, "", inReplyTo, recoveryID, reason, message, pendingIDs)
 	if err := a.eventSessionStore.Append(auditEvent); err != nil {
@@ -1985,7 +1985,7 @@ func (a *AgentSession) RecordCommandOutcome(key, message string) (bool, error) {
 	if _, err := a.contextSessionStore.AppendAgentResponse(event); err != nil {
 		return false, err
 	}
-	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: content})
+	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: content, Synthetic: true})
 	return true, nil
 }
 
@@ -2018,6 +2018,18 @@ func cloneMessages(messages []llm.Message) []llm.Message {
 	for i, msg := range messages {
 		out[i] = msg
 		out[i].ToolCalls = append([]llm.ToolCall{}, msg.ToolCalls...)
+		if msg.Reasoning != nil {
+			reasoning := *msg.Reasoning
+			if reasoning.Text != nil {
+				text := *reasoning.Text
+				reasoning.Text = &text
+			}
+			if reasoning.Content != nil {
+				content := *reasoning.Content
+				reasoning.Content = &content
+			}
+			out[i].Reasoning = &reasoning
+		}
 	}
 	return out
 }

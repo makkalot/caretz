@@ -16,6 +16,10 @@ type Message struct {
 	Content    string
 	ToolCalls  []ToolCall
 	ToolCallID string
+	// Reasoning is replay metadata kept separately from visible content.
+	Reasoning *ChatReasoning `json:"reasoning_replay,omitempty"`
+	// Synthetic marks caretz-written history and temporary notices.
+	Synthetic bool `json:"synthetic,omitempty"`
 }
 
 type ToolCall struct {

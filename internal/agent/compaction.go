@@ -36,7 +36,12 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 		return &CompactionResult{Compacted: false, Reason: reason}, nil
 	}
 
-	beforeTokens := a.contextManager.EstimateTokens(a.activeMessages(), a.llmToolDefinitions)
+	pendingUser := reason == "preflight" || reason == "post-response"
+	history := a.activeMessages
+	if pendingUser {
+		history = a.nextTurnHistory
+	}
+	beforeTokens := a.contextManager.EstimateTokens(history(), a.llmToolDefinitions)
 	result := &CompactionResult{
 		Compacted:    false,
 		Reason:       reason,
@@ -46,7 +51,7 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 	a.logger.Debug("Starting compaction process (%s): before=%d threshold=%d multiplier=%.2f",
 		reason, beforeTokens, a.contextManager.ContextWindow()-a.contextManager.ReservedTokens(), a.contextManager.TokenEstimateMultiplier())
 
-	llmSummaryPromptEvent, err := a.contextManager.GetSummaryPromptEventWithActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, a.renderedTaskState(), activeUserRequest)
+	llmSummaryPromptEvent, err := a.contextManager.GetSummaryPromptEventWithActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, a.renderedTaskState(), activeUserRequest, pendingUser)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get summary prompt event: %w", err)
 	}
@@ -75,7 +80,7 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 			return nil, fmt.Errorf("failed to generate compaction summary: %w", err)
 		}
 		a.logger.Info("Compaction summary request exceeded provider context; rebuilding prompt with provider limit: prompt_tokens=%d provider_context=%d configured_context=%d", contextErr.PromptTokens, contextErr.ContextSize, a.contextManager.ContextWindow())
-		llmSummaryPromptEvent, err = a.contextManager.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, a.renderedTaskState(), activeUserRequest, contextErr.ContextSize)
+		llmSummaryPromptEvent, err = a.contextManager.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, a.renderedTaskState(), activeUserRequest, contextErr.ContextSize, pendingUser)
 		if err != nil {
 			return nil, fmt.Errorf("failed to rebuild summary prompt after context-size error: %w", err)
 		}
@@ -106,7 +111,7 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 
 	// Keep the in-memory active context aligned with the compacted persisted view.
 	a.setActiveMessages(newMessages)
-	afterTokens := a.contextManager.EstimateTokens(a.activeMessages(), a.llmToolDefinitions)
+	afterTokens := a.contextManager.EstimateTokens(history(), a.llmToolDefinitions)
 	summaryTokens := a.contextManager.EstimateSummaryTokens(summaryResp.Message.Content)
 	a.logger.Info("[%s] compact %s ~%d → ~%d tokens (summary ~%d)",
 		a.currentProvider().GetModel(), reason, beforeTokens, afterTokens, summaryTokens)
@@ -121,6 +126,13 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 	}
 
 	return result, nil
+}
+
+// Estimate the retained history as it will appear once a new user turn starts.
+func (a *AgentLoop) nextTurnHistory() []llm.Message {
+	messages := a.activeMessages()
+	next := append(messages, llm.Message{Role: llm.RoleUser})
+	return llm.ReplayMessages(a.currentProvider(), next)[:len(messages)]
 }
 
 func (a *AgentLoop) compactActiveToolChainContext(ctx context.Context, originatorID, parentOriginatorID string, parentOriginatorVersion uint64, reason, activeUserRequest string) (*CompactionResult, error) {

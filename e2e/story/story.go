@@ -328,11 +328,13 @@ func (g *Given) HomeFile(rel, content string) *Given {
 	return g
 }
 
-// Config writes the config root's config.json.
+// Config writes the config root's config.json. $MODEL_ENDPOINT stands for
+// the fake model's base URL.
 func (g *Given) Config(json string) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, "my caretz config is:", &json)
-	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), g.s.expand(json))
+	data := strings.ReplaceAll(g.s.expand(json), "$MODEL_ENDPOINT", g.s.LLM.URL)
+	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), data)
 	return g
 }
 
@@ -957,6 +959,17 @@ func (r *RequestThen) User(m Matcher) *RequestThen {
 func (r *RequestThen) System(m Matcher) *RequestThen {
 	r.s.t.Helper()
 	r.assert("the system prompt in "+r.name(), r.request().SystemPrompt(), m)
+	return r
+}
+
+// Reasoning checks vLLM reasoning sent back to the assistant.
+func (r *RequestThen) Reasoning(m Matcher) *RequestThen {
+	r.s.t.Helper()
+	var reasoning strings.Builder
+	for _, msg := range r.request().Messages {
+		reasoning.WriteString(msg.Reasoning)
+	}
+	r.assert("the assistant's prior thinking in "+r.name(), reasoning.String(), m)
 	return r
 }
 

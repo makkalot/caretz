@@ -149,7 +149,7 @@ func TestLoopGuardRedirectsRepeatedFailureOnce(t *testing.T) {
 	}
 	request := provider.agentCalls[3]
 	last := request[len(request)-1]
-	if last.Role != llm.RoleUser || !strings.Contains(last.Content, "add the missing import for Foo") || !strings.Contains(last.Content, "3 times") || !strings.Contains(last.Content, `"make the tests pass"`) {
+	if last.Role != llm.RoleUser || !last.Synthetic || !strings.Contains(last.Content, "add the missing import for Foo") || !strings.Contains(last.Content, "3 times") || !strings.Contains(last.Content, `"make the tests pass"`) {
 		t.Fatalf("last message of request 4 = %+v, want the redirect note", last)
 	}
 	if notes := loopGuardNotes(request); len(notes) != 1 {
@@ -192,6 +192,16 @@ func TestLoopGuardRedirectsRepeatedFailureOnce(t *testing.T) {
 	reloaded := newLoopGuardSession(t, baseDir, &mockProvider{}, []string{"unused"})
 	if got := loopGuardNotes(reloaded.GetContextMessages()); len(got) != 0 {
 		t.Fatalf("reloaded notes = %q, want none", got)
+	}
+}
+
+func TestLoopGuardDigestExcludesReasoning(t *testing.T) {
+	guard := &turnLoopGuard{guard: loopguard.New(loopguard.Config{}, "run the tests")}
+	guard.observeResponse(llm.Response{ReasoningSummary: "private display summary"}, 100)
+	guard.observeResponse(llm.Response{Message: llm.Message{Content: "visible progress", Reasoning: &llm.ChatReasoning{Model: "private raw metadata"}}}, 200)
+	digest := guard.guard.Digest()
+	if strings.Contains(digest, "private") || !strings.Contains(digest, "visible progress") {
+		t.Fatalf("unexpected judge digest:\n%s", digest)
 	}
 }
 

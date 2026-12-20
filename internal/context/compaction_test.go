@@ -451,7 +451,7 @@ func TestGetSummaryPromptEvent_IncludesActiveUserRequest(t *testing.T) {
 
 	cm := NewCompactionManager(ctxStore, 50000, 1000, 1, "system prompt")
 	activeRequest := "build me a great medicine tracker app"
-	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest)
+	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest, false)
 	if err != nil {
 		t.Fatalf("GetSummaryPromptEventWithActiveRequest failed: %v", err)
 	}
@@ -1188,7 +1188,7 @@ func TestGetSummaryPromptEvent_UpdateIncludesActiveUserRequest(t *testing.T) {
 
 	cm := NewCompactionManager(ctxStore, 50000, 1000, 1, "system prompt")
 	activeRequest := "finish the original app build request"
-	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest)
+	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest, false)
 	if err != nil {
 		t.Fatalf("GetSummaryPromptEventWithActiveRequest failed: %v", err)
 	}

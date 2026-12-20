@@ -16,6 +16,7 @@ Each entry under `models` is a preset. Its key is the name you pick, and
   "activeModel": "local/qwen-chat",
   "provider": {
     "local": {
+      "local": true,
       "options": {
         "baseURL": "http://127.0.0.1:8080/v1"
       },
@@ -26,12 +27,15 @@ Each entry under `models` is a preset. Its key is the name you pick, and
         "qwen-chat": {
           "model": "qwen",
           "reasoning": "low",
+          "reasoningReplay": "off",
           "params": { "temperature": 0.7, "max_tokens": 8192 },
           "limit": { "context": 128000 }
         },
         "qwen-code": {
           "model": "qwen",
           "reasoning": "high",
+          "reasoningReplay": "all",
+          "reasoningBudget": 4096,
           "limit": { "context": 128000 }
         }
       }
@@ -50,6 +54,33 @@ for a run or session. `params` adds any other top-level request field your
 server understands, such as sampling settings, `max_tokens`, or
 `chat_template_kwargs`, and is sent with every request to that preset. Run
 with `-v` to see which params a session sends.
+
+## Keep Thinking Across Tool Calls
+
+`reasoningReplay` controls how much thinking a Chat Completions model receives
+back at the same endpoint and model ID. Choose a value for each preset.
+
+- `current-turn` keeps thinking across tools until your next message. This
+  is the default for most models.
+- `all` keeps thinking across turns and session resumes while the messages
+  are in context. This is the default for DeepSeek.
+- `off` disables replay. Use it if your server rejects reasoning in requests
+  or you want to free context space for more conversation.
+
+Responses API models currently run with replay off. Subagents, bots, goal
+roles, and scheduled runs use the settings of their selected models.
+
+Set `reasoningBudget` to a positive token count to cap replay. When thinking
+exceeds the cap, Caretz drops the oldest reasoning until at most half the
+budget remains, keeping the newest entry even if it exceeds the budget by
+itself. By default, replay has no separate cap. DeepSeek with `all` requires
+the full reasoning history and rejects a budget.
+
+When a provider has `"local": true` and the model ID contains `qwen`, Caretz
+automatically adds `chat_template_kwargs.preserve_thinking` with replay on.
+This keeps thinking available after a loop-guard note. To disable the
+template option, set `"params": { "chat_template_kwargs": { "preserve_thinking": false } }`
+on the model. Other template parameters are preserved.
 
 ## Rules
 

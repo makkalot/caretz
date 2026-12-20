@@ -808,7 +808,7 @@ func NewLLMAgentResponse(originatorID string, parentOriginatorID string, parentO
 
 func NewLLMCommandOutcome(originatorID, key, content string) *types.Event {
 	payload := LLMAgentResponse{
-		Message:           llm.Message{Role: llm.RoleAssistant, Content: content},
+		Message:           llm.Message{Role: llm.RoleAssistant, Content: content, Synthetic: true},
 		CommandOutcomeKey: key,
 	}
 	data, _ := json.Marshal(payload)
@@ -838,21 +838,11 @@ func NewLLMAgentResponseWithReasoning(originatorID string, parentOriginatorID st
 }
 
 func NewLLMAgentSummaryResponse(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, msg llm.Message, usage llm.Usage, cumulativeTotal int64) *types.Event {
-	llmAgentResponse := LLMAgentResponse{
-		ParentOriginatorID:      parentOriginatorID,
-		ParentOriginatorVersion: parentOriginatorVersion,
-		Message:                 msg,
-		Usage:                   usage,
-		CumulativeTotal:         cumulativeTotal,
-	}
-
-	llmAgentResponsePayload, _ := json.Marshal(llmAgentResponse)
-	return types.NewEvent(
-		types.NewOriginator(originatorID, 0),
-		LLMAgentSummaryResponseCreated, string(llmAgentResponsePayload))
+	return NewLLMAgentSummaryResponseWithMetadata(originatorID, parentOriginatorID, parentOriginatorVersion, msg, usage, cumulativeTotal, "", 0, 0)
 }
 
 func NewLLMAgentSummaryResponseWithMetadata(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, msg llm.Message, usage llm.Usage, cumulativeTotal int64, compactionScope string, activeUserVersion, coversThroughVersion uint64) *types.Event {
+	msg.Reasoning = nil
 	llmAgentResponse := LLMAgentResponse{
 		ParentOriginatorID:      parentOriginatorID,
 		ParentOriginatorVersion: parentOriginatorVersion,
@@ -1007,6 +997,9 @@ func EventToLLMMessage(event *types.Event) (llm.Message, error) {
 		if err := json.Unmarshal([]byte(event.Payload), &payload); err != nil {
 			return llm.Message{}, fmt.Errorf("failed to unmarshal LLMAgentResponse: %w", err)
 		}
+		if payload.CommandOutcomeKey != "" {
+			payload.Message.Synthetic = true
+		}
 		return payload.Message, nil
 	case LLMAgentInterruptedResponseCreated:
 		payload, err := DecodeRecoveryPayload(event)
@@ -1014,8 +1007,9 @@ func EventToLLMMessage(event *types.Event) (llm.Message, error) {
 			return llm.Message{}, fmt.Errorf("failed to unmarshal LLMAgentInterruptedResponse: %w", err)
 		}
 		return llm.Message{
-			Role:    llm.RoleAssistant,
-			Content: payload.Message,
+			Role:      llm.RoleAssistant,
+			Content:   payload.Message,
+			Synthetic: true,
 		}, nil
 	case LLMAgentSummaryResponseCreated:
 		var payload LLMAgentResponse

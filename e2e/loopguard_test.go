@@ -28,8 +28,11 @@ func failsThreeTimes(g *story.Given) *story.Given {
 func TestLoopGuardRedirectsALoopingTurn(t *testing.T) {
 	s := loopGuard.Scenario(t, "caretz points a looping assistant in a new direction")
 	s.Describe("Without a judge model configured, the session's own model judges.")
-	g := failsThreeTimes(s.Given())
-	g.
+	const thinking = "Inspect the test setup before trying again."
+	s.Given().
+		Model(story.Thinks(thinking), story.RunsCommand(failingTest)).
+		Model(story.RunsCommand(failingTest)).
+		Model(story.RunsCommand(failingTest)).
 		Model(story.JudgeFindsStuck(0.9, "testDB is declared behind a build tag.", "run the tests with -tags integration")).
 		Model(story.RunsCommand("echo 'ok with -tags integration'")).
 		Model(story.Replies("The tests pass with the integration tag"))
@@ -40,9 +43,11 @@ func TestLoopGuardRedirectsALoopingTurn(t *testing.T) {
 		JudgeAsked(1).
 		JudgeSaw(story.Contains("Task: make the tests pass")).
 		JudgeSaw(story.Contains("repeat: 3×")).
+		JudgeSaw(story.Not(story.Contains(thinking))).
 		Note(story.Contains("[loop guard] Automated message from caretz, not from the user")).
 		Note(story.Contains("The same failure has occurred 3 times")).
 		Note(story.Contains("Try instead: run the tests with -tags integration")).
+		Request(5).Reasoning(story.Equals(thinking)).
 		Saw(story.Not(story.Contains("[loop guard]"))).
 		Stderr(story.Contains("[loop-guard] stuck (0.90) → redirected the agent"))
 }

@@ -38,3 +38,68 @@ Feature: Continuing earlier work
     And caretz's answer contains "The token check is fixed"
     And the conversation the assistant received matches the pattern "<summary>\\nMapped the auth flow; fixing the token check next\\n\\n<current_date>local: \\d{4}-\\d{2}-\\d{2} [A-Z][a-z]+day \\(UTC[+-]\\d{2}:\\d{2}\\), utc: \\d{4}-\\d{2}-\\d{2}</current_date>\\n</summary>"
     And the user message in the last request matches the pattern "^run the tests\\n\\n<current_date>local: \\d{4}-\\d{2}-\\d{2} [A-Z][a-z]+day \\(UTC[+-]\\d{2}:\\d{2}\\), utc: \\d{4}-\\d{2}-\\d{2}</current_date>$"
+
+  # Test: TestSessionsReplayReasoningForTheCurrentTurn (e2e/sessions_test.go)
+  Scenario: the assistant keeps thinking across a tool call and starts fresh for my follow-up
+    Given a file "notes.txt" containing:
+      """
+      Use the integration tag
+      """
+    And the assistant thinks "  Check the project notes.\n"
+    And in the same reply the assistant reads "notes.txt"
+    And the assistant replies "Use the integration tag"
+    And in the same reply the assistant thinks "I found the tag."
+    And the assistant replies "I'll check the integration tests"
+    When I ask caretz "find the test tag"
+    And I continue that session with "check the tests"
+    Then caretz finishes successfully
+    And what the assistant saw from reading "notes.txt" contains "Use the integration tag"
+    And the assistant's prior thinking in request 2 is "  Check the project notes.\n"
+    And the assistant's prior thinking in the last request is ""
+
+  # Test: TestSessionsReplayReasoningAcrossResume (e2e/sessions_test.go)
+  Scenario: the assistant can keep thinking across a resume on the same model
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "gpu": {
+            "local": true,
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {
+              "qwen": {"reasoningReplay": "all"},
+              "other": {"reasoningReplay": "all"}
+            }
+          }
+        }
+      }
+      """
+    And the assistant thinks "Keep the API compatible."
+    And in the same reply the assistant replies "I checked the API"
+    And the assistant replies "I kept the same API"
+    And the assistant replies "I'll confirm the change"
+    When I ask caretz "check the API" with --model gpu/qwen
+    And I continue that session with "implement the change" with --model gpu/qwen
+    And I continue that session with "check the change" with --model gpu/other
+    Then caretz finishes successfully
+    And the assistant's prior thinking in request 2 is "Keep the API compatible."
+    And the assistant's prior thinking in the last request is ""
+    And the local Qwen model receives preserve_thinking
+
+  # Test: TestSessionsRejectInvalidReasoningReplay (e2e/sessions_test.go)
+  Scenario: caretz reports an invalid reasoning replay setting before asking the assistant
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "gpu": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"model": {"reasoningReplay": "always"}}
+          }
+        }
+      }
+      """
+    When I ask caretz "check the API" with --model gpu/model
+    Then caretz exits with code 1
+    And caretz's error output contains "reasoningReplay must be one of off, current-turn or all"
+    And caretz did not contact the assistant

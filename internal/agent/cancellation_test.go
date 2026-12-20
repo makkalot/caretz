@@ -298,7 +298,7 @@ type cancelledPreflightManager struct {
 func (m cancelledPreflightManager) IsCompactionRequired([]llm.Message, []llm.ToolDefinition) bool {
 	return true
 }
-func (m cancelledPreflightManager) GetSummaryPromptEventWithActiveRequest(string, string, uint64, string, string) (*types.Event, error) {
+func (m cancelledPreflightManager) GetSummaryPromptEventWithActiveRequest(string, string, uint64, string, string, bool) (*types.Event, error) {
 	m.cancel()
 	return nil, context.Canceled
 }

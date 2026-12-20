@@ -313,6 +313,8 @@ type Model struct {
 	Protocol        string   `json:"protocol"`
 	Reasoning       string   `json:"reasoning"`
 	ReasoningValues []string `json:"reasoningValues"`
+	ReasoningReplay *string  `json:"reasoningReplay,omitempty"`
+	ReasoningBudget *int     `json:"reasoningBudget,omitempty"`
 	Limit           Limit    `json:"limit"`
 	// Params are extra top-level request fields sent with every request to
 	// this model, such as temperature or a server-specific option.
@@ -332,6 +334,7 @@ type Resolved struct {
 	Model            string
 	Protocol         string
 	ReasoningEffort  string
+	ReasoningReplay  llm.ReasoningReplayOptions
 	Params           map[string]json.RawMessage
 	ContextWindow    int
 	ReservedTokens   int
@@ -855,6 +858,16 @@ func (c Config) resolveProviderModel(providerKey, modelKey, displayRef string) (
 		Protocol:        strings.TrimSpace(model.Protocol),
 		ReasoningEffort: strings.TrimSpace(model.Reasoning),
 		Params:          model.Params,
+		ReasoningReplay: llm.ReasoningReplayOptions{
+			Local: provider.Local != nil && *provider.Local,
+			Mode:  llm.DefaultReasoningReplay(resolvedModel),
+		},
+	}
+	if model.ReasoningReplay != nil {
+		out.ReasoningReplay.Mode = *model.ReasoningReplay
+	}
+	if model.ReasoningBudget != nil {
+		out.ReasoningReplay.Budget = *model.ReasoningBudget
 	}
 	if provider.Options.BaseURL != nil {
 		out.BaseURL = *provider.Options.BaseURL
@@ -1278,6 +1291,12 @@ func mergeModel(base, override Model) Model {
 	if override.ReasoningValues != nil {
 		base.ReasoningValues = append([]string(nil), override.ReasoningValues...)
 	}
+	if override.ReasoningReplay != nil {
+		base.ReasoningReplay = override.ReasoningReplay
+	}
+	if override.ReasoningBudget != nil {
+		base.ReasoningBudget = override.ReasoningBudget
+	}
 	if override.Params != nil {
 		base.Params = maps.Clone(override.Params)
 	}
@@ -1351,6 +1370,9 @@ func validate(cfg Config) error {
 			return err
 		}
 		for modelKey, model := range provider.Models {
+			if err := validateReasoningReplay(providerKey, modelKey, model); err != nil {
+				return err
+			}
 			if protocol := strings.TrimSpace(model.Protocol); protocol != "" && protocol != "chat-completions" && protocol != "responses" {
 				return fmt.Errorf("config provider %q model %q protocol must be one of chat-completions or responses", providerKey, modelKey)
 			}
@@ -1375,6 +1397,29 @@ func validate(cfg Config) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func validateReasoningReplay(providerKey, modelKey string, model Model) error {
+	modelID := model.Model
+	if modelID == "" {
+		modelID = modelKey
+	}
+	mode := llm.DefaultReasoningReplay(modelID)
+	if model.ReasoningReplay != nil {
+		mode = *model.ReasoningReplay
+		switch mode {
+		case llm.ReplayOff, llm.ReplayCurrentTurn, llm.ReplayAll:
+		default:
+			return fmt.Errorf("config provider %q model %q reasoningReplay must be one of off, current-turn or all", providerKey, modelKey)
+		}
+	}
+	if model.ReasoningBudget != nil && *model.ReasoningBudget <= 0 {
+		return fmt.Errorf("config provider %q model %q reasoningBudget must be positive", providerKey, modelKey)
+	}
+	if model.ReasoningBudget != nil && mode == llm.ReplayAll && llm.IsDeepSeek(modelID) {
+		return fmt.Errorf("config provider %q model %q reasoningBudget cannot be used with DeepSeek reasoningReplay all", providerKey, modelKey)
 	}
 	return nil
 }

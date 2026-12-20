@@ -91,7 +91,7 @@ func NewAgentLoop(params AgentLoopParams) *AgentLoop {
 	if !params.DisableCurrentDate {
 		dates = newDateStamper(params.Now)
 	}
-	return &AgentLoop{
+	loop := &AgentLoop{
 		dates:                      dates,
 		disableCurrentDate:         params.DisableCurrentDate,
 		systemPrompt:               params.SystemPrompt,
@@ -105,6 +105,18 @@ func NewAgentLoop(params AgentLoopParams) *AgentLoop {
 		taskState:                  params.TaskState,
 		taskMutationsSinceSnapshot: params.TaskMutationsSinceSnapshot,
 		disableTasks:               params.DisableTasks,
+	}
+	setReasoningReplay(params.ContextManager, loop.currentProvider)
+	return loop
+}
+
+func setReasoningReplay(manager ctxstore.Manager, provider func() llm.Provider) {
+	if manager, ok := manager.(interface {
+		SetReasoningReplay(func([]llm.Message) []llm.Message)
+	}); ok {
+		manager.SetReasoningReplay(func(messages []llm.Message) []llm.Message {
+			return llm.ReplayMessages(provider(), messages)
+		})
 	}
 }
 

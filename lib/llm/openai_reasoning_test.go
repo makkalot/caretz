@@ -75,6 +75,7 @@ func TestOpenAIChatReasoningFields(t *testing.T) {
 				if resp.ReasoningSummary != tt.streamText || !slices.Equal(updates, wantUpdates) {
 					t.Fatalf("summary = %q, updates = %#v; want %q and %#v", resp.ReasoningSummary, updates, tt.streamText, wantUpdates)
 				}
+				assertRawReasoningReplay(t, provider, resp.Message, tt.fields)
 			})
 			t.Run("non-streaming fallback", func(t *testing.T) {
 				provider := newReasoningTestProvider(func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +107,25 @@ func TestOpenAIChatReasoningFields(t *testing.T) {
 				if resp.ReasoningSummary != tt.messageText || !slices.Equal(updates, wantUpdates) {
 					t.Fatalf("summary = %q, updates = %#v; want %q and %#v", resp.ReasoningSummary, updates, tt.messageText, wantUpdates)
 				}
+				assertRawReasoningReplay(t, provider, resp.Message, tt.fields)
 			})
 		})
 	}
+}
+
+func assertRawReasoningReplay(t *testing.T, provider *openAIProvider, message Message, fields string) {
+	t.Helper()
+	var want chatCompletionMessage
+	if err := json.Unmarshal([]byte("{"+fields+"}"), &want); err != nil {
+		t.Fatal(err)
+	}
+	wire := provider.chatCompletionParams("", []Message{{Role: RoleUser}, message}, nil).Messages[1]
+	assertField := func(field string, got, want *string) {
+		t.Helper()
+		if (got == nil) != (want == nil) || reasoningText(got) != reasoningText(want) {
+			t.Errorf("%s replay = %q (present %t), want %q (present %t)", field, reasoningText(got), got != nil, reasoningText(want), want != nil)
+		}
+	}
+	assertField("reasoning", wire.Reasoning, want.Reasoning)
+	assertField("reasoning_content", wire.ReasoningContent, want.ReasoningContent)
 }
