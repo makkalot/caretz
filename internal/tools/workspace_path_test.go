@@ -64,7 +64,7 @@ func TestFileToolsCleanAbsoluteWorkspacePaths(t *testing.T) {
 			r := &Registry{WorkspaceDir: workspace, FileSender: sender}
 			args := map[string]any{"file_path": filePath}
 			if tool == "Edit" {
-				args["edits"] = []EditEntry{{OldText: outsideContent, NewText: "changed"}}
+				args["old_string"], args["new_string"] = outsideContent, "changed"
 			}
 			msg, err := r.HandleToolCall(makeToolCall(tool, "missing", args))
 			if err == nil || !strings.Contains(err.Error(), "file not found") {
