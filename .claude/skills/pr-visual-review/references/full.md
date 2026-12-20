@@ -29,7 +29,7 @@ Keep `STOPS` alongside `RISKS` and `API` in the page script; each check holds `r
 
 1. **Extract the cited lines from the page's own data, not with a regex over the source**, because references may be built from variables (for example `P + 'socket.go'`). Use node to slice the template from the `STOPS` definition to the end of `API`, evaluate it with `new Function(... + ';return {STOPS,RISKS,API}')`, and write every distinct reference from the stop checks, the risk notes and the API notes to `refs.json`.
 2. Rerun the facts script with `--refs refs.json`.
-3. Substitute `facts.json` into the placeholder (replace `</` with `<\/`).
+3. Substitute `facts.json` into the placeholder (replace `</` with `<\/`), before pasting in highlight.js (see SKILL.md step 4).
 
 Give your own CSS classes names that can't collide with each other (for example `r-add`/`r-del` for diff rows and `add`/`del` for +/− counts).
 

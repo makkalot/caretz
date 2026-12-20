@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hooks PR overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#0e1116,#e8eaee);--mut:light-dark(#5b6470,#9aa3ad);
+--line:light-dark(#e2e5e9,#262c35);--card:light-dark(#f5f6f8,#151a21);
+--red:#e6261f;--blue:light-dark(#0a5cff,#5b8cff);--amber:#ffb400;--green:light-dark(#00a05a,#2fd18a);--grey:light-dark(#9aa3ad,#5b6470);
+--amberink:light-dark(#8a5a00,#ffcf4d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p,figure,dl,pre{margin:0}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:800;max-width:20ch}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:800;margin-bottom:14px}
+h3{font-size:20px;line-height:1.25}
+a{color:var(--blue)}
+code{font:0.9em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--card);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre,.scroll{overflow-x:auto}
+html{scroll-padding-top:72px}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{border-bottom:1px solid var(--line)}
+.hero .wrap{display:grid;gap:28px;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:end}
+.hero p{font-size:17px;max-width:62ch;margin-top:16px}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 22px}
+.figs b{display:block;font-size:clamp(28px,4vw,40px);line-height:1;font-weight:800}
+.figs span{font-size:14px;color:var(--mut)}
+@media(max-width:800px){.hero .wrap{grid-template-columns:minmax(0,1fr)}}
+nav.links{display:flex;gap:6px 18px;flex-wrap:wrap;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);font-weight:600;font-size:15px}
+nav.links a{color:var(--ink);text-decoration:none;padding:10px 0}
+nav.links a:hover{color:var(--red)}
+@media(min-width:900px){nav.links{position:sticky;top:0;z-index:5}}
+section{border-bottom:1px solid var(--line)}
+.ctx{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:6px 18px;margin:4px 0 24px;max-width:900px}
+.ctx dt{color:var(--mut);font-weight:600;font-size:14px;padding-top:2px}
+.ctx dd{margin:0}
+@media(max-width:600px){.ctx{grid-template-columns:minmax(0,1fr)}.ctx dd{margin-bottom:8px}}
+.lead{max-width:70ch;margin-bottom:14px}
+/* where */
+.bars{display:grid;gap:6px;max-width:1000px}
+.bar{display:grid;grid-template-columns:minmax(0,17em) minmax(0,1fr) 7em;gap:12px;align-items:center;font-size:14px}
+.bar .n{font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.bar .t{height:16px;display:flex;border-radius:3px;overflow:hidden}
+.bar .t i{display:block;height:100%}
+.bar .c{color:var(--mut);text-align:right;font-variant-numeric:tabular-nums}
+.k-code{background:var(--blue)}.k-test{background:var(--green)}.k-docs{background:var(--amber)}.k-config{background:var(--grey)}
+.keys{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--mut);margin:0 0 12px}
+.keys i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) 5em}.bar .t{grid-column:1/-1;grid-row:2}}
+/* api */
+table{border-collapse:collapse;width:100%;max-width:1100px;font-size:15px}
+th,td{text-align:left;padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:14px}
+td code{white-space:nowrap}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;border:1.5px solid}
+.tag.add{color:var(--green)}.tag.behave{color:var(--amberink)}.tag.break{color:var(--red)}
+.card{margin-top:36px;padding-top:24px;border-top:3px solid var(--ink)}
+.card header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:10px}
+.ba{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.ba h4{margin:0 0 6px;font-size:14px;color:var(--mut)}
+.ba pre{background:var(--card);padding:14px;border-radius:6px;font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;border-top:3px solid var(--grey);tab-size:2}
+.ba div:last-child pre{border-top-color:var(--green)}
+.ba pre code{font:inherit;background:none;padding:0;overflow-wrap:normal}
+@media(max-width:760px){.ba{grid-template-columns:minmax(0,1fr)}}
+.notes{margin:0;padding-left:20px}
+.notes li{margin:6px 0;max-width:80ch}
+.ref{font:13px ui-monospace,Menlo,monospace;display:inline-block;max-width:100%;overflow-wrap:anywhere;margin-right:8px}
+/* highlight theme */
+.hljs-comment,.sh-com{color:var(--mut);font-style:italic}
+.hljs-keyword,.hljs-type,.hljs-built_in{color:var(--blue)}
+.hljs-string,.sh-str{color:var(--green)}
+.hljs-number,.hljs-literal{color:var(--red)}
+.hljs-attr,.hljs-attribute,.hljs-variable,.sh-flag{color:var(--amberink)}
+.hljs-title,.hljs-title.function_{font-weight:600}
+.sh-cmd{font-weight:700}
+.sh-arrow{color:var(--mut)}
+/* diagrams */
+figure{margin:8px 0 0;max-width:1000px}
+figure .scroll{border:1px solid var(--line);border-radius:8px;padding:8px}
+svg{display:block;width:100%;height:auto;min-width:640px;font-family:Figtree,system-ui,sans-serif}
+figcaption{color:var(--mut);font-size:14px;margin-top:8px;max-width:80ch}
+.terms dt{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--ink)}
+/* risks */
+.risks{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));max-width:1240px}
+.risk{background:var(--card);border-radius:8px;padding:18px 20px}
+.sev{font-size:13px;font-weight:800;margin-bottom:4px}
+.sev.Medium{color:var(--red)}.sev.Check{color:var(--amberink)}.sev.Minor{color:var(--blue)}.sev.Known{color:var(--mut)}
+.risk p{margin:8px 0 10px}
+footer{color:var(--mut);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}.stack td code{white-space:normal}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band hero">
+  <div class="wrap">
+    <div>
+      <h1>Claude Code hooks and permission rules come to caretz, in one new package</h1>
+      <p>caretz is a coding assistant that runs an LLM in a loop with tools, inside a sandbox. Until now the sandbox and a list of disabled tools were the only controls. This PR lets you run your own scripts at fixed points of a turn (format after every edit, block a command, refuse to stop while tests fail) and add deny and ask rules, using the same JSON as Claude Code, optionally read straight from <code>.claude/settings.json</code>. The same branch also switches the Edit tool to Claude Code's fields and changes how <code>/goal</code> handles budgets and verifier models.</p>
+    </div>
+    <div class="figs" id="figs"></div>
+  </div>
+</header>
+<nav class="links scroll" aria-label="Sections">
+  <a href="#where">Where it lives</a><a href="#api">How usage changes</a><a href="#pieces">How the pieces connect</a><a href="#flow">A tool call with hooks</a><a href="#trust">Workspace trust</a><a href="#risks">Worth a closer look</a>
+</nav>
+
+<section class="band" id="where"><div class="wrap">
+  <h2>Over half the new code is one package, and tests nearly match the code in size</h2>
+  <dl class="ctx">
+    <dt>What this shows</dt><dd>Lines added plus removed per directory, split by kind of file.</dd>
+    <dt>Why it matters</dt><dd>It tells you where the new logic lives (<code>internal/hooks</code>) and how thin the wiring into the existing loop is.</dd>
+    <dt>How to read it</dt><dd>Bar length is the directory's share of the largest; colour is the kind of file. Counts on the right are lines changed and files.</dd>
+  </dl>
+  <div class="keys"><span><i class="k-code"></i>code</span><span><i class="k-test"></i>tests</span><span><i class="k-docs"></i>docs</span><span><i class="k-config"></i>config and other</span></div>
+  <div class="bars" id="bars"></div>
+</div></section>
+
+<section class="band" id="api"><div class="wrap">
+  <h2>Six surfaces change; one of them breaks callers</h2>
+  <dl class="ctx">
+    <dt>What this shows</dt><dd>Every place where someone using caretz sees a difference: config, the CLI, the new hook protocol, the tools the model calls, and <code>/goal</code>.</dd>
+    <dt>Why it matters</dt><dd>It frames the rest of the review: which promises the code must keep, and what users will notice after upgrading.</dd>
+    <dt>How to read it</dt><dd>The table summarises; each card shows real usage before and after this PR side by side, with new lines commented. Green is additive, amber changes existing behaviour, red breaks existing callers. File references open the line on GitHub.</dd>
+  </dl>
+  <div class="scroll"><table class="stack" id="overview"><thead><tr><th>Surface</th><th>What's new</th><th>Compatibility</th></tr></thead><tbody></tbody></table></div>
+  <div id="cards"></div>
+</div></section>
+
+<section class="band" id="pieces"><div class="wrap">
+  <h2>The new package depends on nothing; the app, the loop and the tools plug into it</h2>
+  <dl class="ctx">
+    <dt>What this shows</dt><dd>The packages this PR touches and how they depend on each other and on files on disk.</dd>
+    <dt>Why it matters</dt><dd><code>internal/hooks</code> imports no other caretz package, so rules, the shell splitter and the reply merge can be tested on their own. Running a hook goes through an interface that the tools registry implements, which keeps hooks inside the same sandbox as Bash.</dd>
+    <dt>How to read it</dt><dd>Red is new. Solid boxes are Go packages, dashed boxes are files or processes. Arrows point from caller to callee, labelled with what passes.</dd>
+  </dl>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 900 430" role="img" aria-label="Package diagram: internal/app builds a hooks Policy from config, Claude settings files and the trust store; the agent loop calls the policy on hook events; the policy runs handlers through the tools registry in the same sandbox as Bash; deny paths become hidden or read-only sandbox paths.">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+      <g fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="30" y="30" width="220" height="64" rx="6"/>
+        <rect x="330" y="30" width="220" height="64" rx="6" stroke-dasharray="6 4"/>
+        <rect x="630" y="30" width="230" height="64" rx="6" stroke-dasharray="6 4"/>
+        <rect x="30" y="170" width="220" height="64" rx="6"/>
+        <rect x="330" y="160" width="260" height="84" rx="6" stroke="var(--red)" stroke-width="2.5" fill="color-mix(in srgb,var(--red) 10%,transparent)"/>
+        <rect x="30" y="330" width="220" height="64" rx="6"/>
+        <rect x="330" y="330" width="220" height="64" rx="6"/>
+        <rect x="630" y="310" width="230" height="104" rx="6"/>
+        <rect x="650" y="352" width="190" height="46" rx="5" stroke-dasharray="6 4"/>
+      </g>
+      <g fill="currentColor" font-size="13" text-anchor="middle">
+        <text x="140" y="58" font-weight="600">internal/config</text><text x="140" y="78" font-size="12">profiles.*.hooks, claudeCompat</text>
+        <text x="440" y="58" font-weight="600">.claude/settings*.json</text><text x="440" y="78" font-size="12">read only when opted in</text>
+        <text x="745" y="58" font-weight="600">~/.config/caretz/trust.json</text><text x="745" y="78" font-size="12">workspace → trusted hash</text>
+        <text x="140" y="198" font-weight="600">internal/app</text><text x="140" y="218" font-size="12">resolveHooks, --trust flag</text>
+        <text x="460" y="186" font-weight="600" fill="var(--red)">internal/hooks (new)</text>
+        <text x="460" y="206" font-size="12">rules · shell splitter · names</text>
+        <text x="460" y="224" font-size="12">engine · trust · sandbox paths</text>
+        <text x="140" y="358" font-weight="600">internal/agent</text><text x="140" y="378" font-size="12">preToolUse, Stop, prompt hooks</text>
+        <text x="440" y="358" font-weight="600">internal/tools</text><text x="440" y="378" font-size="12">RunHookCommand</text>
+        <text x="745" y="336" font-weight="600">internal/sandbox</text>
+        <text x="745" y="380" font-size="12">hook script, like Bash</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+        <line x1="140" y1="170" x2="140" y2="97"/>
+        <line x1="250" y1="202" x2="326" y2="202"/>
+        <line x1="440" y1="160" x2="440" y2="97"/>
+        <line x1="560" y1="160" x2="680" y2="97"/>
+        <line x1="140" y1="234" x2="140" y2="326"/>
+        <line x1="250" y1="340" x2="352" y2="247"/>
+        <line x1="460" y1="244" x2="460" y2="326"/>
+        <line x1="550" y1="380" x2="646" y2="380"/>
+        <line x1="590" y1="226" x2="700" y2="306"/>
+      </g>
+      <g fill="currentColor" font-size="12">
+        <text x="148" y="138">loads profiles</text>
+        <text x="288" y="194" text-anchor="middle">Build()</text>
+        <text x="448" y="132">reads</text>
+        <text x="652" y="142">checks hash</text>
+        <text x="148" y="286">SetHooks</text>
+        <text x="314" y="304">hook events</text>
+        <text x="468" y="292">CommandRunner</text>
+        <text x="598" y="372" text-anchor="middle">runs</text>
+        <text x="660" y="252">deny paths → hidden,</text><text x="660" y="268">read-only (via app)</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>The policy is built once at start-up from every config layer and handed to each session; child sessions inherit it.</figcaption>
+  </figure>
+</div></section>
+
+<section class="band" id="flow"><div class="wrap">
+  <h2>A tool call passes rules first, then hooks, then the sandbox</h2>
+  <p class="lead">Before this PR, a tool call the model made ran if the sandbox allowed it. Now every call first goes through permission rules and any matching PreToolUse hooks, which can deny it, ask you, or rewrite it. The sandbox still has the last word: a hook's <code>allow</code> never lifts a sandbox refusal.</p>
+  <dl class="ctx terms">
+    <dt>Model</dt><dd>The LLM, asking for a tool call.</dd>
+    <dt>Agent loop</dt><dd><code>internal/agent</code>: <code>preToolUse()</code> and <code>postToolUse()</code> wrap each dispatch.</dd>
+    <dt>Policy</dt><dd><code>hooks.Policy</code>: checks rules (deny, then ask, then allow; first match wins), then runs matching handlers in parallel and merges their replies.</dd>
+    <dt>Hook script</dt><dd>Your command, run through <code>tools.Registry.RunHookCommand</code> with the event JSON on stdin.</dd>
+    <dt>Tool</dt><dd>The built-in tool, running in the sandbox as before.</dd>
+  </dl>
+  <dl class="ctx">
+    <dt>Why the order matters</dt><dd>Rules run before hooks, so a deny rule wins even if a hook allows. A rewritten input goes back through the rules, so a hook can't turn a call into one a rule denies.</dd>
+    <dt>How to read it</dt><dd>Time runs down. Black arrows are requests, red arrows are replies. Stop hooks work the same way at the end of a turn: a block sends the model back to work, at most twice in a row without a tool call.</dd>
+  </dl>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 900 470" role="img" aria-label="Sequence: the model asks for a Bash call; the agent loop calls PreToolUse on the policy; the policy sends stdin JSON to the hook script and gets an exit code or JSON reply; the merged decision returns to the loop, which runs the tool unless denied; the result goes back to the model with hook context.">
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="context-stroke"/></marker></defs>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <g fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="20" y="16" width="140" height="38" rx="6"/><rect x="200" y="16" width="140" height="38" rx="6"/>
+          <rect x="380" y="16" width="140" height="38" rx="6" stroke="var(--red)" stroke-width="2.5"/>
+          <rect x="560" y="16" width="140" height="38" rx="6" stroke-dasharray="6 4"/><rect x="740" y="16" width="140" height="38" rx="6"/>
+        </g>
+        <text x="90" y="40">Model</text><text x="270" y="40">Agent loop</text><text x="450" y="40" fill="var(--red)">Policy (new)</text><text x="630" y="40">Hook script</text><text x="810" y="40">Tool</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 5" opacity=".5">
+        <line x1="90" y1="54" x2="90" y2="460"/><line x1="270" y1="54" x2="270" y2="460"/><line x1="450" y1="54" x2="450" y2="460"/><line x1="630" y1="54" x2="630" y2="460"/><line x1="810" y1="54" x2="810" y2="460"/>
+      </g>
+      <g stroke-width="1.6" fill="none" marker-end="url(#ar2)">
+        <line x1="90" y1="100" x2="266" y2="100" stroke="currentColor"/>
+        <line x1="270" y1="150" x2="446" y2="150" stroke="currentColor"/>
+        <line x1="450" y1="200" x2="626" y2="200" stroke="currentColor"/>
+        <line x1="630" y1="250" x2="454" y2="250" stroke="var(--red)"/>
+        <line x1="450" y1="300" x2="274" y2="300" stroke="var(--red)"/>
+        <line x1="270" y1="350" x2="806" y2="350" stroke="currentColor"/>
+        <line x1="810" y1="400" x2="274" y2="400" stroke="var(--red)"/>
+        <line x1="270" y1="445" x2="94" y2="445" stroke="var(--red)"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="180" y="92">Bash: git push</text>
+        <text x="360" y="142">PreToolUse(call)</text>
+        <text x="540" y="192">stdin JSON</text>
+        <text x="540" y="242">exit 2 or JSON reply</text>
+        <text x="360" y="292">merged decision</text>
+        <text x="540" y="342">runs unless denied; ask → you</text>
+        <text x="540" y="392">result, then PostToolUse hooks</text>
+        <text x="180" y="437">result + [hooks] context</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Handlers matching one event run in parallel; their replies merge as deny &gt; defer &gt; ask &gt; allow, and added context joins in config order.</figcaption>
+  </figure>
+</div></section>
+
+<section class="band" id="trust"><div class="wrap">
+  <h2>Workspace hooks run only while their config matches what you trusted</h2>
+  <dl class="ctx">
+    <dt>What this shows</dt><dd>The two states a workspace's hooks and allow rules can be in, and what moves them between states.</dd>
+    <dt>Why it matters</dt><dd>A cloned repo's <code>.claude/settings.json</code> or <code>.caretz/config.json</code> can name commands. This is the gate that keeps them from running until you say so, and it is where the first risk below sits.</dd>
+    <dt>How to read it</dt><dd>Solid arrow: what you do. Dashed red arrow: the automatic fall-back. Deny and ask rules apply in both states, because they can only narrow what runs.</dd>
+  </dl>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 900 240" role="img" aria-label="State diagram: untrusted workspace hooks become trusted with --trust-workspace-hooks; a change to hooks, allow rules or disableAllHooks changes the hash and puts the workspace back to untrusted; deny and ask edits keep trust.">
+      <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="context-stroke"/></marker></defs>
+      <g fill="none" stroke-width="1.5">
+        <rect x="40" y="50" width="250" height="96" rx="10" stroke="currentColor"/>
+        <rect x="610" y="50" width="250" height="96" rx="10" stroke="currentColor"/>
+        <line x1="290" y1="82" x2="606" y2="82" stroke="currentColor" marker-end="url(#ar3)"/>
+        <line x1="610" y1="122" x2="294" y2="122" stroke="var(--red)" stroke-dasharray="7 5" marker-end="url(#ar3)"/>
+        <path d="M700,146 C700,206 780,206 780,150" stroke="currentColor" marker-end="url(#ar3)"/>
+      </g>
+      <g fill="currentColor" text-anchor="middle">
+        <text x="165" y="88" font-size="16" font-weight="800">Untrusted</text>
+        <text x="165" y="110" font-size="12.5">hooks and allow rules skipped,</text>
+        <text x="165" y="127" font-size="12.5">with a warning</text>
+        <text x="735" y="88" font-size="16" font-weight="800">Trusted</text>
+        <text x="735" y="110" font-size="12.5">hooks run, sandboxed</text>
+        <text x="735" y="127" font-size="12.5">hash stored in trust.json</text>
+        <text x="450" y="72" font-size="12.5">--trust-workspace-hooks</text>
+        <text x="450" y="142" font-size="12.5" fill="var(--red)">hooks, allow or disableAllHooks change</text>
+        <text x="740" y="226" font-size="12.5">deny or ask edits: still trusted</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Hooks from home or <code>--config-root</code> config skip this gate. Settings files are read-only to the model, so it can't move itself to Trusted.</figcaption>
+  </figure>
+</div></section>
+
+<section class="band" id="risks"><div class="wrap">
+  <h2>Worth a closer look</h2>
+  <dl class="ctx">
+    <dt>What this shows</dt><dd>Design-level questions for the author: trust, compatibility, and what the PR bundles.</dd>
+    <dt>Why it matters</dt><dd>These are decisions that are expensive to change once released, not line-level bugs.</dd>
+    <dt>How to read it</dt><dd>Medium: could weaken a guarantee. Check: confirm the intent. Minor: small cost. Known: documented trade-off. Each note ends with the question to ask.</dd>
+  </dl>
+  <div class="risks" id="riskList"></div>
+</div></section>
+
+<footer class="band"><div class="wrap" id="foot"></div></footer>
+
+<script type="application/json" id="facts">{"base": "d5214c2", "head": "53b2e50", "head_full": "53b2e50d4aedb25c3a13ba7757d0fe263f379f77", "pr_url": "https://github.com/makkalot/caretz/pull/32", "repo_url": "https://github.com/makkalot/caretz", "totals": {"files": 150, "add": 9826, "del": 1325, "added_by_kind": {"docs": 1169, "config": 330, "test": 4026, "code": 4301}}, "dirs": [{"dir": "internal/hooks", "code": 2453, "test": 1238, "docs": 0, "config": 0, "files": 17}, {"dir": "internal/agent", "code": 700, "test": 523, "docs": 0, "config": 0, "files": 14}, {"dir": "internal/output", "code": 316, "test": 589, "docs": 0, "config": 0, "files": 6}, {"dir": "e2e/features", "code": 0, "test": 743, "docs": 0, "config": 0, "files": 3}, {"dir": "plans", "code": 0, "test": 0, "docs": 667, "config": 0, "files": 1}, {"dir": "internal/tools", "code": 272, "test": 372, "docs": 0, "config": 0, "files": 14}, {"dir": "e2e", "code": 0, "test": 622, "docs": 0, "config": 0, "files": 3}, {"dir": ".claude/skills/pr-visual-review/scripts", "code": 0, "test": 124, "docs": 0, "config": 325, "files": 2}, {"dir": "internal/goal", "code": 301, "test": 147, "docs": 0, "config": 0, "files": 8}, {"dir": "docs/customization", "code": 0, "test": 0, "docs": 337, "config": 0, "files": 5}, {"dir": ".claude/skills/pr-visual-review", "code": 0, "test": 0, "docs": 321, "config": 0, "files": 1}, {"dir": "internal/slashcmd", "code": 161, "test": 150, "docs": 0, "config": 0, "files": 10}, {"dir": "internal/app", "code": 239, "test": 15, "docs": 0, "config": 0, "files": 8}, {"dir": "internal/config", "code": 90, "test": 89, "docs": 0, "config": 0, "files": 3}, {"dir": "scripts", "code": 109, "test": 0, "docs": 0, "config": 0, "files": 1}, {"dir": ".claude/skills/pr-visual-review/references", "code": 0, "test": 0, "docs": 76, "config": 0, "files": 1}, {"dir": "docs/goals", "code": 0, "test": 0, "docs": 56, "config": 0, "files": 4}, {"dir": "internal/subagents", "code": 16, "test": 20, "docs": 0, "config": 0, "files": 2}, {"dir": "internal/hooks/testdata/claude/2.1.346", "code": 0, "test": 34, "docs": 0, "config": 0, "files": 34}, {"dir": "internal/skills", "code": 14, "test": 4, "docs": 0, "config": 0, "files": 2}, {"dir": ".doccheck", "code": 0, "test": 0, "docs": 0, "config": 8, "files": 2}, {"dir": "internal/frontmatter", "code": 4, "test": 0, "docs": 0, "config": 0, "files": 1}, {"dir": "internal/hooks/testdata/fuzz/FuzzSplitCommands", "code": 0, "test": 4, "docs": 0, "config": 0, "files": 2}, {"dir": ".", "code": 0, "test": 0, "docs": 3, "config": 0, "files": 1}, {"dir": "docs/tools", "code": 0, "test": 0, "docs": 2, "config": 0, "files": 1}, {"dir": "e2e/story", "code": 0, "test": 2, "docs": 0, "config": 0, "files": 1}, {"dir": "internal/loopguard", "code": 2, "test": 0, "docs": 0, "config": 0, "files": 1}, {"dir": "internal/tasks", "code": 2, "test": 0, "docs": 0, "config": 0, "files": 1}, {"dir": "lib/eventing", "code": 1, "test": 0, "docs": 0, "config": 0, "files": 1}], "commit_count": 20, "new_pkg_files": 10, "files": [{"path": "internal/hooks/engine.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-3c2922946ce88a241c3feb1d3ba8a3a4931f8f4af783dd765816a551746711ae", "shown": [[1, 615]]}, {"path": "internal/agent/hooks.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-ea4e9176051ff978ad6a6ff8f3105c379e0fc5df1a04703513919d21d3e3bdc7", "shown": [[1, 547]]}, {"path": "internal/hooks/policy.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-8cddff15d0fdf3a90157b9b229d15be02d10f1f91304eebf3e08937720939580", "shown": [[1, 501]]}, {"path": "docs/customization/hooks.md", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-886db87c25e87ff7a39febbdb51858e16e49b081655aebbeaccb35d6277d05d0", "shown": [[1, 155]]}, {"path": "internal/app/hooks.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-12e4c39af4ba731e44ba5c98140b8eb91017d6381f4d87bd9eb3966c7e1ee32b", "shown": [[1, 144]]}, {"path": "internal/hooks/trust.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-2145d981532cbf5fe422a3970c10eb3dcc57c30ef0b493565b53cea9839226f8", "shown": [[1, 111]]}, {"path": "internal/goal/engine.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-906cd01c1468cc16998c214c7492293fa1b0889889a33a2d3248ca6b90209487", "shown": [[27, 44], [137, 144], [186, 192], [251, 259], [305, 311], [467, 531], [543, 549], [571, 578], [587, 597], [708, 718], [727, 733], [908, 914], [1137, 1153]]}, {"path": "internal/tools/edit.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-556fa6d7b9a7a81bea658454ba7404fab68adc5876ce5db861fed4fe00037aa8", "shown": [[2, 8], [12, 80], [170, 190], [273, 316], [321, 331], [335, 342]]}, {"path": "docs/customization/permissions.md", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-7fabad6b062168f7b284c87f623dfb1bb26eb10a477be785f8de6062413053c0", "shown": [[1, 107]]}, {"path": "internal/config/config.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-54c7c1af5fa8d5db4dc49f0e8e80e93ba2b1183ba4d5c9e2e5729e6deae6a3cd", "shown": [[27, 63], [88, 98], [195, 209], [495, 525], [942, 954], [980, 988], [1111, 1125]]}, {"path": "internal/hooks/sandbox_paths.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-b0e0ac3c931e0e8d29dfdde917773d8c972b059d9d01798c267b20a9a0b5f0ba", "shown": [[1, 63]]}, {"path": "internal/tools/tools.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-e607ec0aa5cc1bb54b418caa5ae0f5d10116ed19a4d016748dff76b68a11f8d4", "shown": [[467, 477], [808, 831], [835, 849], [1176, 1186], [1216, 1222]]}, {"path": "internal/goal/question.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-dc90c8308a90b479c73bfe3fecdad149c79612234f995ceaf61ea71e0f645071", "shown": [[1, 9], [12, 53], [76, 83]]}, {"path": "internal/goal/model.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-2201b648d81ccfdc7fe644bc033fd313760d288b394d2096af63c6ba0ee24e50", "shown": [[479, 485], [549, 565], [594, 612], [751, 759]]}, {"path": "internal/slashcmd/goal_models.go", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-67929fd2107b246211a1a894ca7ba0af9f3348161229c9dbe22ecc4ac308bb41", "shown": [[20, 28], [31, 37], [94, 115], [127, 143]]}, {"path": ".doccheck/run_all.sh", "diff_url": "https://github.com/makkalot/caretz/pull/32/files#diff-8e750a0d295f58f7d3850c221849c240e8c6921c083253bbe6b47e9c4a5a33df", "shown": [[28, 37]]}]}</script>
+<script type="application/json" id="data">{"API": [{"id": "api-config", "surface": "Caretz config: hooks and permission rules", "what": "<code>profiles.&lt;name&gt;.hooks<\/code>, <code>.permissions<\/code> and <code>.disableAllHooks<\/code> in Claude Code's shape", "compat": "add", "summary": "A profile can now carry Claude Code-style hooks (commands run at fixed points of a turn) and permission rules (deny, ask, allow). The blocks append across home, config-root and workspace layers, so a workspace or profile can add rules but never drop a home deny. Copying a Claude block to the top level of config.json is now a load error pointing at <code>profiles.general<\/code>.", "lang": ["json", "json"], "before": "{\n  \"profiles\": {\n    \"general\": {\n      \"disabledTools\": [\"WebFetch\"]\n    }\n  }\n}", "after": "{\n  \"profiles\": {\n    \"general\": {\n      \"disabledTools\": [\"WebFetch\"],\n      \"permissions\": {\"deny\": [\"Bash(git push *)\", \"Read(./.env)\"]},\n      \"hooks\": {\n        \"PostToolUse\": [{\n          \"matcher\": \"Edit|MultiEdit|Write\",\n          \"hooks\": [{\"type\": \"command\", \"command\": \"gofmt -w \\\"$(jq -r .tool_input.file_path)\\\"\"}]\n        }]\n      }\n    },\n    \"ops\": {\n      \"permissions\": {\"ask\": [\"Bash(kubectl delete *)\"]}\n    }\n  }\n}", "notes": [{"t": "Lists append rather than replace, unlike every other profile list (<code>readRoots<\/code>, <code>disabledTools<\/code>). Worth confirming this asymmetry is called out wherever profiles are explained.", "r": [["internal/config/config.go", 498]]}, {"t": "A top-level <code>hooks<\/code>, <code>permissions<\/code> or <code>disableAllHooks<\/code> key now fails to load, so a pasted Claude block isn't silently ignored.", "r": [["internal/config/config.go", 949]]}, {"t": "A deny on one path or <code>dir/**<\/code> also becomes a sandbox hidden or read-only path; wildcard and bare-name rules stay file-tool only, with a startup warning.", "r": [["internal/hooks/sandbox_paths.go", 14], ["docs/customization/permissions.md", 87]]}]}, {"id": "api-claude", "surface": "Claude Code settings files and the trust flag", "what": "Opt-in <code>claudeCompat.settings<\/code> reads <code>.claude/settings*.json<\/code>; new <code>--trust-workspace-hooks<\/code>", "compat": "add", "summary": "With one switch in home config, caretz reads <code>hooks<\/code>, <code>permissions<\/code> and <code>disableAllHooks<\/code> from <code>~/.claude/settings.json<\/code> and the project's <code>.claude/settings.json<\/code> and <code>settings.local.json<\/code>. Workspace deny and ask rules apply at once; workspace hooks and allow rules wait until you run once with <code>--trust-workspace-hooks<\/code>, and fall back to untrusted when they change.", "lang": ["bash", "bash"], "before": "# the repo has .claude/settings.json with a deny rule and a hook\ncaretz -p \"fix the failing test\"   # caretz ignores both", "after": "# once, in ~/.config/caretz/config.json: {\"claudeCompat\": {\"settings\": true}}\ncaretz -p \"fix the failing test\"   # deny/ask rules apply; hooks skipped with a warning\ncaretz --trust-workspace-hooks -p \"fix the failing test\"   # trusts the hooks as they are now\ncaretz -p \"next task\"              # trusted until hooks, allow or disableAllHooks change", "notes": [{"t": "<code>claudeCompat<\/code> is rejected in workspace config, so a cloned repo can't switch the reading on.", "r": [["internal/config/config.go", 984]]}, {"t": "The flag trusts and records in one step, with only a generic warning: it doesn't print the hooks it just trusted.", "r": [["internal/app/hooks.go", 111]]}, {"t": "Settings files are read-only to the assistant's tools and to Bash, so the model can't trust itself in.", "r": [["internal/app/hooks.go", 66]]}]}, {"id": "api-hook", "surface": "Hook protocol: what a script receives and returns", "what": "Claude Code's stdin JSON, exit codes and JSON replies, for 8 events", "compat": "add", "summary": "A new protocol between caretz and user scripts. Each handler gets the event as JSON on stdin, with Claude Code's tool names (<code>Find<\/code> is <code>Glob<\/code>, <code>CallSubagent<\/code> is <code>Agent<\/code>) and a <code>caretz<\/code> field. Exit 0 goes on, exit 2 blocks with stderr as the reason, and exit 0 with a JSON object can deny, ask, rewrite the input or add context. Handlers run in the same sandbox as Bash.", "lang": ["bash", "bash"], "before": "# no hook protocol: caretz ran no user scripts around a turn", "after": "# stdin of a PreToolUse hook for a Bash call\n{\"session_id\": \"s-01\", \"cwd\": \"/work/app\", \"hook_event_name\": \"PreToolUse\",\n \"permission_mode\": \"default\", \"tool_name\": \"Bash\", \"tool_use_id\": \"call_1\",\n \"tool_input\": {\"command\": \"git push origin main\"},\n \"caretz\": {\"version\": \"dev\", \"tool_name\": \"Bash\"}}\n# block it: reason on stderr, exit 2\necho \"pushes go through CI\" >&2; exit 2\n# or reply with JSON on stdout, exit 0\n{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\",\n \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"pushes go through CI\"}}", "notes": [{"t": "<code>transcript_path<\/code> points at caretz's own <code>context.jsonpl<\/code>, so a hook that parses Claude Code's transcript breaks. Documented, not faked.", "r": [["internal/hooks/engine.go", 367]]}, {"t": "A hook's <code>updatedInput<\/code> is converted back to caretz's arguments and checked against the deny and ask rules again, so a hook can't rewrite a call into a denied one.", "r": [["internal/hooks/engine.go", 456]]}, {"t": "<code>async: true<\/code> replies never reach the model (Claude Code delivers them next turn). A known gap.", "r": [["docs/customization/hooks.md", 93]]}]}, {"id": "api-edit", "surface": "Edit tool the model calls, and the new MultiEdit", "what": "Edit takes <code>old_string<\/code>/<code>new_string<\/code>/<code>replace_all<\/code>; several edits move to <code>MultiEdit<\/code>", "compat": "break", "summary": "The model-facing Edit tool now takes Claude Code's fields: one replacement per call, with <code>replace_all<\/code>. Several replacements in one file go to the new MultiEdit tool. A call with the old <code>edits[].old_text<\/code> fields, as a resumed session's history may show, fails with an error naming the new fields; there is no dual format.", "lang": ["json", "json"], "before": "{\"name\": \"Edit\", \"arguments\": {\n  \"file_path\": \"main.go\",\n  \"edits\": [\n    {\"old_text\": \"a := 1\", \"new_text\": \"a := 2\"},\n    {\"old_text\": \"b := 1\", \"new_text\": \"b := 2\"}\n  ]\n}}", "after": "[\n  {\"name\": \"Edit\", \"arguments\": {\n    \"file_path\": \"main.go\",\n    \"old_string\": \"a := 1\", \"new_string\": \"a := 2\"\n  }},\n  {\"name\": \"MultiEdit\", \"arguments\": {\n    \"file_path\": \"main.go\",\n    \"edits\": [\n      {\"old_string\": \"b := 1\", \"new_string\": \"b := 2\"},\n      {\"old_string\": \"log.Printf\", \"new_string\": \"slog.Info\", \"replace_all\": true}\n    ]\n  }}\n]", "notes": [{"t": "Old-shape calls get a hint instead of a schema error, which helps resumed sessions recover.", "r": [["internal/tools/edit.go", 54]]}, {"t": "Anything outside caretz that builds Edit calls (custom prompts, skills, ACP clients rendering diffs) needs the new fields. ACP now treats MultiEdit like Edit and Write.", "r": [["internal/tools/edit.go", 25], ["internal/tools/tools.go", 470]]}]}, {"id": "api-goal-models", "surface": "/goal: models for the reviewer, prover and judge", "what": "<code>--reviewer-model<\/code>, <code>--prover-model<\/code>, <code>--judge-model<\/code> (and <code>-reasoning<\/code>), plus matching config keys", "compat": "add", "summary": "The verifier model still covers the reviewer, prover and judge, but each can now be overridden on its own, from flags or from <code>goal.reviewer<\/code>, <code>goal.prover<\/code> and <code>goal.judge<\/code> in a profile. A reasoning flag alone keeps the verifier's model.", "lang": ["bash", "bash"], "before": "/goal --verifier-model anthropic/claude-opus-5-5 Add a CSV export\n# reviewer, prover and judge all run on the verifier model", "after": "/goal --verifier-model anthropic/claude-opus-5-5 --prover-model local/qwen-code Add a CSV export\n# reviewer and judge use opus; the prover runs on qwen\n/goal --judge-reasoning high Add a CSV export   # judge keeps the verifier's model", "notes": [{"t": "The new flags join every <code>/goal<\/code> command that takes models, including <code>/goal:approve<\/code> and <code>/goal:retry<\/code>.", "r": [["internal/slashcmd/goal_models.go", 23]]}, {"t": "Config keys sit beside <code>verifier<\/code> and merge per profile like the other roles.", "r": [["internal/config/config.go", 204]]}]}, {"id": "api-goal-budget", "surface": "/goal: what happens when the budget runs out", "what": "An attended goal pauses and asks to continue; default time budget 2 h → 12 h", "compat": "behave", "summary": "An attended goal that spends its budget no longer ends: it pauses with a question. <code>/goal:answer continue<\/code> grants another budget of the same size, other text continues with that text as guidance, and <code>stop<\/code> ends it. Unattended goals still end as <code>over_budget<\/code>, and <code>/goal:resume<\/code> (not <code>/goal:retry<\/code>) now continues them. The default time budget rises from 120 minutes to 12 hours.", "lang": ["bash", "bash"], "before": "/goal Add a CSV export\n# after 10M tokens or 120 min: the goal ends as over_budget\n/goal:resume     # refused: \"goal is over_budget; use /goal:retry\"\n/goal:retry      # plans again", "after": "/goal Add a CSV export\n# after 10M tokens or 12 h: the goal pauses and asks\n/goal:answer continue                    # another 10M tokens / 12 h, from where it paused\n/goal:answer focus on the parser first   # the same, with your note passed on\n/goal:answer stop                        # ends it\n# unattended goals end as over_budget; /goal:resume continues them", "notes": [{"t": "The default time budget is now six times longer; anyone relying on the 2-hour cap gets much longer runs before a question.", "r": [["internal/goal/model.go", 482]]}, {"t": "Answers are matched loosely: <code>no<\/code> stops, but <code>no, try the parser first<\/code> continues with guidance.", "r": [["internal/goal/question.go", 41]]}, {"t": "The pause comes from the same place that used to end the goal, both after work and after verification.", "r": [["internal/goal/engine.go", 496]]}]}], "RISKS": [{"sev": "Medium", "title": "Trust covers the hook config, not the scripts it runs", "text": "The trust hash covers the workspace <code>hooks<\/code> JSON, allow rules and <code>disableAllHooks<\/code>, and the settings files are read-only to the model. But a trusted hook such as <code>./scripts/guard.sh<\/code> points at a file the model can edit through Edit or Bash. A PreToolUse guard can therefore be emptied out after trust, with no re-prompt. The hook stays sandboxed, so this is about guards losing their teeth, not about escaping. Should scripts named in trusted hook commands also be read-only, or should the docs say that a guard has to live outside the workspace?", "r": [["internal/hooks/policy.go", 172], ["internal/app/hooks.go", 111], ["docs/customization/hooks.md", 107]]}, {"sev": "Check", "title": "--trust-workspace-hooks trusts without showing what it trusts", "text": "The plan described an interactive trust prompt in the TUI and ACP. What shipped is the flag alone, which records the hash and prints one generic line. In a freshly cloned repo the user can't see which commands they just approved. Should the flag list the hooks and allow rules it trusts, at least on first trust?", "r": [["internal/app/hooks.go", 111], ["internal/hooks/trust.go", 47]]}, {"sev": "Check", "title": "The Edit tool's arguments change shape for every model and client", "text": "Edit drops <code>edits[].old_text<\/code> for <code>old_string<\/code>/<code>new_string<\/code>, and several edits move to MultiEdit. Old calls get a clear error, but prompts, skills or external callers that build Edit calls break. Is there anything outside this repo (ACP clients, bench harnesses, saved prompts) that needs updating at the same time?", "r": [["internal/tools/edit.go", 25], ["internal/tools/edit.go", 54]]}, {"sev": "Check", "title": "Goal changes ride along in a hooks PR", "text": "Besides hooks, this branch carries the goal budget question and the 12-hour default, per-role verifier models, a worker-crash wait, a change to which checks rerun as evidence, subagent compaction counts and the pr-visual-review skill. It also edits <code>.doccheck<\/code>, which judges the docs. Each part looks deliberate, but together they make the PR hard to review and to revert. Would splitting the goal and skill commits into their own PR help?", "r": [["internal/goal/engine.go", 496], ["internal/goal/model.go", 482], [".doccheck/run_all.sh", 31]]}, {"sev": "Minor", "title": "A worker that loses its model waits one fixed minute", "text": "When a worker's model can't be reached, the engine keeps its work, waits <code>WorkerCrashWait<\/code> (one minute), then runs the task's check, and a failing check uses up an attempt. An outage longer than a minute still burns attempts. Is one minute enough, or should the wait back off?", "r": [["internal/goal/engine.go", 40]]}, {"sev": "Known", "title": "Stop hooks also fire in plan mode, where nothing can be fixed", "text": "As in Claude Code, Stop hooks run in plan mode, where the sandbox is read-only. A test-gate Stop hook will send the assistant back twice, and then the idle cap ends the turn. The docs tell hook authors to skip plan mode via <code>permission_mode<\/code>. Is the docs note enough, or should caretz skip Stop hooks in plan mode by default?", "r": [["docs/customization/hooks.md", 48], ["internal/agent/hooks.go", 400]]}]}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+{
+const F = JSON.parse(document.getElementById('facts').textContent);
+const D = JSON.parse(document.getElementById('data').textContent);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = n => n.toLocaleString('en-US');
+const byPath = Object.fromEntries(F.files.map(f => [f.path, f]));
+
+const refLink = ([p, l]) => {
+  const f = byPath[p];
+  let href = '';
+  if (f && f.diff_url && f.shown.some(([a, b]) => a <= l && l <= b)) href = f.diff_url + 'R' + l;
+  else if (F.repo_url) href = `${F.repo_url}/blob/${F.head_full}/${p}#L${l}`;
+  const label = esc(p.split('/').slice(-2).join('/') + ':' + l);
+  return href ? `<a class="ref" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(p + ':' + l)}">${label}</a>` : `<code class="ref">${label}</code>`;
+};
+const refs = r => r.map(refLink).join('');
+
+// key figures
+const t = F.totals;
+document.getElementById('figs').innerHTML = [
+  [num(t.files), 'files changed'], [`+${num(t.add)} −${num(t.del)}`, 'lines'],
+  [num(t.added_by_kind.code || 0), 'code lines added'], [num(t.added_by_kind.test || 0), 'test lines added'],
+  [num(F.commit_count), 'commits'], [num(F.new_pkg_files), 'files in the new package']
+].map(([b, s]) => `<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+
+// where the change lives
+const kinds = ['code', 'test', 'docs', 'config'];
+const tot = d => kinds.reduce((s, k) => s + d[k], 0);
+const top = F.dirs.slice(0, 14), rest = F.dirs.slice(14);
+const max = Math.max(...top.map(tot));
+const restRow = rest.length ? [{dir: `${rest.length} other dirs`, files: rest.reduce((s, d) => s + d.files, 0), ...Object.fromEntries(kinds.map(k => [k, rest.reduce((s, d) => s + d[k], 0)]))}] : [];
+document.getElementById('bars').innerHTML = top.concat(restRow).map(d => `<div class="bar"><span class="n">${esc(d.dir)}</span><span class="t" style="width:${Math.max(1, tot(d) / max * 100).toFixed(1)}%">${kinds.filter(k => d[k]).map(k => `<i class="k-${k}" style="width:${(d[k] / tot(d) * 100).toFixed(2)}%" title="${k}: ${d[k]}"></i>`).join('')}</span><span class="c">${num(tot(d))} · ${d.files}f</span></div>`).join('');
+
+// API
+const TAG = {add: 'Additive', behave: 'Additive, behaviour change', break: 'Breaking'};
+document.querySelector('#overview tbody').innerHTML = D.API.map(a => `<tr><td><a href="#${esc(a.id)}">${esc(a.surface)}</a></td><td>${a.what}</td><td><span class="tag ${a.compat}">${TAG[a.compat]}</span></td></tr>`).join('');
+
+const shLine = line => {
+  if (/^\s*#/.test(line)) return `<span class="sh-com">${esc(line)}</span>`;
+  const data = /^\s*[{\["]/.test(line), cont = /^\s/.test(line);
+  let out = '', i = 0, first = !data && !cont, q = null, tok = '';
+  const flush = () => {
+    if (!tok) return;
+    if (first) { out += `<span class="sh-cmd">${esc(tok)}</span>`; first = false; }
+    else if (/^--?[A-Za-z]/.test(tok)) out += `<span class="sh-flag">${esc(tok)}</span>`;
+    else if (tok === '->' || tok === '<-') out += `<span class="sh-arrow">${esc(tok)}</span>`;
+    else out += esc(tok);
+    tok = '';
+  };
+  while (i < line.length) {
+    const c = line[i];
+    if (!q && c === '#' && (i === 0 || /\s/.test(line[i - 1]))) { flush(); out += `<span class="sh-com">${esc(line.slice(i))}</span>`; return out; }
+    if (!q && (c === '"' || c === "'")) {
+      flush(); const end = line.indexOf(c, i + 1); const j = end < 0 ? line.length : end + 1;
+      out += `<span class="sh-str">${esc(line.slice(i, j))}</span>`; i = j; first = false; continue;
+    }
+    if (/\s/.test(c)) { flush(); out += c; i++; continue; }
+    tok += c; i++;
+  }
+  flush();
+  return out;
+};
+const block = (code, lang) => lang === 'bash'
+  ? `<pre><code class="sh">${code.split('\n').map(shLine).join('\n')}</code></pre>`
+  : `<pre><code class="language-${esc(lang)}">${esc(code)}</code></pre>`;
+
+document.getElementById('cards').innerHTML = D.API.map(a => `<article class="card" id="${esc(a.id)}">
+  <header><h3>${esc(a.surface)}</h3><span class="tag ${a.compat}">${TAG[a.compat]}</span></header>
+  <p class="lead">${a.summary}</p>
+  <div class="ba"><div><h4>Before this PR</h4>${block(a.before, a.lang[0])}</div><div><h4>After this PR</h4>${block(a.after, a.lang[1])}</div></div>
+  <h4>Worth checking</h4>
+  <ul class="notes">${a.notes.map(n => `<li>${n.t} ${refs(n.r)}</li>`).join('')}</ul>
+</article>`).join('');
+
+if (window.hljs) document.querySelectorAll('pre code[class^="language-"]').forEach(el => { try { hljs.highlightElement(el); } catch (e) {} });
+
+// risks
+document.getElementById('riskList').innerHTML = D.RISKS.map(r => `<article class="risk"><div class="sev ${esc(r.sev)}">${esc(r.sev)}</div><h3>${esc(r.title)}</h3><p>${r.text}</p>${refs(r.r)}</article>`).join('');
+
+const pr = F.pr_url ? `<a href="${esc(F.pr_url)}">${esc(F.pr_url.replace('https://github.com/', ''))}</a>` : 'this branch';
+document.getElementById('foot').innerHTML = `Overview of ${pr}, ${esc(F.base)}…${esc(F.head)}. A light review: architecture, usage and risks. A full review with explained stops, checks and inline diffs is available on request.`;
+}
+</script>
+</body>
+</html>
