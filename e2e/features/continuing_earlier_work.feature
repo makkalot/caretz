@@ -103,3 +103,100 @@ Feature: Continuing earlier work
     Then caretz exits with code 1
     And caretz's error output contains "reasoningReplay must be one of off, current-turn or all"
     And caretz did not contact the assistant
+
+  # Test: TestSessionsDisableReasoningReplay (e2e/sessions_test.go)
+  Scenario: the assistant receives the tool result with reasoning replay off
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "gpu": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"model": {"reasoningReplay": "off"}}
+          }
+        }
+      }
+      """
+    And a file "notes.txt" containing:
+      """
+      Use the integration tag
+      """
+    And the assistant thinks "Check the project notes."
+    And in the same reply the assistant reads "notes.txt"
+    And the assistant replies "Use the integration tag"
+    When I ask caretz "find the test tag" with --model gpu/model
+    Then caretz finishes successfully
+    And caretz contacted the assistant 2 times
+    And what the assistant saw from reading "notes.txt" contains "Use the integration tag"
+    And the assistant's prior thinking in request 2 is ""
+
+  # Test: TestSessionsRejectNonPositiveReasoningBudget (e2e/sessions_test.go)
+  Scenario: caretz reports a zero reasoning budget before asking the assistant
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "gpu": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"model": {"reasoningBudget": 0}}
+          }
+        }
+      }
+      """
+    When I ask caretz "check the API" with --model gpu/model
+    Then caretz exits with code 1
+    And caretz's error output contains "reasoningBudget must be positive"
+    And caretz did not contact the assistant
+
+  # Test: TestSessionsRejectDeepSeekReasoningBudgetWithAll (e2e/sessions_test.go)
+  Scenario: caretz reports that DeepSeek with all replay cannot use a reasoning budget
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "gpu": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"deepseek": {"reasoningReplay": "all", "reasoningBudget": 12}}
+          }
+        }
+      }
+      """
+    When I ask caretz "check the API" with --model gpu/deepseek
+    Then caretz exits with code 1
+    And caretz's error output contains "reasoningBudget cannot be used with DeepSeek reasoningReplay all"
+    And caretz did not contact the assistant
+
+  # Test: TestSessionsTrimReasoningOverBudget (e2e/sessions_test.go)
+  Scenario: caretz drops older thinking when tool steps exceed the reasoning budget
+    Given my caretz config is:
+      """
+      {
+        "provider": {
+          "gpu": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"model": {"reasoningReplay": "current-turn", "reasoningBudget": 12}}
+          }
+        }
+      }
+      """
+    And a file "api.txt" containing:
+      """
+      Use the integration tag
+      """
+    And a file "tests.txt" containing:
+      """
+      The integration tests use the same tag
+      """
+    And the assistant thinks "Read API."
+    And in the same reply the assistant reads "api.txt"
+    And the assistant thinks "Read the tests."
+    And in the same reply the assistant reads "tests.txt"
+    And the assistant thinks "Compare the files."
+    And in the same reply the assistant reads "api.txt"
+    And the assistant replies "The files agree on the integration tag"
+    When I ask caretz "compare the API and test notes" with --model gpu/model
+    Then caretz finishes successfully
+    And caretz contacted the assistant 4 times
+    And the assistant's prior thinking in request 2 is "Read API."
+    And the assistant's prior thinking in request 3 is "Read API.Read the tests."
+    And the assistant's prior thinking in request 4 is "Compare the files."
