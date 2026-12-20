@@ -980,7 +980,7 @@ func (p *openAIProvider) requestBody(payload any) ([]byte, error) {
 		return nil, fmt.Errorf("merge request params: %w", err)
 	}
 	for key, value := range p.params {
-		if IsReservedRequestParam(key) && !(responses && key == "store") {
+		if IsReservedRequestParam(key) && (!responses || key != "store") {
 			continue
 		}
 		fields[key] = value

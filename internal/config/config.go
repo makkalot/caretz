@@ -1440,7 +1440,7 @@ func validateModelParams(params map[string]json.RawMessage, providerKey, modelKe
 			return fmt.Errorf("config provider %q model %q params must not contain an empty key", providerKey, modelKey)
 		case key == "reasoning" || key == "reasoning_effort":
 			return fmt.Errorf("config provider %q model %q params.%s is not allowed; set the model's \"reasoning\" field instead", providerKey, modelKey, key)
-		case llm.IsReservedRequestParam(key) && !(responses && key == "store"):
+		case llm.IsReservedRequestParam(key) && (!responses || key != "store"):
 			return fmt.Errorf("config provider %q model %q params.%s is not allowed; caretz sets it for every request", providerKey, modelKey, key)
 		}
 	}
