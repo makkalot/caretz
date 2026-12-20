@@ -117,10 +117,20 @@ check() { # check TEXT DEPTH: deny if TEXT, read as shell code, breaks a rule
 
 check "$cmd" 0
 
-# agent attribution on commits (human Co-Authored-By trailers are fine)
-if grep -Eq '(^|[;&|[:space:]])git[[:space:]].*commit' <<<"$cmd" &&
-   grep -Eiq 'co-authored-by:[^"'"'"']*(claude|anthropic|openai|copilot|gpt|gemini)|generated with \[?claude' <<<"$cmd"; then
-  deny "AGENTS.md: commits are authored as the user only; remove Co-Authored-By and other agent trailers."
+# agent attribution on commits, PRs, issues and their comments (human
+# Co-Authored-By trailers are fine). Text passed in a file (git commit -F f,
+# gh --body-file f) is checked too.
+authored='(^|[;&|[:space:]])git[[:space:]].*commit|(^|[;&|[:space:]])gh[[:space:]]+(pr|issue)[[:space:]]+(create|edit|comment|review)'
+attribution='co-authored-by:[^"'"'"']*(claude|anthropic|openai|copilot|gpt|gemini)|generated with \[?claude'
+if grep -Eq "$authored" <<<"$cmd"; then
+  text=$cmd
+  while IFS= read -r f; do
+    [ "$f" != - ] && [ -f "$f" ] && text+=$'\n'$(cat -- "$f")
+  done < <(grep -oE '(--body-file|--file|-F)[= ]+[^[:space:];&|]+' <<<"$cmd" |
+           sed -E 's/^(--body-file|--file|-F)[= ]+//; s/^["'"'"']//; s/["'"'"']$//')
+  if grep -Eiq "$attribution" <<<"$text"; then
+    deny "AGENTS.md: commits and PRs are authored as the user only; remove Co-Authored-By trailers and 'Generated with' lines."
+  fi
 fi
 
 exit 0

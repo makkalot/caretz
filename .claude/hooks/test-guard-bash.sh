@@ -51,5 +51,20 @@ check deny "sed -i" "sed -i 's/a/b/' f"
 check deny "perl -pi" "perl -pi -e 's/a/b/' f"
 check deny "agent trailer on a commit" 'git commit -m "x" -m "Co-Authored-By: Claude <noreply@anthropic.com>"'
 check allow "plain commit" 'git commit -m "Fix the thing"'
+check allow "human co-author" 'git commit -m "x" -m "Co-Authored-By: Dana <dana@example.com>"'
+check deny "generated line in a PR body" 'gh pr edit 32 --body "Adds a link.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)"'
+check deny "generated line in a PR comment" 'gh pr comment 32 -b "Done. Generated with Claude Code"'
+check allow "plain PR body" 'gh pr create --title "Add hooks" --body "Adds hooks."'
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf 'Adds a link.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' >"$tmp/signed.md"
+printf 'Adds a link.\n' >"$tmp/plain.md"
+printf 'Fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n' >"$tmp/msg.txt"
+check deny "generated line in a --body-file" "gh pr edit 32 --body-file $tmp/signed.md"
+check allow "plain --body-file" "gh pr edit 32 --body-file $tmp/plain.md"
+check deny "trailer in a commit message file" "git commit -F $tmp/msg.txt"
 
 exit $fail
