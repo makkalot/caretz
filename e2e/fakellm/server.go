@@ -22,6 +22,7 @@ const Model = "fake-model"
 // Turn is one scripted model reply.
 type Turn struct {
 	Text      string
+	Reasoning string
 	ToolCalls []ToolCall
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
@@ -179,6 +180,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 func writeCompletion(w http.ResponseWriter, turn Turn) {
 	msg := map[string]any{"role": "assistant", "content": turn.Text}
+	if turn.Reasoning != "" {
+		msg["reasoning"] = turn.Reasoning
+	}
 	if len(turn.ToolCalls) > 0 {
 		calls := make([]map[string]any, len(turn.ToolCalls))
 		for i, c := range turn.ToolCalls {
@@ -222,6 +226,9 @@ func writeStream(w http.ResponseWriter, turn Turn, includeUsage bool) {
 	}
 
 	send(chunk(map[string]any{"role": "assistant"}, nil))
+	for _, part := range splitChunks(turn.Reasoning) {
+		send(chunk(map[string]any{"reasoning": part}, nil))
+	}
 	for _, part := range splitChunks(turn.Text) {
 		send(chunk(map[string]any{"content": part}, nil))
 	}

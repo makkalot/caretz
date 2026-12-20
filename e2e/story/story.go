@@ -61,6 +61,7 @@ type Story struct {
 
 	editorQuestions []string // questions caretz showed in the editor, for Then().EditorAsked
 	editorErrors    []string // errors caretz returned to the editor, for Then().EditorRefused
+	editorThought   string
 }
 
 type scriptedCall struct {
@@ -136,9 +137,10 @@ func (s *Story) Then() *Then {
 // part carries the sentence the .feature file shows for it, so tool names and
 // JSON arguments stay out of the user story.
 type Part struct {
-	text string
-	call *fakellm.ToolCall
-	hang bool
+	text      string
+	reasoning string
+	call      *fakellm.ToolCall
+	hang      bool
 
 	speaker string  // "the assistant" unless As names an agent
 	verb    string  // what the speaker does: "runs:", "reads \"x\""
@@ -152,6 +154,11 @@ func Replies(text string) Part {
 		return Part{text: text, verb: "replies:", doc: &text}
 	}
 	return Part{text: text, verb: fmt.Sprintf("replies %q", text)}
+}
+
+// Thinks scripts reasoning in vLLM's reasoning field.
+func Thinks(text string) Part {
+	return Part{reasoning: text, verb: fmt.Sprintf("thinks %q", text)}
 }
 
 // Summarizes is the summary the assistant writes when caretz compacts the
@@ -278,6 +285,7 @@ func (g *Given) Model(parts ...Part) *Given {
 		}
 		if p.call == nil {
 			turn.Text += p.text
+			turn.Reasoning += p.reasoning
 			continue
 		}
 		call := *p.call

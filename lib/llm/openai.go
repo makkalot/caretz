@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -784,13 +785,15 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		}
 		choice := chunk.Choices[0]
 		acc.addDelta(choice.Delta)
-		if choice.Delta.Content != "" || choice.Delta.ReasoningContent != "" || len(choice.Delta.ToolCalls) > 0 {
+		// Whitespace alone can be a meaningful reasoning delta.
+		reasoning := cmp.Or(choice.Delta.Reasoning, choice.Delta.ReasoningContent)
+		if choice.Delta.Content != "" || reasoning != "" || len(choice.Delta.ToolCalls) > 0 {
 			clock.tick()
 		}
-		if choice.Delta.ReasoningContent != "" {
-			reasoningBuf.WriteString(choice.Delta.ReasoningContent)
+		if reasoning != "" {
+			reasoningBuf.WriteString(reasoning)
 			if reasoningHandler != nil {
-				reasoningHandler(ReasoningUpdate{Delta: choice.Delta.ReasoningContent})
+				reasoningHandler(ReasoningUpdate{Delta: reasoning})
 			}
 		}
 		if choice.Delta.Content != "" {
@@ -818,10 +821,7 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		firstToken = time.Time{}
 	}
 
-	reasoningSummary := strings.TrimSpace(reasoningBuf.String())
-	if reasoningSummary == "" {
-		reasoningSummary = acc.messageReasoning
-	}
+	reasoningSummary := cmp.Or(strings.TrimSpace(reasoningBuf.String()), reasoningBuf.String())
 	if reasoningSummary != "" && reasoningHandler != nil {
 		reasoningHandler(ReasoningUpdate{Text: reasoningSummary, Done: true})
 	}
@@ -887,7 +887,7 @@ func (p *openAIProvider) chatNonStreaming(ctx context.Context, params chatComple
 	if onDelta != nil && choice.Message.Content != "" {
 		onDelta(choice.Message.Content)
 	}
-	reasoningSummary := strings.TrimSpace(choice.Message.ReasoningContent)
+	reasoningSummary := cmp.Or(strings.TrimSpace(choice.Message.Reasoning), strings.TrimSpace(choice.Message.ReasoningContent))
 	if reasoningSummary != "" {
 		if reasoningHandler := ReasoningHandlerFromContext(ctx); reasoningHandler != nil {
 			reasoningHandler(ReasoningUpdate{Text: reasoningSummary, Done: true})
@@ -1075,12 +1075,13 @@ func reasoningContentFromRaw(raw string) string {
 		return ""
 	}
 	var payload struct {
+		Reasoning        string `json:"reasoning"`
 		ReasoningContent string `json:"reasoning_content"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return ""
 	}
-	return payload.ReasoningContent
+	return cmp.Or(payload.Reasoning, payload.ReasoningContent)
 }
 
 type openAIUsage struct {
@@ -1284,6 +1285,7 @@ type chatCompletionMessage struct {
 	Role             string         `json:"role"`
 	Content          string         `json:"content"`
 	ToolCalls        []chatToolCall `json:"tool_calls"`
+	Reasoning        string         `json:"reasoning"`
 	ReasoningContent string         `json:"reasoning_content"`
 }
 
@@ -1297,6 +1299,7 @@ type chatCompletionChunk struct {
 type chatCompletionDelta struct {
 	Role             string              `json:"role"`
 	Content          string              `json:"content"`
+	Reasoning        string              `json:"reasoning"`
 	ReasoningContent string              `json:"reasoning_content"`
 	ToolCalls        []chatToolCallDelta `json:"tool_calls"`
 }
@@ -1314,19 +1317,15 @@ type chatFunctionDelta struct {
 }
 
 type chatStreamAccumulator struct {
-	hasChoice        bool
-	content          strings.Builder
-	messageReasoning string
-	toolCalls        map[int]*chatToolCall
-	order            []int
+	hasChoice bool
+	content   strings.Builder
+	toolCalls map[int]*chatToolCall
+	order     []int
 }
 
 func (a *chatStreamAccumulator) addDelta(delta chatCompletionDelta) {
 	a.hasChoice = true
 	a.content.WriteString(delta.Content)
-	if delta.ReasoningContent != "" {
-		a.messageReasoning += delta.ReasoningContent
-	}
 	for _, tc := range delta.ToolCalls {
 		call, ok := a.toolCalls[tc.Index]
 		if !ok {
