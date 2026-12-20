@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/makkalot/caretz/internal/loopguard"
 	"github.com/makkalot/caretz/lib/llm"
 )
 
@@ -98,6 +99,77 @@ func replayField(step int) string {
 		return "reasoning"
 	}
 	return "reasoning_content"
+}
+
+func TestResponsesReplayThroughLoopGuardAndResume(t *testing.T) {
+	for _, mode := range []string{llm.ReplayCurrentTurn, llm.ReplayAll} {
+		t.Run(mode, func(t *testing.T) {
+			const toolSteps = 4
+			const secret = "opaque-responses-reasoning"
+			var steps, judgeCalls int
+			var sawNote bool
+			transport := replayTestTransport(func(req *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					return nil, err
+				}
+				var output []any
+				text := "done"
+				if strings.Contains(string(body), "Trigger: repeat:") {
+					judgeCalls++
+					if strings.Contains(string(body), secret) {
+						t.Error("judge received replay metadata")
+					}
+					text = stuckVerdict
+				} else {
+					want := min(steps, toolSteps)
+					if steps > toolSteps && mode == llm.ReplayCurrentTurn {
+						want = 0
+					}
+					if got := strings.Count(string(body), secret); got != want {
+						t.Errorf("step %d replayed %d items, want %d", steps, got, want)
+					}
+					sawNote = sawNote || strings.Contains(string(body), "[loop guard]")
+					if steps < toolSteps {
+						output = append(output,
+							map[string]any{"type": "reasoning", "id": fmt.Sprintf("rs_%d", steps), "summary": []any{}, "encrypted_content": secret},
+							map[string]any{"type": "function_call", "call_id": fmt.Sprintf("call-%d", steps), "name": "Bash", "arguments": `{"command":"echo example"}`},
+						)
+						text = ""
+					}
+					steps++
+				}
+				if text != "" {
+					output = append(output, map[string]any{"type": "message", "content": []map[string]string{{"type": "output_text", "text": text}}})
+				}
+				data, err := json.Marshal(map[string]any{"status": "completed", "output": output})
+				if err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(string(data))), Request: req}, nil
+			})
+			root := filepath.Join(t.TempDir(), "sessions")
+			for _, prompts := range [][]string{{"fix the tests", "check the result"}, {"verify the fix"}} {
+				p := llm.NewOpenAIProviderWithOptions("", "https://model.test/v1", "model", llm.OpenAIProviderOptions{
+					Protocol: llm.ProtocolResponses, ReasoningReplay: llm.ReasoningReplayOptions{Mode: mode}, HTTPClient: &http.Client{Transport: transport},
+				})
+				session := newLoopGuardSession(t, root, p, []string{"undefined: Foo"})
+				session.SetLoopGuard(loopguard.Config{Mode: loopguard.ModeActive})
+				for _, prompt := range prompts {
+					if _, err := session.Call(t.Context(), prompt); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := session.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if steps != toolSteps+3 || judgeCalls != 1 || !sawNote {
+				t.Fatalf("got %d agent steps, %d judge calls, note present %v", steps, judgeCalls, sawNote)
+			}
+		})
+	}
 }
 
 func TestReasoningReplayCompactsLongToolChain(t *testing.T) {

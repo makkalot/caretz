@@ -113,6 +113,39 @@ func TestSessionsReplayReasoningAcrossResume(t *testing.T) {
 		})
 }
 
+func TestSessionsReplayResponsesReasoningForTheCurrentTurn(t *testing.T) {
+	s := sessions.Scenario(t, "the assistant uses encrypted thinking during a tool loop and starts fresh on resume")
+	replayResponsesReasoning(s, "current-turn", "")
+}
+
+func TestSessionsReplayResponsesReasoningAcrossResume(t *testing.T) {
+	s := sessions.Scenario(t, "the assistant can keep encrypted thinking across tool use and session resume")
+	replayResponsesReasoning(s, "all", "encrypted-notes")
+}
+
+func replayResponsesReasoning(s *story.Story, mode, resumed string) {
+	s.Given().
+		File("notes.txt", "Use the integration tag.").
+		Config(fmt.Sprintf(`{
+  "provider": {
+    "mock": {
+      "options": {"baseURL": "$MODEL_ENDPOINT"},
+      "models": {"test": {"protocol": "responses", "reasoningReplay": %q}}
+    }
+  }
+}`, mode)).
+		Model(story.Thinks("encrypted-notes"), story.Reads("notes.txt")).
+		Model(story.Replies("Use the integration tag")).
+		Model(story.Replies("I'll check the integration tests"))
+	s.When().
+		Ask("find the test tag", "--model", "mock/test").
+		Continue("check the tests", "--model", "mock/test")
+	s.Then().Succeeds().
+		Saw(story.Contains("Use the integration tag.")).
+		Request(2).EncryptedReasoning(story.Equals("encrypted-notes")).
+		LastRequest().EncryptedReasoning(story.Equals(resumed))
+}
+
 func TestSessionsRejectInvalidReasoningReplay(t *testing.T) {
 	s := sessions.Scenario(t, "caretz reports an invalid reasoning replay setting before asking the assistant")
 	s.Given().Config(`{

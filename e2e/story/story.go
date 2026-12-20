@@ -973,6 +973,19 @@ func (r *RequestThen) Reasoning(m Matcher) *RequestThen {
 	return r
 }
 
+// EncryptedReasoning checks the Responses API reasoning sent back to the assistant.
+func (r *RequestThen) EncryptedReasoning(m Matcher) *RequestThen {
+	r.s.t.Helper()
+	var reasoning strings.Builder
+	for _, item := range r.request().Input {
+		if item.Type == "reasoning" {
+			reasoning.WriteString(item.EncryptedContent)
+		}
+	}
+	r.assert("the assistant's encrypted thinking in "+r.name(), reasoning.String(), m)
+	return r
+}
+
 // ToolResult checks the result caretz sent back for callID (set with Part.ID).
 func (r *RequestThen) ToolResult(callID string, m Matcher) *RequestThen {
 	r.s.t.Helper()

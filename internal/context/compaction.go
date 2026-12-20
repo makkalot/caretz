@@ -106,7 +106,7 @@ func estimateToolsOverhead(tools []llm.ToolDefinition) int {
 }
 
 func estimateMessageTokens(msg llm.Message) int {
-	reasoningTokens := msg.Reasoning.Tokens()
+	reasoningTokens := msg.ReasoningTokens()
 	data, err := json.Marshal(toRequestMessage(msg))
 	if err != nil {
 		return tokenEstimateMessageOverhead + estimateStringTokens(extractMessageText(msg)) + reasoningTokens
@@ -1329,10 +1329,12 @@ func (cm *CompactionManager) findConversationCut(candidates, history []llm.Messa
 			continue
 		}
 		projected[i].Reasoning = msg.Reasoning
+		projected[i].ResponsesReasoning = msg.ResponsesReasoning
 		i--
 	}
 	for ; i >= 0; i-- {
 		projected[i].Reasoning = nil
+		projected[i].ResponsesReasoning = nil
 	}
 	return cm.findCuttingPointForReplay(projected)
 }

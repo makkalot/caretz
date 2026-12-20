@@ -25,9 +25,10 @@ for the next request and response, then summarizes older complete turns when
 space becomes tight.
 
 - [Replayed reasoning](../config/model-presets.md#keep-thinking-across-tool-calls)
-  counts toward the context window and the recent-history budget. Compaction
-  summarizes the conversation and tool activity. Thinking from replaced
-  messages stays in the session log.
+  counts toward the context window and the recent-history budget. For encrypted
+  Responses API items, Caretz uses the response's reported reasoning tokens.
+  Compaction summarizes the conversation and tool activity. Thinking from
+  replaced messages stays in the session log.
 - A later compaction carries the previous summary forward, together with the
   active request, current task state, and newer conversation.
 - During long tool chains, Caretz can summarize completed tool-call boundaries

@@ -2018,6 +2018,7 @@ func cloneMessages(messages []llm.Message) []llm.Message {
 	for i, msg := range messages {
 		out[i] = msg
 		out[i].ToolCalls = append([]llm.ToolCall{}, msg.ToolCalls...)
+		out[i].ResponsesReasoning = msg.ResponsesReasoning.Clone()
 		if msg.Reasoning != nil {
 			reasoning := *msg.Reasoning
 			if reasoning.Text != nil {

@@ -98,11 +98,14 @@ func (p *openAIProvider) receivedReasoning(resp *http.Response, reasoning, conte
 	if reasoning == nil && content == nil {
 		return nil
 	}
-	source := p.reasoningSource
+	return &ChatReasoning{Source: p.responseSource(resp), Model: p.model, Text: reasoning, Content: content}
+}
+
+func (p *openAIProvider) responseSource(resp *http.Response) string {
 	if resp.Request != nil {
-		source = endpointIdentity(resp.Request.URL.String())
+		return endpointIdentity(resp.Request.URL.String())
 	}
-	return &ChatReasoning{Source: source, Model: p.model, Text: reasoning, Content: content}
+	return p.reasoningSource
 }
 
 // ReplayMessages is the view of history used for both requests and estimates.
@@ -113,7 +116,7 @@ func ReplayMessages(provider Provider, messages []Message) []Message {
 
 func (p *openAIProvider) replayMessages(messages []Message) []Message {
 	var mode string
-	if p != nil && p.protocol != ProtocolResponses {
+	if p != nil {
 		mode = p.reasoningReplay.Mode
 	}
 	start := len(messages)
@@ -132,29 +135,36 @@ func (p *openAIProvider) replayMessages(messages []Message) []Message {
 
 	result := messages
 	copied := false
-	setReasoning := func(i int, reasoning *ChatReasoning) {
+	edit := func(i int) *Message {
 		if !copied {
 			result = slices.Clone(messages)
 			copied = true
 		}
-		result[i].Reasoning = reasoning
+		return &result[i]
+	}
+	drop := func(i int) {
+		msg := edit(i)
+		msg.Reasoning = nil
+		msg.ResponsesReasoning = nil
 	}
 	var retained []int
 	total := 0
 	for i, msg := range messages {
 		eligible := i >= start && msg.Role == RoleAssistant
-		r := msg.Reasoning
-		if eligible && msg.Synthetic && mode == ReplayAll && IsDeepSeek(p.model) && r == nil {
-			setReasoning(i, &ChatReasoning{Content: stringPointer("")})
+		if r := msg.Reasoning; r != nil && (!eligible || p.supportsResponsesAPI() || r.Source != p.reasoningSource || r.Model != p.model) {
+			edit(i).Reasoning = nil
 		}
-		if r == nil {
+		if r := msg.ResponsesReasoning; r != nil && (!eligible || !p.supportsResponsesAPI() || r.Source != p.reasoningSource || r.Model != p.model) {
+			edit(i).ResponsesReasoning = nil
+		}
+		if !eligible {
 			continue
 		}
-		if !eligible || r.Source != p.reasoningSource || r.Model != p.model {
-			setReasoning(i, nil)
-			continue
+		if msg.Synthetic && !p.supportsResponsesAPI() && mode == ReplayAll && IsDeepSeek(p.model) && msg.Reasoning == nil {
+			edit(i).Reasoning = &ChatReasoning{Content: stringPointer("")}
 		}
-		if cost := r.Tokens(); p.reasoningReplay.Budget > 0 && cost > 0 {
+		msg = result[i]
+		if cost := msg.ReasoningTokens(); p.reasoningReplay.Budget > 0 && (cost > 0 || msg.ResponsesReasoning != nil) {
 			retained = append(retained, i)
 			total += cost
 			// Walk history in request order to reconstruct budget drops on resume.
@@ -162,8 +172,8 @@ func (p *openAIProvider) replayMessages(messages []Message) []Message {
 				for len(retained) > 1 && total > p.reasoningReplay.Budget/2 {
 					oldest := retained[0]
 					retained = retained[1:]
-					total -= messages[oldest].Reasoning.Tokens()
-					setReasoning(oldest, nil)
+					total -= result[oldest].ReasoningTokens()
+					drop(oldest)
 				}
 			}
 		}

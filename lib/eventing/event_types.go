@@ -843,6 +843,7 @@ func NewLLMAgentSummaryResponse(originatorID string, parentOriginatorID string, 
 
 func NewLLMAgentSummaryResponseWithMetadata(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, msg llm.Message, usage llm.Usage, cumulativeTotal int64, compactionScope string, activeUserVersion, coversThroughVersion uint64) *types.Event {
 	msg.Reasoning = nil
+	msg.ResponsesReasoning = nil
 	llmAgentResponse := LLMAgentResponse{
 		ParentOriginatorID:      parentOriginatorID,
 		ParentOriginatorVersion: parentOriginatorVersion,

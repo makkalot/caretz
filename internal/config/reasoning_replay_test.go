@@ -25,7 +25,8 @@ func TestLoadReasoningReplay(t *testing.T) {
 		{"DeepSeek current turn", "DeepSeek-v4", `"reasoningReplay":"current-turn","reasoningBudget":8`, ""},
 		{"DeepSeek default without budget", "DeepSeek-v4", `"protocol":"chat-completions"`, ""},
 		{"non-DeepSeek default", "qwen", `"protocol":"chat-completions"`, ""},
-		{"Responses settings", "qwen", `"protocol":"responses","reasoningReplay":"all","reasoningBudget":42`, ""},
+		{"Responses settings", "qwen", `"protocol":"responses","reasoningReplay":"all","reasoningBudget":42,"params":{"store":true}`, ""},
+		{"Chat Completions store", "qwen", `"protocol":"chat-completions","params":{"store":true}`, "params.store is not allowed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
@@ -58,6 +59,9 @@ func TestLoadReasoningReplay(t *testing.T) {
 			}
 			if tt.name == "non-DeepSeek default" && resolved.ReasoningReplay.Mode != llm.ReplayCurrentTurn {
 				t.Fatalf("default = %q, want current-turn", resolved.ReasoningReplay.Mode)
+			}
+			if tt.name == "Responses settings" && string(resolved.Params["store"]) != "true" {
+				t.Fatalf("store = %s, want true", resolved.Params["store"])
 			}
 		})
 	}

@@ -57,7 +57,7 @@ with `-v` to see which params a session sends.
 
 ## Keep Thinking Across Tool Calls
 
-`reasoningReplay` controls how much thinking a Chat Completions model receives
+`reasoningReplay` controls how much thinking a model receives
 back at the same endpoint and model ID. Choose a value for each preset.
 
 - `current-turn` keeps thinking across tools until your next message. This
@@ -67,8 +67,15 @@ back at the same endpoint and model ID. Choose a value for each preset.
 - `off` disables replay. Use it if your server rejects reasoning in requests
   or you want to free context space for more conversation.
 
-Responses API models currently run with replay off. Subagents, bots, goal
-roles, and scheduled runs use the settings of their selected models.
+Replay works with Chat Completions and the Responses API. On the Responses
+API, Caretz adds `reasoning.encrypted_content` to `include` when replay is on,
+keeps any other requested entries, and sends `store: false` by default. To
+override storage, set `"params": { "store": true }` on the model. With replay
+off, Caretz sends `include` and `store` as configured. Sign in with ChatGPT
+defaults to `store: false` in either mode.
+
+Subagents, bots, goal roles, and scheduled runs use the settings of their
+selected models.
 
 Set `reasoningBudget` to a positive token count to cap replay. When thinking
 exceeds the cap, Caretz drops the oldest reasoning until at most half the
@@ -85,9 +92,10 @@ on the model. Other template parameters are preserved.
 ## Rules
 
 - `params` can't set fields caretz builds itself: `model`, `messages`,
-  `input`, `instructions`, `tools`, `stream`, `stream_options`, `store`, and
+  `input`, `instructions`, `tools`, `stream`, `stream_options`, and
   `prompt_cache_key`. Use `reasoning` for `reasoning` and `reasoning_effort`.
-  Config loading fails if `params` contains any of them.
+  Config loading fails if `params` contains any of them. The `store` setting
+  in `params` is available for Responses models.
 - Params belong to the preset. A raw `--model qwen` or `OPENAI_API_MODEL`
   sends none.
 - Keep an entry keyed by the plain model ID (`qwen` above) when other config

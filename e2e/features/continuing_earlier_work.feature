@@ -86,6 +86,62 @@ Feature: Continuing earlier work
     And the assistant's prior thinking in the last request is ""
     And the local Qwen model receives preserve_thinking
 
+  # Test: TestSessionsReplayResponsesReasoningForTheCurrentTurn (e2e/sessions_test.go)
+  Scenario: the assistant uses encrypted thinking during a tool loop and starts fresh on resume
+    Given a file "notes.txt" containing:
+      """
+      Use the integration tag.
+      """
+    And my caretz config is:
+      """
+      {
+        "provider": {
+          "mock": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"test": {"protocol": "responses", "reasoningReplay": "current-turn"}}
+          }
+        }
+      }
+      """
+    And the assistant thinks "encrypted-notes"
+    And in the same reply the assistant reads "notes.txt"
+    And the assistant replies "Use the integration tag"
+    And the assistant replies "I'll check the integration tests"
+    When I ask caretz "find the test tag" with --model mock/test
+    And I continue that session with "check the tests" with --model mock/test
+    Then caretz finishes successfully
+    And what the assistant saw from reading "notes.txt" contains "Use the integration tag."
+    And the assistant's encrypted thinking in request 2 is "encrypted-notes"
+    And the assistant's encrypted thinking in the last request is ""
+
+  # Test: TestSessionsReplayResponsesReasoningAcrossResume (e2e/sessions_test.go)
+  Scenario: the assistant can keep encrypted thinking across tool use and session resume
+    Given a file "notes.txt" containing:
+      """
+      Use the integration tag.
+      """
+    And my caretz config is:
+      """
+      {
+        "provider": {
+          "mock": {
+            "options": {"baseURL": "$MODEL_ENDPOINT"},
+            "models": {"test": {"protocol": "responses", "reasoningReplay": "all"}}
+          }
+        }
+      }
+      """
+    And the assistant thinks "encrypted-notes"
+    And in the same reply the assistant reads "notes.txt"
+    And the assistant replies "Use the integration tag"
+    And the assistant replies "I'll check the integration tests"
+    When I ask caretz "find the test tag" with --model mock/test
+    And I continue that session with "check the tests" with --model mock/test
+    Then caretz finishes successfully
+    And what the assistant saw from reading "notes.txt" contains "Use the integration tag."
+    And the assistant's encrypted thinking in request 2 is "encrypted-notes"
+    And the assistant's encrypted thinking in the last request is "encrypted-notes"
+
   # Test: TestSessionsRejectInvalidReasoningReplay (e2e/sessions_test.go)
   Scenario: caretz reports an invalid reasoning replay setting before asking the assistant
     Given my caretz config is:

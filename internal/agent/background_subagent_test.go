@@ -316,16 +316,20 @@ func TestBackgroundSubagentActivityIsInTheLogNotTheChat(t *testing.T) {
 	var calls int
 	privateThinking := "Only the child model can replay this."
 	reasoning := &llm.ChatReasoning{Model: "child", Text: &privateThinking}
+	responsesReasoning := &llm.ResponsesReasoning{Model: "child", ReportedTokens: 4, Items: []llm.ResponsesReplayItem{
+		{Reasoning: json.RawMessage(`{"type":"reasoning","encrypted_content":"child-only"}`)},
+	}}
 	child := &backgroundChildProvider{}
 	child.chat = func(context.Context) (llm.Response, error) {
 		calls++
 		if calls == 1 {
-			return llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Reasoning: reasoning, ToolCalls: []llm.ToolCall{
+			return llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Reasoning: reasoning, ResponsesReasoning: responsesReasoning, ToolCalls: []llm.ToolCall{
 				{ID: "ls-1", Name: "Ls", Arguments: `{"path":"."}`},
 			}}}, nil
 		}
 		reply := asyncTestResponse("found 3 callers")
 		reply.Message.Reasoning = reasoning
+		reply.Message.ResponsesReasoning = responsesReasoning
 		return reply, nil
 	}
 	parent := &asyncSubagentProvider{chat: func(context.Context, []llm.Message) (llm.Response, error) { return asyncTestResponse("ok"), nil }}
@@ -368,7 +372,7 @@ func TestBackgroundSubagentActivityIsInTheLogNotTheChat(t *testing.T) {
 		t.Fatalf("by child ID: entries = %+v, err = %v", all.Entries, err)
 	}
 	for _, entry := range all.Entries {
-		if entry.Message.Reasoning != nil {
+		if entry.Message.Reasoning != nil || entry.Message.ResponsesReasoning != nil {
 			t.Fatal("child reasoning appeared in the parent's subagent log")
 		}
 	}

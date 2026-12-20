@@ -1373,7 +1373,8 @@ func validate(cfg Config) error {
 			if err := validateReasoningReplay(providerKey, modelKey, model); err != nil {
 				return err
 			}
-			if protocol := strings.TrimSpace(model.Protocol); protocol != "" && protocol != "chat-completions" && protocol != "responses" {
+			protocol := strings.TrimSpace(model.Protocol)
+			if protocol != "" && protocol != "chat-completions" && protocol != "responses" {
 				return fmt.Errorf("config provider %q model %q protocol must be one of chat-completions or responses", providerKey, modelKey)
 			}
 			if err := validatePositive(model.Limit.Context, "context", providerKey, modelKey); err != nil {
@@ -1393,7 +1394,8 @@ func validate(cfg Config) error {
 					return fmt.Errorf("config provider %q model %q reasoningValues must not contain empty values", providerKey, modelKey)
 				}
 			}
-			if err := validateModelParams(model.Params, providerKey, modelKey); err != nil {
+			responses := protocol == llm.ProtocolResponses || provider.Auth == AuthChatGPT
+			if err := validateModelParams(model.Params, providerKey, modelKey, responses); err != nil {
 				return err
 			}
 		}
@@ -1426,7 +1428,7 @@ func validateReasoningReplay(providerKey, modelKey string, model Model) error {
 
 // validateModelParams rejects params caretz builds itself. Reasoning effort
 // has its own "reasoning" setting so --reasoning and /models still override it.
-func validateModelParams(params map[string]json.RawMessage, providerKey, modelKey string) error {
+func validateModelParams(params map[string]json.RawMessage, providerKey, modelKey string, responses bool) error {
 	keys := make([]string, 0, len(params))
 	for key := range params {
 		keys = append(keys, key)
@@ -1438,7 +1440,7 @@ func validateModelParams(params map[string]json.RawMessage, providerKey, modelKe
 			return fmt.Errorf("config provider %q model %q params must not contain an empty key", providerKey, modelKey)
 		case key == "reasoning" || key == "reasoning_effort":
 			return fmt.Errorf("config provider %q model %q params.%s is not allowed; set the model's \"reasoning\" field instead", providerKey, modelKey, key)
-		case llm.IsReservedRequestParam(key):
+		case llm.IsReservedRequestParam(key) && !(responses && key == "store"):
 			return fmt.Errorf("config provider %q model %q params.%s is not allowed; caretz sets it for every request", providerKey, modelKey, key)
 		}
 	}
