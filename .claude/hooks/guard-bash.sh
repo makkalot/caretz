@@ -24,10 +24,22 @@ if grep -Eq '(^|[;&|({[:space:]])perl[[:space:]]+([^|;&]*[[:space:]])?-[a-zA-Z]*
   deny "in-place perl. $edit_rule"
 fi
 
-# heredoc redirected into a file: cat > f <<EOF, cat <<EOF > f, tee f <<EOF
+# heredoc redirected into a file: cat > f <<EOF, cat <<EOF > f, tee f <<EOF.
+# Heredoc bodies are dropped before looking for the redirect, so text inside
+# one (a commit message mentioning "pr-<n>.html") can't trip the rule; a
+# heredoc that only feeds a command, like git commit -F - <<EOF, is allowed.
 no_null=$(sed -E 's#[0-9]*>>?[[:space:]]*/dev/null##g; s#[0-9]*>&[0-9]##g' <<<"$cmd")
-if grep -Eq '<<-?[[:space:]]*["'"'"']?[A-Za-z_]+' <<<"$no_null" &&
-   grep -Eq '(^|[^0-9<])>>?[[:space:]]*[^[:space:]&]|(^|[;&|[:space:]])tee[[:space:]]' <<<"$no_null"; then
+outside=$(awk '
+  delim != "" { line = $0; if (strip) sub(/^\t+/, "", line); if (line == delim) delim = ""; next }
+  { print }
+  match($0, /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*/) {
+    word = substr($0, RSTART + 2, RLENGTH - 2)
+    strip = (substr(word, 1, 1) == "-")
+    gsub(/^-|[ \t"\047]/, "", word)
+    delim = word
+  }' <<<"$no_null")
+if grep -Eq '<<-?[[:space:]]*["'"'"']?[A-Za-z_]+' <<<"$outside" &&
+   grep -Eq '(^|[^0-9<])>>?[[:space:]]*[^[:space:]&]|(^|[;&|[:space:]])tee[[:space:]]' <<<"$outside"; then
   deny "heredoc written to a file. $edit_rule"
 fi
 
