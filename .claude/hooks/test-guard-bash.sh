@@ -35,6 +35,17 @@ check deny "sed -i with a quoted script" 'sed -i "s/a/b/" f'
 check deny "apostrophe in a heredoc body opens no string" "{ cat <<EOF${nl}don't${nl}EOF${nl}} > notes.txt"
 check allow "<< inside quotes is no heredoc" "echo \"a <<EOF b\"${nl}grep x f > /dev/null"
 
+# Quoted text that a shell runs is code again.
+check deny "bash -c with sed -i" 'bash -c "sed -i s/a/b/ f"'
+check deny "sh -c with a heredoc to a file" "sh -c 'cat > f <<EOF${nl}x${nl}EOF'"
+check deny "eval with perl -pi" "eval \"perl -pi -e 's/a/b/' f\""
+check deny "heredoc fed to bash" "bash <<'EOF'${nl}sed -i s/a/b/ f${nl}EOF"
+check deny "string piped into zsh" "echo 'sed -i s/a/b/ f' | zsh"
+check deny "nested bash -c" "bash -c \"sh -c 'sed -i s/a/b/ f'\""
+check allow "bash -c with harmless code" 'bash -c "go test ./... > /dev/null"'
+check allow "running a script with bash" "bash .claude/hooks/test-guard-bash.sh"
+check allow "heredoc to a non-shell command" "cat <<'EOF' | grep x${nl}sed -i s/a/b/ f${nl}EOF"
+
 # The other rules.
 check deny "sed -i" "sed -i 's/a/b/' f"
 check deny "perl -pi" "perl -pi -e 's/a/b/' f"
