@@ -111,13 +111,12 @@ func NewAgentLoop(params AgentLoopParams) *AgentLoop {
 }
 
 func setReasoningReplay(manager ctxstore.Manager, provider func() llm.Provider) {
-	if manager, ok := manager.(interface {
-		SetReasoningReplay(func([]llm.Message) []llm.Message)
-	}); ok {
-		manager.SetReasoningReplay(func(messages []llm.Message) []llm.Message {
-			return llm.ReplayMessages(provider(), messages)
-		})
+	if manager == nil {
+		return
 	}
+	manager.SetReasoningReplay(func(messages []llm.Message) []llm.Message {
+		return llm.ReplayMessages(provider(), messages)
+	})
 }
 
 func (l *AgentLoop) Run(ctx context.Context, turn AgentTurn) (*llm.Response, error) {

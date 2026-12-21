@@ -46,6 +46,65 @@ func TestReasoningReplayScope(t *testing.T) {
 	}
 }
 
+func TestReasoningReplayCurrentTurnContinuesAfterInterrupt(t *testing.T) {
+	p := NewOpenAIProvider("", "https://model.test/v1", "source").(*openAIProvider)
+	interrupted := Message{Role: RoleAssistant, Synthetic: true, Interrupted: true}
+	finished := Message{Role: RoleAssistant, Content: "done"}
+	for _, tt := range []struct {
+		name string
+		end  Message
+		want []string
+	}{
+		{"after an interrupt the next message continues the turn", interrupted, []string{"old", "stopped"}},
+		{"after a finished reply the next message starts a turn", finished, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			history := []Message{
+				{Role: RoleUser}, replayTestMessage(p, "old"), {Role: RoleTool},
+				replayTestMessage(p, "stopped"), {Role: RoleTool}, tt.end,
+				{Role: RoleUser, Content: "continue"},
+			}
+			if got := replayedText(ReplayMessages(p, history)); !slices.Equal(got, tt.want) {
+				t.Fatalf("replayed reasoning = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+type plainProvider struct{ Provider }
+
+type replayingProvider struct{ Provider }
+
+func (p replayingProvider) ReplayMessages(messages []Message) []Message {
+	return ReplayMessages(p.Provider, messages)
+}
+
+// A wrapped provider replays when it forwards ReplayMessages, and replays
+// nothing when it doesn't, instead of depending on the concrete type.
+func TestReplayMessagesUsesReasoningReplayProvider(t *testing.T) {
+	inner := NewOpenAIProviderWithOptions("", "https://model.test/v1", "model", OpenAIProviderOptions{
+		ReasoningReplay: ReasoningReplayOptions{Mode: ReplayAll},
+	})
+	source := inner.(*openAIProvider)
+	history := []Message{{Role: RoleUser}, replayTestMessage(source, "kept")}
+	for _, tt := range []struct {
+		name     string
+		provider Provider
+		want     []string
+	}{
+		{"concrete", inner, []string{"kept"}},
+		{"forwarding wrapper", replayingProvider{inner}, []string{"kept"}},
+		{"wrapper without ReplayMessages", plainProvider{inner}, nil},
+		{"nil", nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := replayedText(ReplayMessages(tt.provider, history)); !slices.Equal(got, tt.want) {
+				t.Fatalf("replayed = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func replayedText(messages []Message) []string {
 	var out []string
 	for _, msg := range messages {

@@ -79,6 +79,23 @@ func TestSessionsReplayReasoningForTheCurrentTurn(t *testing.T) {
 		LastRequest().Reasoning(story.Equals(""))
 }
 
+func TestSessionsReplayReasoningAfterIStopAndContinue(t *testing.T) {
+	s := sessions.Scenario(t, "the assistant keeps its thinking when I stop it and type continue")
+	s.Describe("Typing a message after stopping a turn carries on that turn, so the assistant's thinking from before the stop is sent back with it.")
+	s.Given().
+		File("notes.txt", "Use the integration tag").
+		Model(story.Thinks("Check the project notes."), story.Reads("notes.txt")).
+		Model(story.StillWorking()).
+		Model(story.Replies("The tag is integration"))
+	s.When().
+		AskAndKill("find the test tag").
+		Repair().
+		Continue("continue")
+	s.Then().Succeeds().
+		Stdout(story.Contains("The tag is integration")).
+		LastRequest().Reasoning(story.Equals("Check the project notes."))
+}
+
 func TestSessionsReplayReasoningAcrossResume(t *testing.T) {
 	s := sessions.Scenario(t, "the assistant can keep thinking across a resume on the same model")
 	s.Given().

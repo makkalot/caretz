@@ -997,30 +997,47 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
 			systemPrompt = a.systemPrompt
 			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(loopGuard.request(messages), toolDefs) {
-				result, err := a.compactContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "mid-loop", newMessage.Content)
-				if err != nil {
-					return nil, err
-				}
-				if result != nil && result.Compacted {
+				compactTurn := func() (bool, error) {
+					activeResult, err := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-mid-loop", newMessage.Content)
+					if err != nil || activeResult == nil || !activeResult.Compacted {
+						return false, err
+					}
 					messages = a.activeMessages()
 					a.setActiveMessages(messages)
-					a.logger.Debug("Iteration %d: compacted context before LLM request: before=%d after=%d",
-						iteration, result.BeforeTokens, result.AfterTokens)
-				} else {
+					a.logger.Debug("Iteration %d: active tool-chain compacted context before LLM request: before=%d after=%d",
+						iteration, activeResult.BeforeTokens, activeResult.AfterTokens)
+					return true, nil
+				}
+				// Folding in older turns alone would buy only a few steps when the
+				// current turn is long. One summary of the turn's older steps also
+				// folds in the earlier turns and the previous summary.
+				compacted := false
+				if turnTokens, long := a.currentTurnOutgrowsKeepRecent(messages); long {
+					a.logger.Info("Iteration %d: compacting the current turn's tool calls: current_turn=%d keep_recent=%d",
+						iteration, turnTokens, a.contextManager.KeepRecentTokens())
+					var err error
+					if compacted, err = compactTurn(); err != nil {
+						return nil, err
+					}
+				}
+				if !compacted {
+					result, err := a.compactContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "mid-loop", newMessage.Content)
+					if err != nil {
+						return nil, err
+					}
+					if result != nil && result.Compacted {
+						messages = a.activeMessages()
+						a.setActiveMessages(messages)
+						a.logger.Debug("Iteration %d: compacted context before LLM request: before=%d after=%d",
+							iteration, result.BeforeTokens, result.AfterTokens)
+					}
 					estimatedTokens := a.contextManager.EstimateTokens(loopGuard.request(messages), toolDefs)
 					threshold := a.contextManager.ContextWindow() - a.contextManager.ReservedTokens()
 					if estimatedTokens > threshold {
-						a.logger.Info("Iteration %d: compaction skipped but request remains above threshold: calibrated=%d threshold=%d; no older complete turns are available to summarize",
+						a.logger.Info("Iteration %d: request remains above threshold after compacting older turns: calibrated=%d threshold=%d; compacting the current turn's tool calls",
 							iteration, estimatedTokens, threshold)
-						activeResult, err := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-mid-loop", newMessage.Content)
-						if err != nil {
+						if _, err := compactTurn(); err != nil {
 							return nil, err
-						}
-						if activeResult != nil && activeResult.Compacted {
-							messages = a.activeMessages()
-							a.setActiveMessages(messages)
-							a.logger.Debug("Iteration %d: active tool-chain compacted context before LLM request: before=%d after=%d",
-								iteration, activeResult.BeforeTokens, activeResult.AfterTokens)
 						}
 					}
 				}
@@ -1087,12 +1104,12 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 						return nil, compactErr
 					}
 					compacted := result != nil && result.Compacted
-					if !compacted {
+					if !compacted || a.contextManager.IsCompactionRequired(a.activeMessages(), toolDefs) {
 						activeResult, activeErr := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-context-size-retry", newMessage.Content)
 						if activeErr != nil {
 							return nil, activeErr
 						}
-						compacted = activeResult != nil && activeResult.Compacted
+						compacted = compacted || (activeResult != nil && activeResult.Compacted)
 					}
 					if compacted {
 						a.removeActiveMessage(newMessage)
@@ -1595,7 +1612,7 @@ func (a *AgentSession) finalizeInterruptedTurnWithNotes(originatorID, parentOrig
 	if _, err := a.contextSessionStore.AppendAgentResponse(responseEvent); err != nil {
 		return fmt.Errorf("append interrupted assistant response: %w", err)
 	}
-	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: message, Synthetic: true})
+	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: message, Synthetic: true, Interrupted: true})
 
 	auditEvent := eventing.NewAgentInterruptedLogMessage(originatorID, "", inReplyTo, recoveryID, reason, message, pendingIDs)
 	if err := a.eventSessionStore.Append(auditEvent); err != nil {

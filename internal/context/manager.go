@@ -13,6 +13,9 @@ type Manager interface {
 	IsCompactionRequired(messages []llm.Message, tools []llm.ToolDefinition) bool
 	EstimateTokens(messages []llm.Message, tools []llm.ToolDefinition) int
 	EstimateRawTokens(messages []llm.Message, tools []llm.ToolDefinition) int
+	// SetReasoningReplay sets how history is shown to the provider, so
+	// estimates count the reasoning it replays. nil means no replay.
+	SetReasoningReplay(replay func([]llm.Message) []llm.Message)
 	UpdateTokenCalibration(estimatedTokens int, actualPromptTokens int64)
 	TokenEstimateMultiplier() float64
 	SetLimits(contextWindow int, reservedTokens int, keepRecentTokens int, summaryTokens int)
@@ -48,6 +51,7 @@ func NewDisabledManager(contextStore *ContextSessionStore, contextWindow int, re
 		summaryTokenLimit = DefaultSummaryTokens(keepRecentTokens)
 	}
 	return &DisabledManager{
+		replay:                  noReasoningReplay,
 		contextStore:            contextStore,
 		contextWindow:           contextWindow,
 		reservedTokens:          reservedTokens,
@@ -82,16 +86,24 @@ func (dm *DisabledManager) EstimateTokens(messages []llm.Message, tools []llm.To
 }
 
 func (dm *DisabledManager) EstimateRawTokens(messages []llm.Message, tools []llm.ToolDefinition) int {
-	if dm.replay != nil {
-		messages = dm.replay(messages)
-	} else {
-		messages = llm.ReplayMessages(nil, messages)
-	}
-	return estimateTokens(messages, tools, dm.systemPromptTokens)
+	return estimateTokens(dm.replay(messages), tools, dm.systemPromptTokens)
 }
 
 func (dm *DisabledManager) SetReasoningReplay(replay func([]llm.Message) []llm.Message) {
-	dm.replay = replay
+	dm.replay = reasoningReplayOrNone(replay)
+}
+
+// noReasoningReplay is the history a provider sees when it replays no
+// reasoning.
+func noReasoningReplay(messages []llm.Message) []llm.Message {
+	return llm.ReplayMessages(nil, messages)
+}
+
+func reasoningReplayOrNone(replay func([]llm.Message) []llm.Message) func([]llm.Message) []llm.Message {
+	if replay == nil {
+		return noReasoningReplay
+	}
+	return replay
 }
 
 func (dm *DisabledManager) UpdateTokenCalibration(estimatedTokens int, actualPromptTokens int64) {

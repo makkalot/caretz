@@ -109,12 +109,18 @@ func (p *openAIProvider) responseSource(resp *http.Response) string {
 }
 
 // ReplayMessages is the view of history used for both requests and estimates.
+// A provider that doesn't implement ReasoningReplayProvider replays no
+// reasoning, so all of it is removed.
 func ReplayMessages(provider Provider, messages []Message) []Message {
-	p, _ := provider.(*openAIProvider)
-	return p.replayMessages(messages)
+	if p, ok := provider.(ReasoningReplayProvider); ok {
+		return p.ReplayMessages(messages)
+	}
+	// A nil provider has replay off and keeps no reasoning.
+	return (*openAIProvider)(nil).ReplayMessages(messages)
 }
 
-func (p *openAIProvider) replayMessages(messages []Message) []Message {
+// ReplayMessages implements ReasoningReplayProvider.
+func (p *openAIProvider) ReplayMessages(messages []Message) []Message {
 	var mode string
 	if p != nil {
 		mode = p.reasoningReplay.Mode
@@ -126,7 +132,9 @@ func (p *openAIProvider) replayMessages(messages []Message) []Message {
 	case ReplayCurrentTurn:
 		for start > 0 {
 			msg := messages[start-1]
-			if msg.Role == RoleUser && !msg.Synthetic {
+			// A message typed after an interrupted turn, such as "continue",
+			// carries on that turn and keeps its thinking.
+			if msg.Role == RoleUser && !msg.Synthetic && (start < 2 || !messages[start-2].Interrupted) {
 				break
 			}
 			start--

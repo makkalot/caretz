@@ -61,7 +61,8 @@ with `-v` to see which params a session sends.
 back at the same endpoint and model ID. Choose a value for each preset.
 
 - `current-turn` keeps thinking across tools until your next message. This
-  is the default for most models.
+  is the default for most models. A message you type after stopping a turn,
+  such as "continue", carries on that turn and keeps its thinking.
 - `all` keeps thinking across turns and session resumes while the messages
   are in context. This is the default for DeepSeek.
 - `off` disables replay. Use it if your server rejects reasoning in requests

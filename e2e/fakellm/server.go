@@ -27,6 +27,9 @@ type Turn struct {
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
 	Hang bool
+	// Summary answers only a request to summarize the conversation, and other
+	// requests skip it, so a script need not predict when caretz compacts.
+	Summary bool
 }
 
 // Hang scripts a reply that never comes.
@@ -151,8 +154,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fakellm: no scripted turn left", http.StatusBadRequest)
 		return
 	}
-	turn := s.turns[0]
-	s.turns = s.turns[1:]
+	next := s.nextTurn(req.IsSummaryRequest())
+	turn := s.turns[next]
+	s.turns = append(s.turns[:next:next], s.turns[next+1:]...)
 	s.mu.Unlock()
 
 	if turn.Hang {
@@ -371,6 +375,24 @@ func (r Request) LastMessage() Message {
 		return Message{}
 	}
 	return r.Messages[len(r.Messages)-1]
+}
+
+// IsSummaryRequest reports whether caretz is asking the model to summarize
+// the conversation, which is how it compacts the context.
+func (r Request) IsSummaryRequest() bool {
+	return strings.HasPrefix(r.LastUserMessage().Content, "<conversation>")
+}
+
+// nextTurn picks the first scripted turn of the requested kind: a Summary
+// turn for a summary request, any other turn otherwise. With none of that
+// kind left it falls back to the first turn. s.mu must be held.
+func (s *Server) nextTurn(summary bool) int {
+	for i, turn := range s.turns {
+		if turn.Summary == summary {
+			return i
+		}
+	}
+	return 0
 }
 
 // LastUserMessage returns the most recent user message.

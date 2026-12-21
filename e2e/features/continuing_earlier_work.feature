@@ -57,6 +57,24 @@ Feature: Continuing earlier work
     And the assistant's prior thinking in request 2 is "  Check the project notes.\n"
     And the assistant's prior thinking in the last request is ""
 
+  # Test: TestSessionsReplayReasoningAfterIStopAndContinue (e2e/sessions_test.go)
+  Scenario: the assistant keeps its thinking when I stop it and type continue
+    Typing a message after stopping a turn carries on that turn, so the assistant's thinking from before the stop is sent back with it.
+    Given a file "notes.txt" containing:
+      """
+      Use the integration tag
+      """
+    And the assistant thinks "Check the project notes."
+    And in the same reply the assistant reads "notes.txt"
+    And the assistant is still working when caretz is killed
+    And the assistant replies "The tag is integration"
+    When I ask caretz "find the test tag" and caretz is killed mid-run
+    And I repair that session
+    And I continue that session with "continue"
+    Then caretz finishes successfully
+    And caretz's answer contains "The tag is integration"
+    And the assistant's prior thinking in the last request is "Check the project notes."
+
   # Test: TestSessionsReplayReasoningAcrossResume (e2e/sessions_test.go)
   Scenario: the assistant can keep thinking across a resume on the same model
     Given my caretz config is:

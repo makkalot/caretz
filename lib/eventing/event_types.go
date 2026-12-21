@@ -1008,9 +1008,10 @@ func EventToLLMMessage(event *types.Event) (llm.Message, error) {
 			return llm.Message{}, fmt.Errorf("failed to unmarshal LLMAgentInterruptedResponse: %w", err)
 		}
 		return llm.Message{
-			Role:      llm.RoleAssistant,
-			Content:   payload.Message,
-			Synthetic: true,
+			Role:        llm.RoleAssistant,
+			Content:     payload.Message,
+			Synthetic:   true,
+			Interrupted: true,
 		}, nil
 	case LLMAgentSummaryResponseCreated:
 		var payload LLMAgentResponse

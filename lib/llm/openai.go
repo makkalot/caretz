@@ -686,7 +686,7 @@ func (p *openAIProvider) responseNewParams(systemPrompt string, messages []Messa
 
 func (p *openAIProvider) toResponsesInput(messages []Message) []responsesInputItem {
 	var input []responsesInputItem
-	for _, msg := range p.replayMessages(messages) {
+	for _, msg := range p.ReplayMessages(messages) {
 		switch msg.Role {
 		case RoleSystem:
 			role := "system"
@@ -1188,7 +1188,7 @@ func (p *openAIProvider) toOpenAIMessages(systemPrompt string, messages []Messag
 	if systemPrompt != "" {
 		result = append(result, chatMessage{Role: "system", Content: stringPointer(systemPrompt)})
 	}
-	for _, msg := range p.replayMessages(messages) {
+	for _, msg := range p.ReplayMessages(messages) {
 		wire := p.toOpenAIMessage(msg)
 		if msg.Reasoning != nil {
 			wire.Reasoning = msg.Reasoning.Text

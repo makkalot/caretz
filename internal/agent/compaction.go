@@ -128,6 +128,20 @@ func (a *AgentLoop) compactContext(ctx context.Context, originatorID, parentOrig
 	return result, nil
 }
 
+// currentTurnOutgrowsKeepRecent estimates the messages since the latest user
+// request and reports whether they exceed what compaction keeps verbatim.
+func (a *AgentLoop) currentTurnOutgrowsKeepRecent(messages []llm.Message) (int, bool) {
+	start := len(messages) - 1
+	for start > 0 && (messages[start].Role != llm.RoleUser || messages[start].Synthetic) {
+		start--
+	}
+	if start < 0 {
+		return 0, false
+	}
+	turnTokens := a.contextManager.EstimateTokens(messages[start:], nil) - a.contextManager.EstimateTokens(nil, nil)
+	return turnTokens, turnTokens > a.contextManager.KeepRecentTokens()
+}
+
 // Estimate the retained history as it will appear once a new user turn starts.
 func (a *AgentLoop) nextTurnHistory() []llm.Message {
 	messages := a.activeMessages()

@@ -126,3 +126,33 @@ func testReasoningReplayCompactionAndRestore(t *testing.T, protocol string) {
 		t.Fatalf("unexpected compacted context: %q", messagesContent(restored))
 	}
 }
+
+// Both managers start with no replay and go back to it when replay is unset,
+// so estimates never count reasoning the provider won't send.
+func TestManagersDefaultToNoReasoningReplay(t *testing.T) {
+	thinking := strings.Repeat("thinking ", 200)
+	messages := []llm.Message{
+		{Role: llm.RoleUser, Content: "hi"},
+		{Role: llm.RoleAssistant, Content: "ok", Reasoning: &llm.ChatReasoning{Content: &thinking}},
+	}
+	replayAll := func(m []llm.Message) []llm.Message { return m }
+	for name, manager := range map[string]Manager{
+		"compaction": NewCompactionManager(nil, 100000, 100, 200, ""),
+		"disabled":   NewDisabledManager(nil, 100000, 100, 200, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := estimateTokens(llm.ReplayMessages(nil, messages), nil, 0)
+			if got := manager.EstimateRawTokens(messages, nil); got != base {
+				t.Fatalf("default estimate = %d, want %d", got, base)
+			}
+			manager.SetReasoningReplay(replayAll)
+			if got := manager.EstimateRawTokens(messages, nil); got <= base {
+				t.Fatalf("replayed estimate = %d, want more than %d", got, base)
+			}
+			manager.SetReasoningReplay(nil)
+			if got := manager.EstimateRawTokens(messages, nil); got != base {
+				t.Fatalf("estimate after unset = %d, want %d", got, base)
+			}
+		})
+	}
+}

@@ -139,6 +139,7 @@ func (s *Story) Then() *Then {
 type Part struct {
 	text      string
 	reasoning string
+	summary   bool
 	call      *fakellm.ToolCall
 	hang      bool
 
@@ -162,10 +163,10 @@ func Thinks(text string) Part {
 }
 
 // Summarizes is the summary the assistant writes when caretz compacts the
-// conversation. Script it right after the reply to the prompt given to
-// When().ContinueAndCompact.
+// conversation. It answers only summary requests, and other requests skip
+// it, so script it where the compaction is expected to happen.
 func Summarizes(text string) Part {
-	return Part{text: text, verb: fmt.Sprintf("summarizes the conversation as %q", text)}
+	return Part{text: text, summary: true, verb: fmt.Sprintf("summarizes the conversation as %q", text)}
 }
 
 // As attributes a reply to a subagent, for scripting the turns a child agent
@@ -286,6 +287,7 @@ func (g *Given) Model(parts ...Part) *Given {
 		if p.call == nil {
 			turn.Text += p.text
 			turn.Reasoning += p.reasoning
+			turn.Summary = turn.Summary || p.summary
 			continue
 		}
 		call := *p.call
@@ -306,6 +308,16 @@ func (g *Given) File(rel, content string) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, fmt.Sprintf("a file %q containing:", rel), &content)
 	writeFile(g.s.t, filepath.Join(g.s.Env.Workspace, rel), content)
+	return g
+}
+
+// LargeFile creates a file relative to the project that repeats phrase count
+// times, for stories that need big tool results, such as filling the context
+// window. The .feature file names the phrase instead of printing the content.
+func (g *Given) LargeFile(rel, phrase string, count int) *Given {
+	g.s.t.Helper()
+	g.s.record(phaseGiven, fmt.Sprintf("a large file %q repeating %q %d times", rel, phrase, count), nil)
+	writeFile(g.s.t, filepath.Join(g.s.Env.Workspace, rel), strings.Repeat(phrase, count))
 	return g
 }
 
@@ -601,7 +613,7 @@ func (w *When) ContinueAndCompact(prompt string) *When {
 // assistant to summarize the conversation, which is how caretz compacts it.
 func (s *Story) askedForSummary(from int) bool {
 	for _, req := range s.LLM.Requests()[from:] {
-		if strings.HasPrefix(req.LastUserMessage().Content, "<conversation>") {
+		if req.IsSummaryRequest() {
 			return true
 		}
 	}
