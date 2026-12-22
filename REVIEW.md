@@ -144,9 +144,12 @@ config as untrusted input.
    and `internal/app`). Model-chosen commands run only through the sandbox
    runner or the approval flow (`RunApproved`).
 2. **File tools check paths.** Any new file read, write, delete, or list on a
-   path the model supplies goes through `IsPathSafe` / `IsPathSafeInRoots`
-   and resolves symlinks first. Raw `os.WriteFile`, `os.Remove`, or
-   `os.Open` on a model-supplied path is Important.
+   path the model supplies opens the location returned by the registry's
+   `readablePath` / `writablePath`, through `internal/safefile`. Checking a
+   path and then opening it by name, or a raw `os.WriteFile`, `os.Remove`, or
+   `os.Open` on a model-supplied path, is Important. So is a new exception in
+   `internal/codecheck/file_access_test.go` for code that opens a path chosen
+   by the model, repository content, or a sandboxed command.
 3. **Workspace config stays untrusted.** `.caretz/config.json` comes with the
    repo, so anyone can write it. A new config field that sends data off the
    machine, sets an endpoint or URL, runs a command, refers to a credential,
