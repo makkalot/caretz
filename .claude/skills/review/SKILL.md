@@ -10,7 +10,7 @@ Arguments (both optional): the categories to run (default: whatever the plan
 says) and a base ref (default: merge-base with `origin/main`).
 
 Don't fix anything during the review. Afterwards, offer to fix the
-Confirmed Important findings, and point to `/review-triage` for decisions.
+Confirmed Important findings together with the checks that prevent them, and point to `/review-triage` for decisions.
 
 Keep your own part small: the subagents do the reading and checking. Don't
 read the diff or the code yourself beyond what merging the reports needs.
@@ -79,6 +79,8 @@ Nits aren't verified. Keep at most 5 overall, best first.
 - If two reviewers report the same problem at the same place, keep it once,
   under the higher-severity category (Security > Sandbox > E2E > Design).
 - Keep `Root cause:` links, using the new ids.
+- Keep each `Prevent:` line. If several findings share one, say so once and
+  list their ids: one check that stops several bugs is worth doing first.
 - Every Confirmed or Plausible Pre-existing finding becomes a suggested
   issue.
 - Promote any "Outside this category" or "Noticed" line that nobody reported
@@ -103,6 +105,7 @@ Problem: <one line>
 Rule: Security 5
 Scenario: <inputs> → <wrong result>
 Fix: <smallest fix>
+Prevent: <covered | ast | other check | none> — <one line>
 Root cause: RN-SEC-2
 Check: test
   File: internal/tools/zz_review_f1_test.go
@@ -115,6 +118,7 @@ Status: open
 ### RN-SEC-2 [Pre-existing · Confirmed] internal/tools/web_http.go:88
 Problem: <one line>
 Suggested issue: <title> — <why it needs its own fix>
+Prevent: <covered | ast | other check | none> — <one line>
 Check: command
   Run: <command>
   Expect: <output>
@@ -152,6 +156,10 @@ Blocking: <N> · Needs a human look: <N> (<N> weak) · Pre-existing: <N> · Nits
 
 ## Suggested issues
 <id> <title> — <one line on why it needs its own fix>
+
+## Prevention
+<ids> <ast | other check> — <what it would flag, and where it goes>
+<ids> none — <why no check can see it>
 
 ## Nits
 ...

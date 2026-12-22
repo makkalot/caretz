@@ -69,6 +69,31 @@ When a finding is really a symptom of an older problem:
   asked of this PR is the smallest guard, not the full repair.
 - Don't ask a PR to fix a pre-existing problem it didn't touch.
 
+## Prevention
+
+A fix removes one bug. A check stops that kind of bug from coming back. After
+the fix, every Important and Pre-existing finding also says how the same
+mistake would be caught automatically in new code. Pick the first that fits:
+
+1. **Already covered**: name the check, and say why it missed this case. The
+   prevention is closing that gap.
+2. **ast**: a rule in `internal/codecheck`, which parses our source. Use it
+   when the mistake is visible in the code: a call that should go through a
+   helper, a caller that skips a step, a registration that's missing. Often it
+   is one more function or entry in an existing rule.
+3. **Another deterministic check**: a conformance test for every sandbox
+   backend, a parity tag, a fuzz test, a doccheck rule, a linter setting.
+4. **none**: say why no check can see this kind of mistake.
+
+- Name what it would flag and where it goes. It must flag this finding's code
+  before the fix and pass after it.
+- It must be deterministic. "Review more carefully" and prompts for a model are
+  not checks. Say which correct code it might flag by mistake.
+- The regression test for the fix is not prevention: it guards this place, not
+  the next one that makes the same mistake.
+- Missing prevention never blocks a merge. Add it with the fix when it's small.
+  Otherwise put it in the suggested issue.
+
 ## Evidence
 
 - Every finding cites `file:line` in the diff, or in code the diff calls.
