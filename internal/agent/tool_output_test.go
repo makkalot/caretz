@@ -99,6 +99,23 @@ func assertSavedToolOutput(t *testing.T, path, want string) {
 	assertOutputMode(t, path, 0o600)
 }
 
+func TestSavedFilesKeepTheirBytesAndExpire(t *testing.T) {
+	store := toolOutputStore{workspace: t.TempDir(), session: "session"}
+	data := "\x89PNG\x00\xff" + strings.Repeat("x", maxToolOutputFile)
+	path, err := store.saveFile("WebFetch", ".png", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Ext(path) != ".png" {
+		t.Errorf("saved as %q, want a .png file", path)
+	}
+	assertSavedToolOutput(t, path, data)
+	if err := store.initialize(time.Now().Add(toolOutputRetention + time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertMissingOutput(t, path)
+}
+
 func TestToolOutputStorageCapsAndRetention(t *testing.T) {
 	store := toolOutputStore{workspace: t.TempDir(), session: "session"}
 	loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: store}

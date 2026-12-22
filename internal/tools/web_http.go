@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,8 +19,13 @@ import (
 const maxToolHTTPBody = 1024 * 1024
 const HTTPOutputLimitNotice = "[HTTP output incomplete: 1 MiB capture limit]"
 
+const webPageTimeout = 15 * time.Second
+
+var errWebFetchTimeout = errors.New("timed out")
+
 // fetchDirectHTTP returns the page as readable text, or its unmodified source
-// when raw is set.
+// when raw is set. It saves images, documents and media to a file and returns
+// a note with the path.
 func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, raw bool) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -27,10 +34,16 @@ func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, raw bool)
 		return "", err
 	}
 
+	// The timeout covers reading the body, and is extended once the response
+	// turns out to be a file.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timeout := time.AfterFunc(webPageTimeout, func() { cancel(errWebFetchTimeout) })
+	defer timeout.Stop()
+
 	client := r.HTTPClient
 	if client == nil {
 		client = &http.Client{
-			Timeout: 15 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 5 {
 					return fmt.Errorf("stopped after 5 redirects")
@@ -55,11 +68,24 @@ func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, raw bool)
 		return "", fmt.Errorf("http fetch failed with status %d", resp.StatusCode)
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
-	if contentType != "" && !isTextLikeContentType(contentType) {
-		return "", fmt.Errorf("unsupported content type: %s", contentType)
+	body := bufio.NewReader(resp.Body)
+	if !isTextLikeContentType(contentType) {
+		finalURL := req.URL
+		if resp.Request != nil {
+			finalURL = resp.Request.URL
+		}
+		// A short or failed read shows up again when the body is read below.
+		head, _ := body.Peek(512)
+		if ext := webFileExtension(contentType, finalURL.Path, head); ext != "" {
+			timeout.Reset(webDownloadTimeout)
+			return r.saveWebFile(ctx, resp, body, ext)
+		}
+		if contentType != "" {
+			return "", fmt.Errorf("unsupported content type: %s", contentType)
+		}
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxToolHTTPBody+1))
+	data, err := io.ReadAll(io.LimitReader(body, maxToolHTTPBody+1))
 	if err != nil {
 		return "", fmt.Errorf("read http response: %w", err)
 	}
@@ -116,7 +142,8 @@ func isTextLikeContentType(contentType string) bool {
 		strings.Contains(contentType, "application/json") ||
 		strings.Contains(contentType, "application/xml") ||
 		strings.Contains(contentType, "application/xhtml+xml") ||
-		strings.Contains(contentType, "application/rss+xml")
+		strings.Contains(contentType, "application/rss+xml") ||
+		strings.Contains(contentType, "image/svg+xml")
 }
 
 func looksLikeHTML(s string) bool {

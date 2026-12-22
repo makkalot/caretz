@@ -28,7 +28,7 @@ const (
 )
 
 var safeOutputName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,160}$`)
-var savedOutputName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,160}-[0-9a-f]{64}\.txt$`)
+var savedOutputName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,160}-[0-9a-f]{64}\.[a-z0-9]{1,8}$`)
 
 type toolOutputStore struct {
 	workspace string
@@ -213,7 +213,22 @@ func writeOutputFile(dir *os.File, name, content string) (err error) {
 	return unix.Linkat(fd, tmp, fd, name, 0)
 }
 
-func (s toolOutputStore) save(tool, content string) (_ string, err error) {
+// save keeps a text result, cut to the file limit.
+func (s toolOutputStore) save(tool, content string) (string, error) {
+	return s.write(outputFileName(tool, ".txt", content), content[:min(len(content), maxToolOutputFile)])
+}
+
+// saveFile keeps a file a tool downloaded, whole. The tool limits its size.
+func (s toolOutputStore) saveFile(tool, ext string, data []byte) (string, error) {
+	content := string(data)
+	return s.write(outputFileName(tool, ext, content), content)
+}
+
+func outputFileName(tool, ext, content string) string {
+	return fmt.Sprintf("%s-%x%s", outputPathComponent(tool), sha256.Sum256([]byte(content)), ext)
+}
+
+func (s toolOutputStore) write(name, content string) (_ string, err error) {
 	root, err := s.openRoot(unix.LOCK_EX)
 	if err != nil {
 		return "", err
@@ -227,8 +242,7 @@ func (s toolOutputStore) save(tool, content string) (_ string, err error) {
 	if err := dir.Chmod(0o700); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-%x.txt", outputPathComponent(tool), sha256.Sum256([]byte(content)))
-	if err := writeOutputFile(dir, name, content[:min(len(content), maxToolOutputFile)]); err != nil {
+	if err := writeOutputFile(dir, name, content); err != nil {
 		return "", err
 	}
 	if err := pruneOutputFiles(dir, time.Time{}, name); err != nil {

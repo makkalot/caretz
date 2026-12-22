@@ -151,6 +151,55 @@ func TestRawWebFetchKeepsLinksInSavedPage(t *testing.T) {
 	s.Then().Request(3).ToolResult("links", story.Contains(link))
 }
 
+func TestWebFetchSavesPDFForBash(t *testing.T) {
+	s := toolOutput.Scenario(t, "WebFetch saves a PDF that the assistant reads with Bash")
+	s.Describe("$SAVED_REPORT is the path returned by WebFetch.")
+	resolveSavedReport(t, s, ".caretz/tool-output/*/WebFetch-*.pdf")
+	s.Given().
+		Website("files.test", "%PDF-1.4\n(Quarterly revenue grew)\n%%EOF\n").
+		Env("HTTP_PROXY", "http://files.test").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/report"}`).ID("fetch")).
+		Model(story.RunsCommand(`grep -a revenue "$SAVED_REPORT"`).ID("text")).
+		Model(story.Replies("Revenue grew."))
+	s.When().Ask("What does the PDF report say?")
+	s.Then().Succeeds().Visited("files.test").Request(2).
+		ToolResult("fetch", story.Contains("Saved file: ")).
+		ToolResult("fetch", story.Contains("pdftotext")).
+		ToolResult("fetch", story.Not(story.Contains("Quarterly revenue grew")))
+	s.Then().Request(3).ToolResult("text", story.Contains("Quarterly revenue grew"))
+}
+
+func TestWebFetchSavesImageForLocalImage(t *testing.T) {
+	s := toolOutput.Scenario(t, "WebFetch saves an image that the assistant looks at with LocalImage")
+	s.Describe("$SAVED_REPORT is the path returned by WebFetch.")
+	resolveSavedReport(t, s, ".caretz/tool-output/*/WebFetch-*.gif")
+	s.Given().
+		Website("files.test", "GIF89a fake image").
+		Website("vision.test", `{"choices":[{"message":{"content":"A diagram with three boxes"}}]}`).
+		Config(`{"profiles":{"general":{"toolConfig":{"localImage":{"endpoint":"http://vision.test/v1/chat/completions","model":"fake-vision"}}}}}`).
+		Env("HTTP_PROXY", "http://files.test").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/diagram"}`).ID("fetch")).
+		Model(story.Calls("LocalImage", `{"file_path":"$SAVED_REPORT"}`).ID("look")).
+		Model(story.Replies("The diagram has three boxes."))
+	s.When().Ask("What does the diagram show?")
+	s.Then().Succeeds().Visited("files.test").Visited("vision.test").Request(2).
+		ToolResult("fetch", story.Contains("Use LocalImage to look at it."))
+	s.Then().Request(3).ToolResult("look", story.Contains("A diagram with three boxes"))
+}
+
+func TestIncognitoWebFetchDoesNotSaveFiles(t *testing.T) {
+	s := toolOutput.Scenario(t, "incognito refuses to download a file")
+	s.Given().
+		Website("files.test", "%PDF-1.4\n%%EOF\n").
+		Env("HTTP_PROXY", "http://files.test").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/report"}`).ID("fetch")).
+		Model(story.Replies("I can't keep files in this session."))
+	s.When().Ask("Fetch the PDF report.", "--incognito")
+	s.Then().Succeeds().
+		Missing(".caretz/tool-output").
+		Request(2).ToolResult("fetch", story.Contains("this session does not save files"))
+}
+
 func TestWebFetchSavesPageBeyondRequestedPreview(t *testing.T) {
 	const pattern = ".caretz/tool-output/*/WebFetch-*.txt"
 	s := toolOutput.Scenario(t, "WebFetch keeps the full page when the assistant requests a short preview")
