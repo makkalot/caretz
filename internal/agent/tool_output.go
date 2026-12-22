@@ -25,7 +25,10 @@ const (
 	maxToolOutputFile    = 10 * 1024 * 1024
 	maxSessionToolOutput = 50 * 1024 * 1024
 	toolOutputRetention  = 7 * 24 * time.Hour
+	toolOutputLockWait   = 2 * time.Second
 )
+
+var errToolOutputLocked = errors.New("tool output storage is locked by another process")
 
 var safeOutputName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,160}$`)
 var savedOutputName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,160}-[0-9a-f]{64}\.[a-z0-9]{1,8}$`)
@@ -121,7 +124,25 @@ func openOutputDir(parent *os.File, name string, create bool) (*os.File, error) 
 	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }
 
-func (s toolOutputStore) openRoot(lockMode int) (root *os.File, err error) {
+// lockOutputRoot never waits longer than wait. Sandboxed commands can read the
+// directory, which is enough to hold its lock for as long as they like.
+func lockOutputRoot(root *os.File, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := unix.Flock(int(root.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return errToolOutputLocked
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// openRoot returns the locked storage directory, waiting up to lockWait for
+// other sessions to finish with it.
+func (s toolOutputStore) openRoot(lockWait time.Duration) (root *os.File, err error) {
 	if s.incognito || s.workspace == "" {
 		return nil, errors.New("tool output storage is disabled")
 	}
@@ -159,7 +180,7 @@ func (s toolOutputStore) openRoot(lockMode int) (root *os.File, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(root.Fd()), lockMode); err != nil {
+	if err := lockOutputRoot(root, lockWait); err != nil {
 		return root, err
 	}
 	err = root.Chmod(0o700)
@@ -229,7 +250,7 @@ func outputFileName(tool, ext, content string) string {
 }
 
 func (s toolOutputStore) write(name, content string) (_ string, err error) {
-	root, err := s.openRoot(unix.LOCK_EX)
+	root, err := s.openRoot(toolOutputLockWait)
 	if err != nil {
 		return "", err
 	}
@@ -255,8 +276,8 @@ func (s toolOutputStore) initialize(now time.Time) (err error) {
 	if s.incognito {
 		return nil
 	}
-	root, err := s.openRoot(unix.LOCK_EX | unix.LOCK_NB)
-	if errors.Is(err, unix.EWOULDBLOCK) {
+	root, err := s.openRoot(0)
+	if errors.Is(err, errToolOutputLocked) {
 		return nil
 	}
 	if err != nil {
