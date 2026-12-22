@@ -127,6 +127,30 @@ func TestReadAdvancesPastAnOversizedLine(t *testing.T) {
 		ToolResult("next", story.Not(story.Contains("start:xxx")))
 }
 
+func TestRawWebFetchKeepsLinksInSavedPage(t *testing.T) {
+	const link = `<a href="/guide/install">Install guide</a>`
+	s := toolOutput.Scenario(t, "a raw WebFetch saves the page source so the assistant can find its links")
+	s.Describe("$SAVED_REPORT is the path returned by WebFetch. The page is fetched directly,\n" +
+		"through a local proxy, even though a Tavily key is set.")
+	resolveSavedReport(t, s, ".caretz/tool-output/*/WebFetch-*.txt")
+	padding := strings.Repeat("<p>page text</p>\n", 40)
+	s.Given().
+		Website("page.test", "<!doctype html>\n<html><body>\n"+padding+link+"\n"+padding+"</body></html>\n").
+		Website("extract.test", `{"results":[{"raw_content":"Install guide"}]}`).
+		Env("HTTP_PROXY", "http://page.test").
+		Env("CARETZ_E2E_TAVILY_EXTRACT_URL", "http://extract.test/extract").
+		Env("TAVILY_API_KEY", "fake-tavily-key").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/docs","format":"raw","max_bytes":512}`).ID("fetch")).
+		Model(story.Calls("Grep", `{"pattern":"href=","path":"$SAVED_REPORT"}`).ID("links")).
+		Model(story.Replies("The install guide is at /guide/install."))
+	s.When().Ask("Find the link to the install guide.")
+	s.Then().Succeeds().Visited("page.test").NotVisited("extract.test").Request(2).
+		ToolResult("fetch", story.Contains("</body></html>")).
+		ToolResult("fetch", story.Contains("Full output: ")).
+		ToolResult("fetch", story.Not(story.Contains(link)))
+	s.Then().Request(3).ToolResult("links", story.Contains(link))
+}
+
 func TestWebFetchSavesPageBeyondRequestedPreview(t *testing.T) {
 	const pattern = ".caretz/tool-output/*/WebFetch-*.txt"
 	s := toolOutput.Scenario(t, "WebFetch keeps the full page when the assistant requests a short preview")

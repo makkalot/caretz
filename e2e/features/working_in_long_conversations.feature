@@ -44,7 +44,7 @@ Feature: Working in long conversations
   # Test: TestCompactionLongTaskKeepsRequestAndEarlierWork (e2e/compaction_test.go)
   Scenario: a long task keeps my request and our earlier work when caretz compacts mid-task
     When one task outgrows the context window, caretz writes one summary of our earlier turn and the task's older steps. My request stays, and the newest step keeps its thinking.
-    Given my shell has CARETZ_CONTEXT_WINDOW set to "6000"
+    Given my shell has CARETZ_CONTEXT_WINDOW set to "6080"
     And my shell has CARETZ_RESERVED_TOKENS set to "100"
     And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
     And my shell has CARETZ_SUMMARY_TOKENS set to "100"
@@ -83,7 +83,7 @@ Feature: Working in long conversations
   # Test: TestCompactionRepeatedlyInOneLongTask (e2e/compaction_test.go)
   Scenario: caretz compacts one long task again and again without losing work
     After a short earlier turn, one task outgrows the context window three times. Every compaction shrinks the context, keeps my request, and summarizes the steps it replaces, building on the summary before. No step is dropped without a summary, and none is kept word for word after it has been summarized.
-    Given my shell has CARETZ_CONTEXT_WINDOW set to "6000"
+    Given my shell has CARETZ_CONTEXT_WINDOW set to "6080"
     And my shell has CARETZ_RESERVED_TOKENS set to "100"
     And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
     And my shell has CARETZ_SUMMARY_TOKENS set to "100"
@@ -188,7 +188,7 @@ Feature: Working in long conversations
   # Test: TestCompactionKeepsTheGoalAfterIStopAndContinue (e2e/compaction_test.go)
   Scenario: the task's goal survives compaction after I stop caretz and type continue
     I stop a long task and type "continue", and the task keeps growing. Each summary builds on the one before, so my original request is never reduced to the word "continue".
-    Given my shell has CARETZ_CONTEXT_WINDOW set to "6000"
+    Given my shell has CARETZ_CONTEXT_WINDOW set to "6080"
     And my shell has CARETZ_RESERVED_TOKENS set to "100"
     And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
     And my shell has CARETZ_SUMMARY_TOKENS set to "100"

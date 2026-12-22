@@ -144,6 +144,122 @@ Feature: Keeping oversized tool output
     And the tool result for "next" in request 4 contains "2: next line"
     And the tool result for "next" in request 4 does not contain "start:xxx"
 
+  # Test: TestRawWebFetchKeepsLinksInSavedPage (e2e/tool_output_test.go)
+  Scenario: a raw WebFetch saves the page source so the assistant can find its links
+    $SAVED_REPORT is the path returned by WebFetch. The page is fetched directly,
+    through a local proxy, even though a Tavily key is set.
+    Given a website "page.test" serving:
+      """
+      <!doctype html>
+      <html><body>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <a href="/guide/install">Install guide</a>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      <p>page text</p>
+      </body></html>
+      """
+    And a website "extract.test" serving:
+      """
+      {"results":[{"raw_content":"Install guide"}]}
+      """
+    And my shell has HTTP_PROXY set to "http://page.test"
+    And my shell has CARETZ_E2E_TAVILY_EXTRACT_URL set to "http://extract.test/extract"
+    And my shell has TAVILY_API_KEY set to "fake-tavily-key"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/docs","format":"raw","max_bytes":512}
+      """
+    And the assistant uses the "Grep" tool with:
+      """
+      {"pattern":"href=","path":"$SAVED_REPORT"}
+      """
+    And the assistant replies "The install guide is at /guide/install."
+    When I ask caretz "Find the link to the install guide."
+    Then caretz finishes successfully
+    And the website "page.test" was visited
+    And the website "extract.test" was not visited
+    And the tool result for "fetch" in request 2 contains "</body></html>"
+    And the tool result for "fetch" in request 2 contains "Full output: "
+    And the tool result for "fetch" in request 2 does not contain "<a href=\"/guide/install\">Install guide</a>"
+    And the tool result for "links" in request 3 contains "<a href=\"/guide/install\">Install guide</a>"
+
   # Test: TestWebFetchSavesPageBeyondRequestedPreview (e2e/tool_output_test.go)
   Scenario: WebFetch keeps the full page when the assistant requests a short preview
     $SAVED_REPORT is the path returned by WebFetch.
