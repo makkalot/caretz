@@ -160,6 +160,45 @@ func TestToolOutputStorageCapsAndRetention(t *testing.T) {
 	}
 }
 
+// A sandboxed command can hold the storage lock through a read-only handle.
+func TestSavingGivesUpOnAHeldLock(t *testing.T) {
+	store := toolOutputStore{workspace: t.TempDir(), session: "session"}
+	first, err := store.save("Bash", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, err := os.Open(filepath.Dir(filepath.Dir(first)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	if err := unix.Flock(int(holder.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: store}
+	done := make(chan string, 1)
+	go func() {
+		preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, strings.Repeat("x", tools.MaxToolOutputBytes+1))
+		done <- path + preview
+	}()
+	select {
+	case got := <-done:
+		if !strings.Contains(got, "Full output was not saved.") {
+			t.Fatalf("preview with a held lock: %.200q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("saving a tool result waited for a held lock")
+	}
+
+	if err := unix.Flock(int(holder.Fd()), unix.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.save("Bash", "second"); err != nil {
+		t.Fatalf("save after the lock was released: %v", err)
+	}
+}
+
 func TestSessionStartupCleanupUsesClockAndSkipsLockedStore(t *testing.T) {
 	store := toolOutputStore{workspace: t.TempDir(), session: "prior"}
 	now := time.Date(2020, time.January, 10, 0, 0, 0, 0, time.UTC)
@@ -188,7 +227,7 @@ func TestSessionStartupCleanupUsesClockAndSkipsLockedStore(t *testing.T) {
 		}
 		return session.Close()
 	}
-	root, err := store.openRoot(unix.LOCK_EX)
+	root, err := store.openRoot(toolOutputLockWait)
 	if err != nil {
 		t.Fatal(err)
 	}
