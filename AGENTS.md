@@ -182,6 +182,8 @@ types under `lib/*`.
   model gave. The file access rule in `internal/codecheck` fails on anything
   else; add an exception with a reason only for paths that caretz or the user
   picks.
+- Tools run commands through the registry's `runSandboxed`. The command rule in
+  `internal/codecheck` fails on other ways to start a process.
 - `internal/codecheck` holds rules that parse our own source and run with
   `go test ./...`. When a mistake compiles, passes tests, and is easy to repeat,
   add a rule there; `doc.go` explains how.

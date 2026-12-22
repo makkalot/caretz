@@ -1,7 +1,6 @@
 package codecheck
 
 import (
-	"go/ast"
 	"slices"
 	"strings"
 	"testing"
@@ -10,15 +9,6 @@ import (
 // The file access rule keeps code from opening files directly instead of
 // through internal/safefile. Checking a path and then opening it by name is two
 // lookups, and a background command can change the path in between.
-//
-// Code that runs tools is held to more: it is found by following calls from
-// every tool handler, and only toolFileAccess can excuse it.
-
-// trustedPackages may open files and aren't followed further.
-var trustedPackages = map[string]string{
-	"internal/safefile": "implements the safe helpers",
-	"internal/sandbox":  "builds the sandbox: sockets, temporary folders and mounts",
-}
 
 // toolFileAccess lists functions that tools reach and that open or change files
 // directly. The path must not come from the tool's arguments, from repository
@@ -105,181 +95,22 @@ var fileFunctions = map[string][]string{
 	},
 }
 
+func fileAccessRule(toolExceptions, exceptions map[string]string) accessRule {
+	return accessRule{
+		functions: fileFunctions,
+		trusted: map[string]string{
+			"internal/safefile": "implements the safe helpers",
+			"internal/sandbox":  "builds the sandbox: sockets, temporary folders and mounts",
+		},
+		toolExceptions: toolExceptions,
+		exceptions:     exceptions,
+		file:           "internal/codecheck/file_access_test.go",
+		advice:         "open files through internal/safefile",
+	}
+}
+
 func TestFilesAreOpenedThroughSafefile(t *testing.T) {
-	report(t, checkFileAccess(loadRepo(t), toolFileAccess, fileAccess))
-}
-
-func checkFileAccess(r *repo, toolAccess, access map[string]string) []finding {
-	tools, findings := toolFunctions(r)
-	callers := r.reachable(tools, trustedPackages)
-	toolNeeded, needed := map[string]bool{}, map[string]bool{}
-	for id, uses := range directFileUses(r) {
-		pkg := r.decls[id][0].file.pkg
-		if trustedPackages[pkg] != "" {
-			continue
-		}
-		caller, isTool := callers[id]
-		if isTool {
-			if toolAccess[id] != "" {
-				toolNeeded[id] = true
-				continue
-			}
-			route := id
-			for ; caller != ""; caller = callers[caller] {
-				route = caller + " > " + route
-			}
-			for _, use := range uses {
-				use.text += "; tools must open files through internal/safefile (tool code: " + route + ")"
-				findings = append(findings, use)
-			}
-			continue
-		}
-		if access[id] != "" {
-			needed[id] = true
-			continue
-		}
-		if access[pkg+"/"] != "" {
-			needed[pkg+"/"] = true
-			continue
-		}
-		for _, use := range uses {
-			use.text += "; use internal/safefile, or explain in fileAccess why it's safe"
-			findings = append(findings, use)
-		}
-	}
-	findings = append(findings, unneeded(toolAccess, toolNeeded)...)
-	return append(findings, unneeded(access, needed)...)
-}
-
-func unneeded(exceptions map[string]string, needed map[string]bool) []finding {
-	var findings []finding
-	for id := range exceptions {
-		if !needed[id] {
-			findings = append(findings, finding{path: "internal/codecheck/file_access_test.go", text: "exception " + id + " is no longer needed, or is in the wrong list"})
-		}
-	}
-	return findings
-}
-
-// directFileUses returns the uses of fileFunctions, called or not, by function.
-func directFileUses(r *repo) map[string][]finding {
-	found := map[string][]finding{}
-	for id, fns := range r.decls {
-		for _, fn := range fns {
-			ast.Inspect(fn.node, func(node ast.Node) bool {
-				if spec, ok := node.(*ast.ImportSpec); ok && spec.Name != nil && spec.Name.Name == "." {
-					if target := strings.Trim(spec.Path.Value, "`\""); fileFunctions[target] != nil {
-						found[id] = append(found[id], r.finding(fn.file, spec.Pos(), "dot import of %s hides file access", target))
-					}
-				}
-				if target, name, ok := fn.file.imported(node); ok && slices.Contains(fileFunctions[target], name) {
-					found[id] = append(found[id], r.finding(fn.file, node.Pos(), "%s uses %s.%s", id, target, name))
-				}
-				return true
-			})
-		}
-	}
-	return found
-}
-
-// toolFunctions returns the functions that run tools: everything in
-// internal/tools, the handlers given to a tools.Tool with the functions that
-// set them, and functions named handle...ToolCall, which the agent loop calls
-// itself. It reports tool definitions in packages where it finds none of these.
-func toolFunctions(r *repo) ([]string, []finding) {
-	var roots []string
-	hasHandler := map[string]bool{}
-	for id, fns := range r.decls {
-		for _, fn := range fns {
-			// The enclosing function counts because a handler can be a function
-			// literal or a local variable in it.
-			addHandler := func(handler ast.Expr) {
-				hasHandler[fn.file.pkg] = true
-				roots = append(append(roots, id), r.uses(fn.file, handler)...)
-			}
-			name := id[strings.LastIndexByte(id, '.')+1:]
-			if fn.file.pkg == "internal/tools" || strings.HasPrefix(name, "handle") && strings.HasSuffix(name, "ToolCall") {
-				hasHandler[fn.file.pkg] = true
-				roots = append(roots, id)
-			}
-			ast.Inspect(fn.node, func(node ast.Node) bool {
-				switch node := node.(type) {
-				case *ast.CompositeLit:
-					for _, literal := range toolLiterals(node) {
-						for _, element := range literal.Elts {
-							if field, ok := element.(*ast.KeyValueExpr); ok && isIdent(field.Key, "Handler") {
-								addHandler(field.Value)
-							}
-						}
-					}
-				case *ast.AssignStmt:
-					for i, left := range node.Lhs {
-						if selector, ok := left.(*ast.SelectorExpr); ok && selector.Sel.Name == "Handler" && len(node.Rhs) == len(node.Lhs) {
-							addHandler(node.Rhs[i])
-						}
-					}
-				}
-				return true
-			})
-		}
-	}
-	var unknown []finding
-	for _, file := range r.files {
-		ast.Inspect(file.syntax, func(node ast.Node) bool {
-			if literal, ok := node.(*ast.CompositeLit); ok && typeName(literal.Type) == "ToolDefinition" && !hasHandler[file.pkg] {
-				unknown = append(unknown, r.finding(file, node.Pos(), "tool defined in a package with no handler this check can find; set Handler in a tools.Tool"))
-			}
-			return true
-		})
-	}
-	return roots, unknown
-}
-
-// toolLiterals returns literal when it is a Tool, or its elements when it is a
-// list or map of tools that leave out their type.
-func toolLiterals(literal *ast.CompositeLit) []*ast.CompositeLit {
-	var element ast.Expr
-	switch kind := literal.Type.(type) {
-	case *ast.ArrayType:
-		element = kind.Elt
-	case *ast.MapType:
-		element = kind.Value
-	default:
-		if typeName(literal.Type) == "Tool" {
-			return []*ast.CompositeLit{literal}
-		}
-		return nil
-	}
-	if typeName(element) != "Tool" {
-		return nil
-	}
-	var tools []*ast.CompositeLit
-	for _, item := range literal.Elts {
-		if field, ok := item.(*ast.KeyValueExpr); ok {
-			item = field.Value
-		}
-		if tool, ok := item.(*ast.CompositeLit); ok && tool.Type == nil {
-			tools = append(tools, tool)
-		}
-	}
-	return tools
-}
-
-func typeName(expr ast.Expr) string {
-	switch expr := expr.(type) {
-	case *ast.Ident:
-		return expr.Name
-	case *ast.SelectorExpr:
-		return expr.Sel.Name
-	case *ast.StarExpr:
-		return typeName(expr.X)
-	}
-	return ""
-}
-
-func isIdent(expr ast.Expr, name string) bool {
-	ident, ok := expr.(*ast.Ident)
-	return ok && ident.Name == name
+	report(t, fileAccessRule(toolFileAccess, fileAccess).check(loadRepo(t)))
 }
 
 func TestFileAccessRuleCatchesTools(t *testing.T) {
@@ -326,7 +157,7 @@ func run() { other.Safe("x"); os.Getenv("x") }`, ""},
 			r := parseRepo(t, map[string]string{"internal/new/new.go": "package new\n" + imports + tc.source, "internal/other/other.go": other})
 			// Other code in these packages may open files; tools still may not.
 			var got []string
-			for _, f := range checkFileAccess(r, nil, map[string]string{"internal/new/": "test", "internal/other/": "test"}) {
+			for _, f := range fileAccessRule(nil, map[string]string{"internal/new/": "test", "internal/other/": "test"}).check(r) {
 				if f.path != "internal/codecheck/file_access_test.go" {
 					got = append(got, f.text)
 				}
@@ -354,13 +185,13 @@ func Shadowed() {
 var _ = Getpid
 `})
 	var got []string
-	for _, f := range checkFileAccess(r, map[string]string{"internal/app.Listed": "test"}, map[string]string{"internal/app.Listed": "test", "internal/app.Gone": "test"}) {
+	for _, f := range fileAccessRule(map[string]string{"internal/app.Listed": "test"}, map[string]string{"internal/app.Listed": "test", "internal/app.Gone": "test"}).check(r) {
 		text, _, _ := strings.Cut(f.text, ";")
 		got = append(got, text)
 	}
 	slices.Sort(got)
 	want := []string{
-		"dot import of syscall hides file access",
+		"dot import of syscall hides its uses",
 		"exception internal/app.Gone is no longer needed, or is in the wrong list",
 		"exception internal/app.Listed is no longer needed, or is in the wrong list",
 		"internal/app.Added uses path/filepath.WalkDir",

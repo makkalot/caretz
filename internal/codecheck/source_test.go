@@ -30,7 +30,7 @@ type repo struct {
 
 type sourceFile struct {
 	path    string // relative to the module, with slashes
-	pkg     string // directory of path
+	pkg     string // directory of path, or the module's name for its root
 	syntax  *ast.File
 	imports map[string]string // name used in this file -> import path
 }
@@ -110,6 +110,9 @@ func parseRepo(t *testing.T, sources map[string]string) *repo {
 			t.Fatal(err)
 		}
 		file := &sourceFile{path: name, pkg: path.Dir(name), syntax: syntax, imports: map[string]string{}}
+		if file.pkg == "." {
+			file.pkg = path.Base(modulePath)
+		}
 		for _, spec := range syntax.Imports {
 			target, _ := strconv.Unquote(spec.Path.Value)
 			local := path.Base(target)
@@ -187,7 +190,7 @@ func (r *repo) uses(file *sourceFile, node ast.Node) []string {
 		case *ast.SelectorExpr:
 			if target, name, ok := file.imported(node); ok {
 				if target == modulePath {
-					add("." + "." + name)
+					add(path.Base(modulePath) + "." + name)
 				} else if pkg, ok := strings.CutPrefix(target, modulePath+"/"); ok {
 					add(pkg + "." + name)
 				}
