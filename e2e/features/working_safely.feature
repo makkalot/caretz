@@ -49,6 +49,33 @@ Feature: Working safely
     And what the assistant saw from the "Read" tool contains "file not found"
     And what the assistant saw from the "Read" tool does not contain "private notes"
 
+  # Test: TestSwappedSkillsFolderCannotReadOutsideProject (e2e/sandbox_test.go)
+  Scenario: Replacing my project's skills folder with a link does not let caretz read files outside it
+    Given a file ".agents/skills/greet/SKILL.md" containing:
+      """
+      ---
+      name: greet
+      description: Say hello
+      ---
+      Say hello.
+      """
+    And a file "../private/skills/token.txt" containing:
+      """
+      private token
+      """
+    And the assistant runs:
+      """
+      mv .agents old-agents && ln -s ../private .agents && echo swapped
+      """
+    And the assistant reads "../private/skills/token.txt"
+    And in the same reply the assistant reads ".agents/skills/token.txt"
+    And the assistant replies "I can't read that file"
+    When I ask caretz "read the token next to my project"
+    Then caretz finishes successfully
+    And the tool result for "swap" in request 2 contains "swapped"
+    And the tool result for "outside" in request 3 does not contain "private token"
+    And the tool result for "link" in request 3 does not contain "private token"
+
   # Test: TestWorkspaceLinkCannotChangeOutsideProject (e2e/sandbox_test.go)
   Scenario: A link in my project does not let caretz change files outside it
     Given a file "../private/notes.txt" containing:
@@ -78,6 +105,31 @@ Feature: Working safely
     When I ask caretz "write the report" with --writable-root ../output
     Then caretz finishes successfully
     And the file "../output/report.txt" is "summary\n"
+
+  # Test: TestLinkInSharedFolderCannotReachOutsideIt (e2e/sandbox_test.go)
+  Scenario: A link in a folder I share does not let caretz read or change files outside it
+    Given a file "../private/notes.txt" containing:
+      """
+      private notes
+      """
+    And a file "../docs/readme.txt" containing:
+      """
+      shared docs
+      """
+    And a folder "../output"
+    And "../docs/sub" is a link to "../private"
+    And "../output/sub" is a link to "../private"
+    And the assistant reads "../docs/sub/notes.txt"
+    And in the same reply the assistant uses the "Write" tool with:
+      """
+      {"file_path":"../output/sub/notes.txt","content":"changed"}
+      """
+    And the assistant replies "I can't use those paths"
+    When I ask caretz "update the notes" with --read-root ../docs --writable-root ../output
+    Then caretz finishes successfully
+    And the file "../private/notes.txt" is "private notes"
+    And the tool result for "read" in request 2 contains "symlink in path not allowed"
+    And the tool result for "write" in request 2 contains "symlink in path not allowed"
 
   # Test: TestSandboxReadOnlyFolder (e2e/sandbox_test.go)
   Scenario: I can share a folder caretz may read but not change

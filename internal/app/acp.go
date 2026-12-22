@@ -26,6 +26,7 @@ import (
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/peers"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/schedules"
 	"github.com/makkalot/caretz/internal/sessions"
@@ -2646,7 +2647,22 @@ func (s *acpServer) moveLegacyPeerAttachments(name string) {
 	_ = os.Remove(filepath.Dir(legacy))
 }
 
+var _ tools.OpenFileSender = (*acpFileSender)(nil)
+
 func (f *acpFileSender) SendFile(ctx context.Context, sourcePath, caption, messageID string) (string, error) {
+	location, err := safefile.In(filepath.Dir(sourcePath), filepath.Base(sourcePath))
+	if err != nil {
+		return "", fmt.Errorf("open file for sending: %w", err)
+	}
+	source, err := location.Open()
+	if err != nil {
+		return "", fmt.Errorf("open file for sending: %w", err)
+	}
+	defer func() { _ = source.Close() }()
+	return f.SendOpenFile(ctx, source, sourcePath, caption, messageID)
+}
+
+func (f *acpFileSender) SendOpenFile(ctx context.Context, source *os.File, sourcePath, caption, messageID string) (string, error) {
 	if f == nil || f.server == nil || f.session == nil {
 		return "", fmt.Errorf("ACP file sender is not ready")
 	}
@@ -2656,17 +2672,9 @@ func (f *acpFileSender) SendFile(ctx context.Context, sourcePath, caption, messa
 	default:
 	}
 
-	source, err := os.Open(sourcePath)
-	if err != nil {
-		return "", fmt.Errorf("open file for sending: %w", err)
-	}
-	defer func() { _ = source.Close() }()
 	info, err := source.Stat()
 	if err != nil {
 		return "", fmt.Errorf("stat file for sending: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("file is no longer a regular file: %s", sourcePath)
 	}
 	if info.Size() > tools.MaxSendFileBytes {
 		return "", fmt.Errorf("file exceeds %d bytes: %s", tools.MaxSendFileBytes, sourcePath)

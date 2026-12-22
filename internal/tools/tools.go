@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/makkalot/caretz/internal/log"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/lib/llm"
 )
@@ -623,9 +624,17 @@ func IsPathSafe(filePath string, cwd string) (bool, string) {
 }
 
 func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, string) {
+	_, reason := locateInRoots(filePath, cwd, extraRoots)
+	return reason == "", reason
+}
+
+// locateInRoots finds filePath in cwd or one of extraRoots, or says why it
+// can't be used. The links it looks for can still change afterwards, so tools
+// must open the returned location and not filePath.
+func locateInRoots(filePath string, cwd string, extraRoots []string) (safefile.Path, string) {
 	absPath, err := filepath.Abs(filePath)
 	if err != nil {
-		return false, "invalid path"
+		return safefile.Path{}, "invalid path"
 	}
 
 	roots := []string{cwd}
@@ -637,7 +646,13 @@ func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, 
 		}
 		absRoot, err := filepath.Abs(root)
 		if err != nil {
-			return false, "invalid allowed directory"
+			return safefile.Path{}, "invalid allowed directory"
+		}
+		// The outer root already covers a nested one, and checks every link
+		// down to it. Commands can write there, so the nested root's
+		// ancestors aren't trusted.
+		if insideAnotherRoot(absRoot, roots) {
+			continue
 		}
 		// Accept either spelling of a trusted root's ancestors. Keep the
 		// root itself and every component below it subject to the link check.
@@ -668,12 +683,47 @@ func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, 
 			componentPath = filepath.Join(componentPath, part)
 			info, err := os.Lstat(componentPath)
 			if err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return false, "symlink in path not allowed"
+				return safefile.Path{}, safefile.ErrSymlink.Error()
 			}
 		}
-		return true, ""
+		below := strings.TrimPrefix(filepath.Join(base, rel), string(filepath.Separator))
+		location, err := safefile.At(parent, below)
+		if err != nil {
+			return safefile.Path{}, "invalid path"
+		}
+		return location, ""
 	}
-	return false, "path outside allowed directory"
+	return safefile.Path{}, "path outside allowed directory"
+}
+
+// insideAnotherRoot reports whether root is strictly inside one of roots, in
+// either spelling of that root's ancestors.
+func insideAnotherRoot(root string, roots []string) bool {
+	for _, outer := range roots {
+		if outer == "" {
+			continue
+		}
+		outer, err := filepath.Abs(outer)
+		if err != nil {
+			continue
+		}
+		spellings := []string{outer}
+		parent, err := sandbox.AccessPath(filepath.Dir(outer))
+		if err == nil {
+			spellings = append(spellings, filepath.Join(parent, filepath.Base(outer)))
+		}
+		for _, spelling := range spellings {
+			if rel, err := filepath.Rel(spelling, root); err == nil && rel != "." && filepath.IsLocal(rel) {
+				return true
+			}
+		}
+		if err == nil {
+			if rel, ok := relativeThroughRootParentAlias(root, parent, filepath.Base(outer)); ok && rel != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // relativeThroughRootParentAlias recognizes an absolute input such as
@@ -712,51 +762,43 @@ func (r *Registry) readableRoots() []string {
 	return append(read, write...)
 }
 
-func (r *Registry) isPathReadable(filePath string, cwd string) (bool, string) {
-	if r == nil {
-		return IsPathSafe(filePath, cwd)
+// readablePath returns where a tool may read filePath, or why it may not.
+// Tools open the location it returns, never filePath.
+func (r *Registry) readablePath(ctx context.Context, filePath, cwd string) (safefile.Path, string) {
+	if r.isHiddenPath(filePath) {
+		return safefile.Path{}, safefile.ErrProtected.Error()
 	}
-	return IsPathSafeInRoots(filePath, cwd, r.readableRoots())
+	roots := append(r.readableRoots(), grantedRoots(ctx, PermissionPathRead, filePath)...)
+	location, reason := locateInRoots(filePath, cwd, roots)
+	return location.Protect(r.hiddenPaths()...), reason
 }
 
-func (r *Registry) isPathWritable(filePath string, cwd string) (bool, string) {
-	if r == nil {
-		return IsPathSafe(filePath, cwd)
+// writablePath is readablePath for writing.
+func (r *Registry) writablePath(ctx context.Context, filePath, cwd string) (safefile.Path, string) {
+	if r.isHiddenPath(filePath) {
+		return safefile.Path{}, safefile.ErrProtected.Error()
 	}
 	if r.isReadOnlyPath(filePath) {
-		return false, "read-only path"
+		return safefile.Path{}, "read-only path"
 	}
 	_, write, _ := r.permissionTargets()
-	return IsPathSafeInRoots(filePath, cwd, write)
+	roots := append(write, grantedRoots(ctx, PermissionPathWrite, filePath)...)
+	location, reason := locateInRoots(filePath, cwd, roots)
+	return location.Protect(r.hiddenPaths()...).Protect(r.readOnlyPaths()...), reason
 }
 
+// isPathReadableContext is for tools that hand the path to a sandboxed command
+// instead of opening it.
 func (r *Registry) isPathReadableContext(ctx context.Context, filePath, cwd string) (bool, string) {
-	if r.isHiddenPath(filePath) {
-		return false, "protected path"
-	}
-	if permissionGranted(ctx, PermissionPathRead, filePath) || r.permissionGranted(PermissionPathRead, filePath) {
-		path := canonicalApprovalPath(filePath)
-		return IsPathSafeInRoots(path, cwd, []string{path})
-	}
-	return r.isPathReadable(filePath, cwd)
-}
-
-func (r *Registry) isPathWritableContext(ctx context.Context, filePath, cwd string) (bool, string) {
-	if r.isHiddenPath(filePath) {
-		return false, "protected path"
-	}
-	if r.isReadOnlyPath(filePath) {
-		return false, "read-only path"
-	}
-	if permissionGranted(ctx, PermissionPathWrite, filePath) || r.permissionGranted(PermissionPathWrite, filePath) {
-		path := canonicalApprovalPath(filePath)
-		return IsPathSafeInRoots(path, cwd, []string{path})
-	}
-	return r.isPathWritable(filePath, cwd)
+	_, reason := r.readablePath(ctx, filePath, cwd)
+	return reason == "", reason
 }
 
 // hiddenPaths are the paths no tool may read, for r's workspace.
 func (r *Registry) hiddenPaths() []string {
+	if r == nil {
+		return nil
+	}
 	if r.sandboxConfig != nil {
 		return r.sandboxConfig.ForWorkspace(r.WorkspaceDir).HiddenPaths
 	}
@@ -783,15 +825,19 @@ func (r *Registry) isHiddenPath(path string) bool {
 	return false
 }
 
-func (r *Registry) isReadOnlyPath(path string) bool {
+// readOnlyPaths are the paths no tool may write, for r's workspace.
+func (r *Registry) readOnlyPaths() []string {
 	if r == nil {
-		return false
+		return nil
 	}
-	readOnlyPaths := r.ReadOnlyPaths
 	if r.sandboxConfig != nil {
-		readOnlyPaths = r.sandboxConfig.ForWorkspace(r.WorkspaceDir).ReadOnlyPaths
+		return r.sandboxConfig.ForWorkspace(r.WorkspaceDir).ReadOnlyPaths
 	}
-	for _, root := range readOnlyPaths {
+	return r.ReadOnlyPaths
+}
+
+func (r *Registry) isReadOnlyPath(path string) bool {
+	for _, root := range r.readOnlyPaths() {
 		if sandbox.PathContains(root, path) {
 			return true
 		}

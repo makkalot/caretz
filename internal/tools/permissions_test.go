@@ -23,13 +23,20 @@ func TestLiveChildPermissionsFollowParentGrants(t *testing.T) {
 	if err := parent.AddPermissionGrant(PermissionNetwork, "example.com:443", false); err != nil {
 		t.Fatal(err)
 	}
-	for _, capability := range []string{PermissionPathRead, PermissionPathWrite} {
-		if !child.permissionGranted(capability, root) || sibling.permissionGranted(capability, root) {
-			t.Fatalf("incorrect %s inheritance", capability)
-		}
+	allows := func(r *Registry, root string) (read, write bool) {
+		file := filepath.Join(root, "file")
+		_, readReason := r.readablePath(t.Context(), file, r.WorkspaceDir)
+		_, writeReason := r.writablePath(t.Context(), file, r.WorkspaceDir)
+		return readReason == "", writeReason == ""
 	}
-	if !child.permissionGranted(PermissionNetwork, "example.com:443") || sibling.permissionGranted(PermissionNetwork, "example.com:443") {
-		t.Fatal("incorrect network grant inheritance")
+	if read, write := allows(child, root); !read || !write {
+		t.Fatalf("child missed the parent's grant: read %v, write %v", read, write)
+	}
+	if read, write := allows(sibling, root); read || write {
+		t.Fatalf("grant leaked into a sibling: read %v, write %v", read, write)
+	}
+	if _, _, network := sibling.permissionTargets(); len(network) != 0 {
+		t.Fatalf("network grant leaked into a sibling: %v", network)
 	}
 	child.RunSandboxedOptions = func(_ context.Context, _, _ string, opts sandbox.RunOptions) (string, string, error) {
 		if !containsPath(opts.ReadableRoots, root) || !containsPath(opts.WritableRoots, root) || len(opts.NetworkAllowlist) != 1 || opts.NetworkAllowlist[0] != "example.com:443" {
@@ -44,7 +51,10 @@ func TestLiveChildPermissionsFollowParentGrants(t *testing.T) {
 	if err := child.AddPermissionGrant(PermissionPathRead, childRoot, true); err != nil {
 		t.Fatal(err)
 	}
-	if parent.permissionGranted(PermissionPathRead, childRoot) {
+	if read, _ := allows(child, childRoot); !read {
+		t.Fatal("child grant had no effect")
+	}
+	if read, _ := allows(parent, childRoot); read {
 		t.Fatal("child grant leaked into parent")
 	}
 }

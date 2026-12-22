@@ -9,6 +9,7 @@ import (
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/goal"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/tools"
 )
 
@@ -164,7 +165,12 @@ func (w *goalProofWorktree) capture(ctx context.Context) (string, []string, erro
 	if err != nil {
 		return "", nil, err
 	}
-	patch, err := os.ReadFile(patchPath)
+	// Commands in the worktree can write next to it, so don't follow links.
+	location, err := safefile.In(w.root, goalProofPatchName)
+	if err != nil {
+		return "", nil, err
+	}
+	patch, err := location.ReadFile()
 	if err != nil {
 		return "", nil, err
 	}
@@ -179,10 +185,14 @@ func (w *goalProofWorktree) capture(ctx context.Context) (string, []string, erro
 
 func (w *goalProofWorktree) apply(ctx context.Context, patch string) error {
 	patchPath := filepath.Join(w.root, goalProofPatchName)
-	if err := os.WriteFile(patchPath, []byte(patch), 0o600); err != nil {
+	location, err := safefile.In(w.root, goalProofPatchName)
+	if err != nil {
 		return err
 	}
-	_, err := w.git(ctx, fmt.Sprintf("%s apply --whitespace=nowarn %s", goalGit, shellQuote(patchPath)))
+	if err := location.WriteFile([]byte(patch), 0o600); err != nil {
+		return err
+	}
+	_, err = w.git(ctx, fmt.Sprintf("%s apply --whitespace=nowarn %s", goalGit, shellQuote(patchPath)))
 	return err
 }
 

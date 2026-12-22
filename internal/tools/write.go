@@ -3,8 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/makkalot/caretz/lib/llm"
 )
@@ -28,21 +26,15 @@ func (r *Registry) handleWriteToolCall(ctx context.Context, writeTool llm.ToolCa
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
-	safe, reason := r.isPathWritableContext(ctx, filePath, cwd)
-	if !safe {
+	location, reason := r.writablePath(ctx, filePath, cwd)
+	if reason != "" {
 		return llm.Message{}, r.outsideRootPermission(PermissionPathWrite, filePath, reason, false)
 	}
 
 	r.logDebug("Write tool called: %s", args.FilePath)
 
-	// Ensure parent directories exist.
-	dir := filepath.Dir(filePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return llm.Message{}, fmt.Errorf("creating parent directories: %w", err)
-	}
-
 	contentLen := len(args.Content)
-	if err := os.WriteFile(filePath, []byte(args.Content), 0644); err != nil {
+	if err := location.WriteFile([]byte(args.Content), 0o644); err != nil {
 		return llm.Message{}, fmt.Errorf("writing file: %w", err)
 	}
 
