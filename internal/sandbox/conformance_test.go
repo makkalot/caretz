@@ -466,6 +466,65 @@ func TestConformanceSubagentDefinitionsReadOnly(t *testing.T) {
 	}
 }
 
+// A cloned repo can ship a protected directory as a symlink. Protecting it must
+// not make the link's target readable, or drop the protection of other paths.
+func TestConformanceReadOnlyLinkKeepsTargetPrivate(t *testing.T) {
+	requireConformance(t)
+	for _, link := range []string{"agents", "tool-output"} {
+		for _, toParent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/parent=%v", link, toParent), func(t *testing.T) {
+				outside := t.TempDir()
+				cwd := t.TempDir()
+				if toParent {
+					cwd = filepath.Join(outside, "workspace")
+				}
+				other := map[string]string{"agents": "tool-output", "tool-output": "agents"}[link]
+				protected := filepath.Join(cwd, ".caretz", other)
+				if err := os.MkdirAll(protected, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				for _, dir := range []string{outside, protected} {
+					if err := os.WriteFile(filepath.Join(dir, "file"), []byte("original"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(outside, filepath.Join(cwd, ".caretz", link)); err != nil {
+					t.Fatal(err)
+				}
+				conformanceModes(t, NewRunner(Config{}), func(t *testing.T, run func(string, string, RunOptions) (string, string, error)) {
+					command := fmt.Sprintf(`if cat .caretz/%s/file 2>/dev/null; then exit 20; fi; if cat %q 2>/dev/null; then exit 21; fi; if printf bad > .caretz/%s/file 2>/dev/null; then exit 22; fi; cat .caretz/%s/file`, link, filepath.Join(outside, "file"), other, other)
+					out, stderr, err := run(cwd, command, RunOptions{})
+					if err != nil || out != "original" {
+						t.Fatalf("out=%q stderr=%q err=%v", out, stderr, err)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestConformanceReadOnlyLinkInsideWorkspaceStaysProtected(t *testing.T) {
+	requireConformance(t)
+	cwd := t.TempDir()
+	for _, dir := range []string{".caretz", "shared"} {
+		if err := os.Mkdir(filepath.Join(cwd, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "shared", "reviewer.md"), []byte("reviewer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../shared", filepath.Join(cwd, ".caretz", "agents")); err != nil {
+		t.Fatal(err)
+	}
+	conformanceModes(t, NewRunner(Config{}), func(t *testing.T, run func(string, string, RunOptions) (string, string, error)) {
+		out, stderr, err := run(cwd, `cat .caretz/agents/reviewer.md; if printf bad > .caretz/agents/reviewer.md 2>/dev/null; then exit 20; fi; if printf bad > shared/reviewer.md 2>/dev/null; then exit 21; fi`, RunOptions{})
+		if err != nil || out != "reviewer" {
+			t.Fatalf("out=%q stderr=%q err=%v", out, stderr, err)
+		}
+	})
+}
+
 func TestConformanceSessionHistoryReadOnly(t *testing.T) {
 	requireConformance(t)
 	for _, persistent := range []bool{false, true} {
