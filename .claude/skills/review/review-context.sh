@@ -53,7 +53,7 @@ echo "# Review context: $category"
 echo
 echo "Rules from: $source"
 echo
-for s in Severity Checks "Root Causes" Evidence Skip Accepted "$heading"; do
+for s in Severity Checks "Root Causes" Prevention Evidence Skip Accepted "$heading"; do
   section "$s"
   echo
 done

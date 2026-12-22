@@ -55,6 +55,9 @@ of your report.
 - When a finding comes from an older problem the diff didn't introduce,
   report the older problem as Pre-existing with a suggested issue, and link
   the symptom to it with `Root cause:`.
+- After the fix, work out how to stop the same mistake in new code, as the
+  Prevention section describes. Read the existing rules in
+  `internal/codecheck/` first: extending one beats adding one.
 - Only report what this category covers. If you notice something serious in
   another category, add one line under "Outside this category" and don't
   investigate it further.
@@ -77,6 +80,7 @@ F1 [Important] <file>:<line> — <one-line problem>
   Scenario: <inputs or state> → <wrong result>
   Evidence: <what in the code shows it>
   Fix: <smallest change that fixes it>
+  Prevent: <covered by <check>, which missed it because ... | ast | other check | none> — <what it flags and where it goes, or why no check can see it>
   Root cause: <F-number of a Pre-existing finding, if any>
   Check: test
     File: internal/tools/zz_review_f1_test.go
@@ -88,6 +92,7 @@ F1 [Important] <file>:<line> — <one-line problem>
 F2 [Pre-existing] <file>:<line> — <one-line problem>
   Rule / Scenario / Evidence: as above
   Suggested issue: <title> — <why it needs its own fix>
+  Prevent: as above
   Check: command
     Run: go list -deps ./internal/goal | grep -x github.com/makkalot/caretz/internal/agent
     Expect: prints the package, exit 0
