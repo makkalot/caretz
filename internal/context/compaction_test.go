@@ -451,7 +451,7 @@ func TestGetSummaryPromptEvent_IncludesActiveUserRequest(t *testing.T) {
 
 	cm := NewCompactionManager(ctxStore, 50000, 1000, 1, "system prompt")
 	activeRequest := "build me a great medicine tracker app"
-	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest)
+	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest, false)
 	if err != nil {
 		t.Fatalf("GetSummaryPromptEventWithActiveRequest failed: %v", err)
 	}
@@ -1138,7 +1138,9 @@ func TestGetNewContext_CutPointAlignsToUserMessage(t *testing.T) {
 	}
 }
 
-func TestGetSummaryPromptEvent_UpdateOnlyIncludesMessagesSinceLatestSummary(t *testing.T) {
+// The latest summary kept the mid2 turn verbatim, so the update must fold it
+// in; otherwise it would leave the context without being summarized.
+func TestGetSummaryPromptEvent_UpdateIncludesMessagesStillKeptVerbatim(t *testing.T) {
 	ctxStore, _, cleanup := setupContextSessionStore(t)
 	defer cleanup()
 
@@ -1168,10 +1170,12 @@ func TestGetSummaryPromptEvent_UpdateOnlyIncludesMessagesSinceLatestSummary(t *t
 	if !strings.Contains(msg.Content, "<previous-summary>\nlatest summary content\n</previous-summary>") {
 		t.Fatalf("expected latest summary in previous-summary block, got %q", msg.Content)
 	}
-	if !strings.Contains(msg.Content, "new1") {
-		t.Fatalf("expected prompt to include new messages since latest summary, got %q", msg.Content)
+	for _, wanted := range []string{"mid2", "mid-asst2", "new1"} {
+		if !strings.Contains(msg.Content, wanted) {
+			t.Fatalf("expected prompt to include message still kept verbatim %q, got %q", wanted, msg.Content)
+		}
 	}
-	for _, unwanted := range []string{"old1", "old-asst1", "old2", "old-asst2", "mid1", "mid-asst1", "mid2", "mid-asst2", "first summary content"} {
+	for _, unwanted := range []string{"old1", "old-asst1", "old2", "old-asst2", "mid1", "mid-asst1", "first summary content"} {
 		if strings.Contains(msg.Content, unwanted) {
 			t.Fatalf("expected prompt not to include already-summarized content %q, got %q", unwanted, msg.Content)
 		}
@@ -1188,7 +1192,7 @@ func TestGetSummaryPromptEvent_UpdateIncludesActiveUserRequest(t *testing.T) {
 
 	cm := NewCompactionManager(ctxStore, 50000, 1000, 1, "system prompt")
 	activeRequest := "finish the original app build request"
-	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest)
+	event, err := cm.GetSummaryPromptEventWithActiveRequest("ch-1", "parent-1", 0, "", activeRequest, false)
 	if err != nil {
 		t.Fatalf("GetSummaryPromptEventWithActiveRequest failed: %v", err)
 	}

@@ -16,6 +16,18 @@ type Message struct {
 	Content    string
 	ToolCalls  []ToolCall
 	ToolCallID string
+	// Reasoning is replay metadata kept separately from visible content.
+	Reasoning          *ChatReasoning      `json:"reasoning_replay,omitempty"`
+	ResponsesReasoning *ResponsesReasoning `json:"responses_reasoning_replay,omitempty"`
+	// Synthetic marks caretz-written history and temporary notices.
+	Synthetic bool `json:"synthetic,omitempty"`
+	// Interrupted marks the notice caretz writes when a turn was cut short,
+	// so the next user message can continue that turn.
+	Interrupted bool `json:"interrupted,omitempty"`
+}
+
+func (m Message) ReasoningTokens() int {
+	return m.Reasoning.Tokens() + m.ResponsesReasoning.Tokens()
 }
 
 type ToolCall struct {

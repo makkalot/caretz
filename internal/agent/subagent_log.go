@@ -81,6 +81,8 @@ func (a *AgentSession) subagentLogEntries(run SubagentRun) ([]SubagentLogEntry, 
 				return err
 			}
 			if len(payload.Message.ToolCalls) > 0 || strings.TrimSpace(payload.Message.Content) != "" {
+				payload.Message.Reasoning = nil
+				payload.Message.ResponsesReasoning = nil
 				entries = append(entries, SubagentLogEntry{Message: payload.Message})
 			}
 		case eventing.LLMToolCallResultCreated:
@@ -100,6 +102,8 @@ func (a *AgentSession) subagentLogEntries(run SubagentRun) ([]SubagentLogEntry, 
 				return err
 			}
 			if strings.TrimSpace(payload.Message.Content) != "" {
+				payload.Message.Reasoning = nil
+				payload.Message.ResponsesReasoning = nil
 				entries = append(entries, SubagentLogEntry{Message: payload.Message, Final: true})
 			}
 		}

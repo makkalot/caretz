@@ -7,7 +7,8 @@ Feature: Catching a stuck turn
   # Test: TestLoopGuardRedirectsALoopingTurn (e2e/loopguard_test.go)
   Scenario: caretz points a looping assistant in a new direction
     Without a judge model configured, the session's own model judges.
-    Given the assistant runs:
+    Given the assistant thinks "Inspect the test setup before trying again."
+    And in the same reply the assistant runs:
       """
       echo 'db_test.go:12: undefined: testDB' >&2; exit 1
       """
@@ -35,9 +36,11 @@ Feature: Catching a stuck turn
     And caretz asked the loop guard's judge once
     And what the loop guard's judge was shown contains "Task: make the tests pass"
     And what the loop guard's judge was shown contains "repeat: 3×"
+    And what the loop guard's judge was shown does not contain "Inspect the test setup before trying again."
     And the note caretz added for the assistant contains "[loop guard] Automated message from caretz, not from the user"
     And the note caretz added for the assistant contains "The same failure has occurred 3 times"
     And the note caretz added for the assistant contains "Try instead: run the tests with -tags integration"
+    And the assistant's prior thinking in request 5 is "Inspect the test setup before trying again."
     And what the assistant saw from the command does not contain "[loop guard]"
     And caretz's error output contains "[loop-guard] stuck (0.90) → redirected the agent"
 

@@ -125,6 +125,7 @@ func (w *When) runEditor(prompt, mode string, reply *EditorReply, flags []string
 		}
 	}
 	w.s.Res = client.Close()
+	w.s.editorThought = client.AgentThought()
 }
 
 func editorQuestionText(update map[string]any) []string {
@@ -137,6 +138,13 @@ func editorQuestionText(update map[string]any) []string {
 		}
 	}
 	return texts
+}
+
+// EditorThought checks the reasoning text caretz showed in the editor.
+func (th *Then) EditorThought(m Matcher) *Then {
+	th.s.t.Helper()
+	th.assert("the thinking my editor showed", th.s.editorThought, m)
+	return th
 }
 
 // EditorAsked checks the questions caretz showed in the editor.

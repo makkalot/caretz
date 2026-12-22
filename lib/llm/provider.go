@@ -24,6 +24,14 @@ type ReasoningProvider interface {
 	ReasoningEffort() string
 }
 
+// ReasoningReplayProvider is implemented by providers that send stored model
+// reasoning back to the API. ReplayMessages returns history as the provider
+// will send it, so token estimates match the request.
+type ReasoningReplayProvider interface {
+	Provider
+	ReplayMessages(messages []Message) []Message
+}
+
 func ChatContext(ctx context.Context, provider Provider, systemPrompt string, messages []Message, tools []ToolDefinition, onDelta func(string)) (Response, error) {
 	if ctx == nil {
 		ctx = context.Background()

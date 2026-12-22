@@ -12,6 +12,15 @@ Feature: Asking caretz
     And caretz's answer contains "Hello! How can I help?"
     And the prompt the assistant received contains "say hello"
 
+  # Test: TestAskingShowsVLLMReasoningInEditor (e2e/asking_test.go)
+  Scenario: my editor shows the model's thinking from vLLM
+    Given the assistant thinks "I can add the numbers directly."
+    And in the same reply the assistant replies "The sum is 42."
+    When I ask caretz "what is 19 plus 23?" from my editor
+    Then caretz finishes successfully
+    And the thinking my editor showed is "I can add the numbers directly."
+    And caretz's answer is "The sum is 42."
+
   # Test: TestAskingKnowsTodaysDate (e2e/asking_test.go)
   Scenario: caretz tells the assistant today's date without a tool call
     Given the assistant replies "Today is Sunday."

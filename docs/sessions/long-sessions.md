@@ -24,10 +24,18 @@ Caretz estimates usage against the configured context window. It reserves room
 for the next request and response, then summarizes older complete turns when
 space becomes tight.
 
+- [Replayed reasoning](../config/model-presets.md#keep-thinking-across-tool-calls)
+  counts toward the context window and the recent-history budget. For encrypted
+  Responses API items, Caretz uses the response's reported reasoning tokens.
+  Compaction summarizes the conversation and tool activity. Thinking from
+  replaced messages stays in the session log.
 - A later compaction carries the previous summary forward, together with the
   active request, current task state, and newer conversation.
 - During long tool chains, Caretz can summarize completed tool-call boundaries
-  while preserving the active user request.
+  while preserving the active user request. When the current task is already
+  longer than the recent-history budget (`keepRecentTokens`), it does this
+  right away, in one summary request. Earlier turns and the previous summary
+  join the new summary, so nothing kept word for word is dropped unsummarized.
 - If a provider reports a smaller context limit than configured, Caretz
   rebuilds the summary request against that limit and retries.
 

@@ -197,7 +197,7 @@ func (t *turnLoopGuard) request(messages []llm.Message) []llm.Message {
 	if t == nil || t.note == "" {
 		return messages
 	}
-	return append(messages[:len(messages):len(messages)], llm.Message{Role: llm.RoleUser, Content: t.note})
+	return append(messages[:len(messages):len(messages)], llm.Message{Role: llm.RoleUser, Content: t.note, Synthetic: true})
 }
 
 // wrappingUp reports whether the guard has ended the turn's tool use, so
@@ -206,17 +206,12 @@ func (t *turnLoopGuard) wrappingUp() bool {
 	return t != nil && t.wrapUp
 }
 
-// observeResponse passes the guard what the agent said with its tool calls,
-// falling back to its reasoning summary, and the turn's tokens so far.
+// observeResponse gives the guard the assistant's visible text and token use.
 func (t *turnLoopGuard) observeResponse(result llm.Response, totalTokens int64) {
 	if t == nil {
 		return
 	}
-	text := result.Message.Content
-	if strings.TrimSpace(text) == "" {
-		text = result.ReasoningSummary
-	}
-	t.guard.ObserveResponse(text, totalTokens)
+	t.guard.ObserveResponse(result.Message.Content, totalTokens)
 }
 
 // LoopGuardJudged is the audit record of one judge call, written in every

@@ -1,7 +1,7 @@
 // Package fakellm is a scripted OpenAI-compatible server for end-to-end tests.
 //
 // The real caretz binary is pointed at it with --base-url. Each request to
-// /v1/chat/completions consumes the next scripted Turn, and every request is
+// /v1/chat/completions or /v1/responses consumes the next scripted Turn, and every request is
 // recorded so tests can assert on what caretz sent to the model.
 package fakellm
 
@@ -22,10 +22,14 @@ const Model = "fake-model"
 // Turn is one scripted model reply.
 type Turn struct {
 	Text      string
+	Reasoning string
 	ToolCalls []ToolCall
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
 	Hang bool
+	// Summary answers only a request to summarize the conversation, and other
+	// requests skip it, so a script need not predict when caretz compacts.
+	Summary bool
 }
 
 // Hang scripts a reply that never comes.
@@ -73,6 +77,7 @@ func New(t testing.TB, turns ...Turn) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChat)
+	mux.HandleFunc("POST /v1/responses", s.handleChat)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("fakellm: unhandled %s %s", r.Method, r.URL.Path)
 		http.Error(w, "fakellm: unhandled endpoint", http.StatusNotFound)
@@ -149,8 +154,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fakellm: no scripted turn left", http.StatusBadRequest)
 		return
 	}
-	turn := s.turns[0]
-	s.turns = s.turns[1:]
+	next := s.nextTurn(req.IsSummaryRequest())
+	turn := s.turns[next]
+	s.turns = append(s.turns[:next:next], s.turns[next+1:]...)
 	s.mu.Unlock()
 
 	if turn.Hang {
@@ -170,6 +176,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			turn.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", n, i)
 		}
 	}
+	if r.URL.Path == "/v1/responses" {
+		writeResponsesStream(w, turn, n)
+		return
+	}
 	if req.Stream {
 		writeStream(w, turn, req.StreamOptions != nil && req.StreamOptions.IncludeUsage)
 		return
@@ -179,6 +189,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 func writeCompletion(w http.ResponseWriter, turn Turn) {
 	msg := map[string]any{"role": "assistant", "content": turn.Text}
+	if turn.Reasoning != "" {
+		msg["reasoning"] = turn.Reasoning
+	}
 	if len(turn.ToolCalls) > 0 {
 		calls := make([]map[string]any, len(turn.ToolCalls))
 		for i, c := range turn.ToolCalls {
@@ -222,6 +235,9 @@ func writeStream(w http.ResponseWriter, turn Turn, includeUsage bool) {
 	}
 
 	send(chunk(map[string]any{"role": "assistant"}, nil))
+	for _, part := range splitChunks(turn.Reasoning) {
+		send(chunk(map[string]any{"reasoning": part}, nil))
+	}
 	for _, part := range splitChunks(turn.Text) {
 		send(chunk(map[string]any{"content": part}, nil))
 	}
@@ -275,16 +291,52 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// Request is a chat completion request as caretz sent it.
+func writeResponsesStream(w http.ResponseWriter, turn Turn, n int) {
+	var output []map[string]any
+	if turn.Reasoning != "" {
+		output = append(output, map[string]any{
+			"type": "reasoning", "id": fmt.Sprintf("rs_%d", n), "encrypted_content": turn.Reasoning, "summary": []any{},
+		})
+	}
+	if turn.Text != "" {
+		output = append(output, map[string]any{
+			"type": "message", "role": "assistant", "content": []map[string]string{{"type": "output_text", "text": turn.Text}},
+		})
+	}
+	for _, call := range turn.ToolCalls {
+		output = append(output, map[string]any{
+			"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": call.Arguments,
+		})
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	event := map[string]any{"type": "response.completed", "response": map[string]any{"output": output}}
+	data, err := json.Marshal(event)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+}
+
+// Request is a model request as caretz sent it.
 type Request struct {
-	Model         string    `json:"model"`
-	Messages      []Message `json:"messages"`
-	Tools         []Tool    `json:"tools"`
-	Stream        bool      `json:"stream"`
-	StreamOptions *struct {
+	Model              string                     `json:"model"`
+	Messages           []Message                  `json:"messages"`
+	Input              []ResponsesInput           `json:"input"`
+	Tools              []Tool                     `json:"tools"`
+	Stream             bool                       `json:"stream"`
+	ChatTemplateKwargs map[string]json.RawMessage `json:"chat_template_kwargs"`
+	StreamOptions      *struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
 	Raw []byte `json:"-"`
+}
+
+type ResponsesInput struct {
+	Type             string `json:"type"`
+	EncryptedContent string `json:"encrypted_content"`
+	CallID           string `json:"call_id"`
+	Output           string `json:"output"`
 }
 
 // Message is one chat message in a request.
@@ -292,6 +344,7 @@ type Message struct {
 	Role       string `json:"role"`
 	Content    string `json:"content"`
 	ToolCallID string `json:"tool_call_id"`
+	Reasoning  string `json:"reasoning"`
 	ToolCalls  []struct {
 		ID       string `json:"id"`
 		Function struct {
@@ -324,6 +377,24 @@ func (r Request) LastMessage() Message {
 	return r.Messages[len(r.Messages)-1]
 }
 
+// IsSummaryRequest reports whether caretz is asking the model to summarize
+// the conversation, which is how it compacts the context.
+func (r Request) IsSummaryRequest() bool {
+	return strings.HasPrefix(r.LastUserMessage().Content, "<conversation>")
+}
+
+// nextTurn picks the first scripted turn of the requested kind: a Summary
+// turn for a summary request, any other turn otherwise. With none of that
+// kind left it falls back to the first turn. s.mu must be held.
+func (s *Server) nextTurn(summary bool) int {
+	for i, turn := range s.turns {
+		if turn.Summary == summary {
+			return i
+		}
+	}
+	return 0
+}
+
 // LastUserMessage returns the most recent user message.
 func (r Request) LastUserMessage() Message {
 	for i := len(r.Messages) - 1; i >= 0; i-- {
@@ -336,6 +407,11 @@ func (r Request) LastUserMessage() Message {
 
 // ToolResult returns the tool message answering callID.
 func (r Request) ToolResult(callID string) (Message, bool) {
+	for _, item := range r.Input {
+		if item.Type == "function_call_output" && item.CallID == callID {
+			return Message{Role: "tool", ToolCallID: callID, Content: item.Output}, true
+		}
+	}
 	for _, m := range r.Messages {
 		if m.Role == "tool" && m.ToolCallID == callID {
 			return m, true

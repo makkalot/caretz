@@ -61,6 +61,7 @@ type Story struct {
 
 	editorQuestions []string // questions caretz showed in the editor, for Then().EditorAsked
 	editorErrors    []string // errors caretz returned to the editor, for Then().EditorRefused
+	editorThought   string
 }
 
 type scriptedCall struct {
@@ -136,9 +137,11 @@ func (s *Story) Then() *Then {
 // part carries the sentence the .feature file shows for it, so tool names and
 // JSON arguments stay out of the user story.
 type Part struct {
-	text string
-	call *fakellm.ToolCall
-	hang bool
+	text      string
+	reasoning string
+	summary   bool
+	call      *fakellm.ToolCall
+	hang      bool
 
 	speaker string  // "the assistant" unless As names an agent
 	verb    string  // what the speaker does: "runs:", "reads \"x\""
@@ -154,11 +157,16 @@ func Replies(text string) Part {
 	return Part{text: text, verb: fmt.Sprintf("replies %q", text)}
 }
 
+// Thinks scripts reasoning in vLLM's reasoning field.
+func Thinks(text string) Part {
+	return Part{reasoning: text, verb: fmt.Sprintf("thinks %q", text)}
+}
+
 // Summarizes is the summary the assistant writes when caretz compacts the
-// conversation. Script it right after the reply to the prompt given to
-// When().ContinueAndCompact.
+// conversation. It answers only summary requests, and other requests skip
+// it, so script it where the compaction is expected to happen.
 func Summarizes(text string) Part {
-	return Part{text: text, verb: fmt.Sprintf("summarizes the conversation as %q", text)}
+	return Part{text: text, summary: true, verb: fmt.Sprintf("summarizes the conversation as %q", text)}
 }
 
 // As attributes a reply to a subagent, for scripting the turns a child agent
@@ -278,6 +286,8 @@ func (g *Given) Model(parts ...Part) *Given {
 		}
 		if p.call == nil {
 			turn.Text += p.text
+			turn.Reasoning += p.reasoning
+			turn.Summary = turn.Summary || p.summary
 			continue
 		}
 		call := *p.call
@@ -301,6 +311,16 @@ func (g *Given) File(rel, content string) *Given {
 	return g
 }
 
+// LargeFile creates a file relative to the project that repeats phrase count
+// times, for stories that need big tool results, such as filling the context
+// window. The .feature file names the phrase instead of printing the content.
+func (g *Given) LargeFile(rel, phrase string, count int) *Given {
+	g.s.t.Helper()
+	g.s.record(phaseGiven, fmt.Sprintf("a large file %q repeating %q %d times", rel, phrase, count), nil)
+	writeFile(g.s.t, filepath.Join(g.s.Env.Workspace, rel), strings.Repeat(phrase, count))
+	return g
+}
+
 // Folder creates an empty folder relative to the project.
 func (g *Given) Folder(rel string) *Given {
 	g.s.t.Helper()
@@ -320,11 +340,13 @@ func (g *Given) HomeFile(rel, content string) *Given {
 	return g
 }
 
-// Config writes the config root's config.json.
+// Config writes the config root's config.json. $MODEL_ENDPOINT stands for
+// the fake model's base URL.
 func (g *Given) Config(json string) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, "my caretz config is:", &json)
-	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), g.s.expand(json))
+	data := strings.ReplaceAll(g.s.expand(json), "$MODEL_ENDPOINT", g.s.LLM.URL)
+	writeFile(g.s.t, filepath.Join(g.s.Env.ConfigRoot, "config.json"), data)
 	return g
 }
 
@@ -591,7 +613,7 @@ func (w *When) ContinueAndCompact(prompt string) *When {
 // assistant to summarize the conversation, which is how caretz compacts it.
 func (s *Story) askedForSummary(from int) bool {
 	for _, req := range s.LLM.Requests()[from:] {
-		if strings.HasPrefix(req.LastUserMessage().Content, "<conversation>") {
+		if req.IsSummaryRequest() {
 			return true
 		}
 	}
@@ -949,6 +971,30 @@ func (r *RequestThen) User(m Matcher) *RequestThen {
 func (r *RequestThen) System(m Matcher) *RequestThen {
 	r.s.t.Helper()
 	r.assert("the system prompt in "+r.name(), r.request().SystemPrompt(), m)
+	return r
+}
+
+// Reasoning checks vLLM reasoning sent back to the assistant.
+func (r *RequestThen) Reasoning(m Matcher) *RequestThen {
+	r.s.t.Helper()
+	var reasoning strings.Builder
+	for _, msg := range r.request().Messages {
+		reasoning.WriteString(msg.Reasoning)
+	}
+	r.assert("the assistant's prior thinking in "+r.name(), reasoning.String(), m)
+	return r
+}
+
+// EncryptedReasoning checks the Responses API reasoning sent back to the assistant.
+func (r *RequestThen) EncryptedReasoning(m Matcher) *RequestThen {
+	r.s.t.Helper()
+	var reasoning strings.Builder
+	for _, item := range r.request().Input {
+		if item.Type == "reasoning" {
+			reasoning.WriteString(item.EncryptedContent)
+		}
+	}
+	r.assert("the assistant's encrypted thinking in "+r.name(), reasoning.String(), m)
 	return r
 }
 

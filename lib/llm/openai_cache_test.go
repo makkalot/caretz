@@ -396,8 +396,8 @@ func TestOpenAIResponsesSendsSessionAsPromptCacheKey(t *testing.T) {
 	if body["prompt_cache_key"] != "session-abc" {
 		t.Fatalf("prompt_cache_key = %v, want the session ID", body["prompt_cache_key"])
 	}
-	if _, ok := body["store"]; ok {
-		t.Fatalf("store is plan-only, got %v", body["store"])
+	if body["store"] != false {
+		t.Fatalf("store = %v, want false with replay on", body["store"])
 	}
 }
 
@@ -441,9 +441,18 @@ func TestOpenAIChatRequestShapeKeepsEmptyRequiredContent(t *testing.T) {
 }
 
 func TestReasoningContentFromRawOpenAICompatiblePayload(t *testing.T) {
-	raw := `{"role":"assistant","content":"4071","reasoning_content":"computed 177 * 23"}`
-	if got := reasoningContentFromRaw(raw); got != "computed 177 * 23" {
-		t.Fatalf("reasoningContentFromRaw() = %q, want reasoning_content", got)
+	for _, tt := range []struct {
+		raw  string
+		want string
+	}{
+		{`{"reasoning_content":"legacy"}`, "legacy"},
+		{`{"reasoning":"computed 177 * 23"}`, "computed 177 * 23"},
+		{`{"reasoning":"computed 177 * 23","reasoning_content":"legacy"}`, "computed 177 * 23"},
+		{`{"reasoning":"","reasoning_content":"legacy"}`, "legacy"},
+	} {
+		if got := reasoningContentFromRaw(tt.raw); got != tt.want {
+			t.Errorf("reasoningContentFromRaw(%s) = %q, want %q", tt.raw, got, tt.want)
+		}
 	}
 }
 

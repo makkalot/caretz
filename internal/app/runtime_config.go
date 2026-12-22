@@ -103,6 +103,7 @@ type runtimeSettings struct {
 	Protocol        string
 	ActiveModelRef  string
 	ReasoningEffort string
+	ReasoningReplay llm.ReasoningReplayOptions
 	// Params are the configured model's extra request fields. They belong
 	// to ActiveModelRef, so a raw --model or OPENAI_API_MODEL clears them.
 	Params           map[string]json.RawMessage
@@ -307,6 +308,7 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 		MaxAttempts:           r.llmMaxAttempts,
 		ReasoningEffort:       settings.ReasoningEffort,
 		Params:                settings.Params,
+		ReasoningReplay:       settings.ReasoningReplay,
 		Protocol:              settings.Protocol,
 		Logf:                  logf,
 	})
@@ -1163,6 +1165,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 		ActiveModelRef:   fileConfig.ActiveModel,
 		ReasoningEffort:  resolvedConfig.ReasoningEffort,
 		Params:           resolvedConfig.Params,
+		ReasoningReplay:  resolvedConfig.ReasoningReplay,
 		ContextWindow:    resolvedConfig.ContextWindow,
 		ReservedTokens:   resolvedConfig.ReservedTokens,
 		KeepRecentTokens: resolvedConfig.KeepRecentTokens,
@@ -1206,6 +1209,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 	usesProvider := resolvedConfig.BaseURL != ""
 	providerAPIKey := resolvedConfig.APIKey
 	if envBaseURL := getenv("OPENAI_API_BASE_URL"); envBaseURL != "" {
+		settings.clearLocalOnEndpointChange(envBaseURL)
 		settings.BaseURL = envBaseURL
 		usesProvider = false
 	}
@@ -1214,6 +1218,7 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 		settings.Protocol = ""
 		settings.ActiveModelRef = ""
 		settings.Params = nil
+		settings.ReasoningReplay = llm.ReasoningReplayOptions{}
 	}
 	if envReasoningEffort := getenv("OPENAI_REASONING"); envReasoningEffort != "" {
 		settings.ReasoningEffort = strings.TrimSpace(envReasoningEffort)
@@ -1255,15 +1260,18 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 				settings.Protocol = ""
 				settings.ActiveModelRef = ""
 				settings.Params = nil
+				settings.ReasoningReplay = llm.ReasoningReplayOptions{}
 			}
 		} else {
 			settings.Model = flags.Model
 			settings.Protocol = ""
 			settings.ActiveModelRef = ""
 			settings.Params = nil
+			settings.ReasoningReplay = llm.ReasoningReplayOptions{}
 		}
 	}
 	if flags.BaseURL != "" {
+		settings.clearLocalOnEndpointChange(flags.BaseURL)
 		settings.BaseURL = flags.BaseURL
 		usesProvider = false
 	}
@@ -1331,6 +1339,12 @@ func resolveRuntimeSettings(fileConfig config.Config, flags runtimeFlagValues, g
 	return settings, nil
 }
 
+func (s *runtimeSettings) clearLocalOnEndpointChange(baseURL string) {
+	if strings.TrimRight(s.BaseURL, "/") != strings.TrimRight(baseURL, "/") {
+		s.ReasoningReplay.Local = false
+	}
+}
+
 // overlayResolvedModelConfig points settings at a provider's model. The
 // provider owns the key, so one it lacks never falls back to the key before;
 // only a typed --api-key wins. The endpoint is replaced even when the provider
@@ -1345,6 +1359,7 @@ func overlayResolvedModelConfig(settings *runtimeSettings, resolved config.Resol
 	}
 	settings.Protocol = resolved.Protocol
 	settings.Params = resolved.Params
+	settings.ReasoningReplay = resolved.ReasoningReplay
 	if resolved.ReasoningEffort != "" {
 		settings.ReasoningEffort = resolved.ReasoningEffort
 	}
@@ -1380,6 +1395,7 @@ func runtimeSettingsForModelSwitch(resolved config.Resolved) (runtimeSettings, e
 		Protocol:         resolved.Protocol,
 		ReasoningEffort:  resolved.ReasoningEffort,
 		Params:           resolved.Params,
+		ReasoningReplay:  resolved.ReasoningReplay,
 		ContextWindow:    resolved.ContextWindow,
 		ReservedTokens:   resolved.ReservedTokens,
 		KeepRecentTokens: resolved.KeepRecentTokens,

@@ -13,6 +13,7 @@ import (
 	"github.com/makkalot/caretz/internal/ansi"
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/output"
+	"github.com/makkalot/caretz/lib/llm"
 )
 
 const sessionRuntimeFilename = "runtime.json"
@@ -326,6 +327,7 @@ func settingsForSessionRuntime(fileConfig config.Config, fallback runtimeSetting
 		settings.Model = state.Model
 		settings.ActiveModelRef = ""
 		settings.Params = nil
+		settings.ReasoningReplay = llm.ReasoningReplayOptions{}
 	}
 	settings.ReasoningEffort = state.ReasoningEffort
 	settings.LLMTimeout = fallback.LLMTimeout
@@ -354,6 +356,7 @@ func applyExplicitSessionRuntimeOverrides(settings *runtimeSettings, selected ru
 		settings.ExplicitAPIKey = selected.ExplicitAPIKey
 	}
 	if baseURLOverride {
+		settings.clearLocalOnEndpointChange(selected.BaseURL)
 		settings.BaseURL = selected.BaseURL
 	}
 	if flags.ReasoningEffort != "" || getenv("OPENAI_REASONING") != "" {

@@ -116,8 +116,10 @@ func TestRegularRequestsOmitChatGPTRoutingHeaders(t *testing.T) {
 	}
 }
 
-func TestResponsesRequestOmitsPlanFieldsByDefault(t *testing.T) {
-	provider := NewOpenAIProviderWithOptions("key", "http://mock", "m", OpenAIProviderOptions{Protocol: ProtocolResponses}).(*openAIProvider)
+func TestResponsesRequestOmitsPlanFieldsWithReplayOff(t *testing.T) {
+	provider := NewOpenAIProviderWithOptions("key", "http://mock", "m", OpenAIProviderOptions{
+		Protocol: ProtocolResponses, ReasoningReplay: ReasoningReplayOptions{Mode: ReplayOff},
+	}).(*openAIProvider)
 	params := provider.responseNewParams("sys", []Message{{Role: RoleSystem, Content: "x"}}, nil)
 	raw, _ := json.Marshal(params)
 	shape := string(raw)

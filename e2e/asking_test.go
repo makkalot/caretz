@@ -23,6 +23,16 @@ func TestAskingAnswersAQuestion(t *testing.T) {
 		Prompt(story.Contains("say hello"))
 }
 
+func TestAskingShowsVLLMReasoningInEditor(t *testing.T) {
+	s := asking.Scenario(t, "my editor shows the model's thinking from vLLM")
+	s.Given().Model(story.Thinks("I can add the numbers directly."), story.Replies("The sum is 42."))
+	s.When().AskFromEditor("what is 19 plus 23?")
+	s.Then().
+		Succeeds().
+		EditorThought(story.Equals("I can add the numbers directly.")).
+		Stdout(story.Equals("The sum is 42."))
+}
+
 // dateStamp matches the date caretz appends to a message.
 const dateStamp = `<current_date>local: \d{4}-\d{2}-\d{2} [A-Z][a-z]+day \(UTC[+-]\d{2}:\d{2}\), utc: \d{4}-\d{2}-\d{2}</current_date>`
 

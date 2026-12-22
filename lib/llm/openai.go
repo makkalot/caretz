@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,8 @@ type openAIProvider struct {
 	httpClient      *http.Client
 	requestTimeout  time.Duration
 	reasoningEffort string
+	reasoningReplay ReasoningReplayOptions
+	reasoningSource string
 	params          map[string]json.RawMessage
 	protocol        string
 	maxAttempts     int
@@ -50,6 +53,7 @@ type OpenAIProviderOptions struct {
 	InitialBackoff        time.Duration
 	MaxBackoff            time.Duration
 	ReasoningEffort       string
+	ReasoningReplay       ReasoningReplayOptions
 	// Params are extra top-level request fields, such as temperature or a
 	// server-specific option, merged into every chat request. Keys caretz
 	// sets itself (see IsReservedRequestParam) are ignored.
@@ -86,10 +90,12 @@ type streamOptions struct {
 }
 
 type chatMessage struct {
-	Role       string         `json:"role"`
-	Content    *string        `json:"content,omitempty"`
-	ToolCalls  []chatToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string         `json:"tool_call_id,omitempty"`
+	Role             string         `json:"role"`
+	Content          *string        `json:"content,omitempty"`
+	ToolCalls        []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
+	Reasoning        *string        `json:"reasoning,omitempty"`
+	ReasoningContent *string        `json:"reasoning_content,omitempty"`
 }
 
 type chatToolCall struct {
@@ -135,13 +141,22 @@ type responsesReasoning struct {
 }
 
 type responsesInputItem struct {
-	Type    string  `json:"type,omitempty"`
-	Role    string  `json:"role,omitempty"`
-	Content *string `json:"content,omitempty"`
-	CallID  string  `json:"call_id,omitempty"`
-	Name    string  `json:"name,omitempty"`
-	Args    string  `json:"arguments,omitempty"`
-	Output  *string `json:"output,omitempty"`
+	Type         string  `json:"type,omitempty"`
+	Role         string  `json:"role,omitempty"`
+	Content      *string `json:"content,omitempty"`
+	CallID       string  `json:"call_id,omitempty"`
+	Name         string  `json:"name,omitempty"`
+	Args         string  `json:"arguments,omitempty"`
+	Output       *string `json:"output,omitempty"`
+	rawReasoning json.RawMessage
+}
+
+func (item responsesInputItem) MarshalJSON() ([]byte, error) {
+	if item.rawReasoning != nil {
+		return item.rawReasoning, nil
+	}
+	type wireItem responsesInputItem
+	return json.Marshal(wireItem(item))
 }
 
 type responsesTool struct {
@@ -275,13 +290,17 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 	if opts.ChatGPTPlan {
 		opts.Protocol = ProtocolResponses
 	}
-	return &openAIProvider{
+	if opts.ReasoningReplay.Mode == "" {
+		opts.ReasoningReplay.Mode = DefaultReasoningReplay(model)
+	}
+	provider := &openAIProvider{
 		apiKey:          apiKey,
 		model:           model,
 		baseURL:         strings.TrimRight(baseURL, "/"),
 		httpClient:      httpClient,
 		requestTimeout:  opts.RequestTimeout,
 		reasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
+		reasoningReplay: opts.ReasoningReplay,
 		params:          opts.Params,
 		protocol:        normalizeProtocol(opts.Protocol),
 		maxAttempts:     opts.MaxAttempts,
@@ -292,6 +311,17 @@ func NewOpenAIProviderWithOptions(apiKey, baseURL, model string, opts OpenAIProv
 
 		streamIdleTimeout: opts.StreamIdleTimeout,
 	}
+	path := "/chat/completions"
+	if provider.supportsResponsesAPI() {
+		path = "/responses"
+	}
+	provider.reasoningSource = endpointIdentity(provider.endpoint(path))
+	mode := opts.ReasoningReplay.Mode
+	if provider.protocol == ProtocolChatCompletions && opts.ReasoningReplay.Local &&
+		(mode == ReplayCurrentTurn || mode == ReplayAll) && strings.Contains(strings.ToLower(model), "qwen") {
+		provider.params = qwenReplayParams(provider.params)
+	}
+	return provider
 }
 
 // ListOpenAIModels returns the model IDs advertised by an OpenAI-compatible
@@ -516,12 +546,6 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 	// The cache key routes a session's requests to the same prompt cache,
 	// which raises hit rates on the shared prefix. Empty without a session.
 	params.PromptCacheKey = sessionIDFromContext(ctx)
-	if p.chatGPTPlan {
-		// Plan usage keeps nothing server side, so every turn resends the
-		// history.
-		store := false
-		params.Store = &store
-	}
 
 	// The Responses stream shows only a summary of the model's thinking, so
 	// it never sets Timing.FirstToken and speed is measured over the request.
@@ -531,11 +555,14 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 		return Response{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+		return p.readResponsesJSON(ctx, resp, start, onDelta)
+	}
 
-	var contentBuf strings.Builder
 	var reasoningBuf strings.Builder
-	var usage Usage
-	var toolCalls []ToolCall
+	var completed responsesOutput
+	items := make(map[int][]json.RawMessage)
+	text := make(map[int]*strings.Builder)
 	reasoningHandler := ReasoningHandlerFromContext(ctx)
 
 	err = readSSE(resp.Body, func(data []byte) error {
@@ -546,7 +573,10 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 		switch event.Type {
 		case "response.output_text.delta":
 			if event.Delta != "" {
-				contentBuf.WriteString(event.Delta)
+				if text[event.OutputIndex] == nil {
+					text[event.OutputIndex] = new(strings.Builder)
+				}
+				text[event.OutputIndex].WriteString(event.Delta)
 				if onDelta != nil {
 					onDelta(event.Delta)
 				}
@@ -567,29 +597,9 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 				}
 			}
 		case "response.output_item.done":
-			if event.Item.Type == "function_call" {
-				id := event.Item.CallID
-				if id == "" {
-					id = event.Item.ID
-				}
-				toolCalls = append(toolCalls, ToolCall{
-					ID:        id,
-					Name:      event.Item.Name,
-					Arguments: event.Item.Arguments,
-				})
-			}
-			if event.Item.Type == "reasoning" && reasoningBuf.Len() == 0 {
-				for _, summary := range event.Item.Summary {
-					if strings.TrimSpace(summary.Text) != "" {
-						if reasoningBuf.Len() > 0 {
-							reasoningBuf.WriteString("\n")
-						}
-						reasoningBuf.WriteString(summary.Text)
-					}
-				}
-			}
+			items[event.OutputIndex] = append(items[event.OutputIndex], event.Item)
 		case "response.completed":
-			usage = fromOpenAIResponseUsage(event.Response.Usage)
+			completed = event.Response
 		case "response.failed":
 			if code := event.Response.Error.Code; code != "" {
 				return streamAPIError(code, event.Response.Error.Message)
@@ -608,26 +618,39 @@ func (p *openAIProvider) chatResponsesStreaming(ctx context.Context, systemPromp
 	if err != nil {
 		return Response{}, fmt.Errorf("responses stream error: %w", err)
 	}
-	end := time.Now()
-
-	content := contentBuf.String()
-	reasoningSummary := strings.TrimSpace(reasoningBuf.String())
-	if reasoningSummary != "" && reasoningHandler != nil {
-		reasoningHandler(ReasoningUpdate{Text: reasoningSummary, Done: true})
+	var streamedText strings.Builder
+	var indexes []int
+	for i := range items {
+		indexes = append(indexes, i)
 	}
-	message := Message{
-		Role:      RoleAssistant,
-		Content:   content,
-		ToolCalls: toolCalls,
+	for i := range text {
+		if _, ok := items[i]; !ok {
+			indexes = append(indexes, i)
+		}
 	}
-	return Response{
-		Content:          content,
-		ToolCalls:        toolCalls,
-		Usage:            usage,
-		Message:          message,
-		ReasoningSummary: reasoningSummary,
-		Timing:           Timing{Start: start, End: end},
-	}, nil
+	sort.Ints(indexes)
+	if len(completed.Output) == 0 {
+		for _, i := range indexes {
+			if part := text[i]; part != nil && !hasResponsesMessage(items[i]) {
+				completed.Output = append(completed.Output, responsesTextItem(part.String()))
+			}
+			completed.Output = append(completed.Output, items[i]...)
+		}
+	}
+	for _, i := range indexes {
+		if part := text[i]; part != nil {
+			streamedText.WriteString(part.String())
+		}
+	}
+	result, err := p.responsesResult(resp, completed.Output, fromOpenAIResponseUsage(completed.Usage), streamedText.String(), reasoningBuf.String())
+	if err != nil {
+		return Response{}, err
+	}
+	if result.ReasoningSummary != "" && reasoningHandler != nil {
+		reasoningHandler(ReasoningUpdate{Text: result.ReasoningSummary, Done: true})
+	}
+	result.Timing = Timing{Start: start, End: time.Now()}
+	return result, nil
 }
 
 func (p *openAIProvider) responseNewParams(systemPrompt string, messages []Message, tools []ToolDefinition) responsesRequest {
@@ -654,12 +677,16 @@ func (p *openAIProvider) responseNewParams(systemPrompt string, messages []Messa
 	if p.reasoningEffort != "" {
 		responseParams.Reasoning.Effort = p.reasoningEffort
 	}
+	if p.chatGPTPlan || p.responsesReplayEnabled() {
+		store := false
+		responseParams.Store = &store
+	}
 	return responseParams
 }
 
 func (p *openAIProvider) toResponsesInput(messages []Message) []responsesInputItem {
 	var input []responsesInputItem
-	for _, msg := range messages {
+	for _, msg := range p.ReplayMessages(messages) {
 		switch msg.Role {
 		case RoleSystem:
 			role := "system"
@@ -669,11 +696,17 @@ func (p *openAIProvider) toResponsesInput(messages []Message) []responsesInputIt
 			}
 			input = append(input, responsesInputItem{Type: "message", Role: role, Content: stringPointer(msg.Content)})
 		case RoleAssistant:
+			if msg.ResponsesReasoning != nil {
+				if ordered := msg.ResponsesReasoning.input(msg); len(ordered) > 0 {
+					input = append(input, ordered...)
+					continue
+				}
+			}
 			if strings.TrimSpace(msg.Content) != "" {
 				input = append(input, responsesInputItem{Type: "message", Role: "assistant", Content: stringPointer(msg.Content)})
 			}
 			for _, tc := range msg.ToolCalls {
-				input = append(input, responsesInputItem{Type: "function_call", CallID: tc.ID, Name: tc.Name, Args: sanitizeToolArgumentsForReplay(tc.Arguments)})
+				input = append(input, responsesCallInput(tc))
 			}
 		case RoleTool:
 			input = append(input, responsesInputItem{Type: "function_call_output", CallID: msg.ToolCallID, Output: stringPointer(msg.Content)})
@@ -766,6 +799,7 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 
 	var contentBuf strings.Builder
 	var reasoningBuf strings.Builder
+	var rawReasoning, rawReasoningContent reasoningStreamField
 	var usage Usage
 	var clock tokenClock
 	acc := chatStreamAccumulator{toolCalls: map[int]*chatToolCall{}}
@@ -784,13 +818,17 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		}
 		choice := chunk.Choices[0]
 		acc.addDelta(choice.Delta)
-		if choice.Delta.Content != "" || choice.Delta.ReasoningContent != "" || len(choice.Delta.ToolCalls) > 0 {
+		rawReasoning.add(choice.Delta.Reasoning)
+		rawReasoningContent.add(choice.Delta.ReasoningContent)
+		// Whitespace alone can be a meaningful reasoning delta.
+		reasoning := cmp.Or(reasoningText(choice.Delta.Reasoning), reasoningText(choice.Delta.ReasoningContent))
+		if choice.Delta.Content != "" || reasoning != "" || len(choice.Delta.ToolCalls) > 0 {
 			clock.tick()
 		}
-		if choice.Delta.ReasoningContent != "" {
-			reasoningBuf.WriteString(choice.Delta.ReasoningContent)
+		if reasoning != "" {
+			reasoningBuf.WriteString(reasoning)
 			if reasoningHandler != nil {
-				reasoningHandler(ReasoningUpdate{Delta: choice.Delta.ReasoningContent})
+				reasoningHandler(ReasoningUpdate{Delta: reasoning})
 			}
 		}
 		if choice.Delta.Content != "" {
@@ -818,10 +856,7 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		firstToken = time.Time{}
 	}
 
-	reasoningSummary := strings.TrimSpace(reasoningBuf.String())
-	if reasoningSummary == "" {
-		reasoningSummary = acc.messageReasoning
-	}
+	reasoningSummary := cmp.Or(strings.TrimSpace(reasoningBuf.String()), reasoningBuf.String())
 	if reasoningSummary != "" && reasoningHandler != nil {
 		reasoningHandler(ReasoningUpdate{Text: reasoningSummary, Done: true})
 	}
@@ -830,6 +865,7 @@ func (p *openAIProvider) chatStreaming(ctx context.Context, params chatCompletio
 		Role:      RoleAssistant,
 		Content:   acc.content.String(),
 		ToolCalls: toolCalls,
+		Reasoning: p.receivedReasoning(resp, rawReasoning.text(), rawReasoningContent.text()),
 	}
 	return Response{
 		Content:          contentBuf.String(),
@@ -887,7 +923,7 @@ func (p *openAIProvider) chatNonStreaming(ctx context.Context, params chatComple
 	if onDelta != nil && choice.Message.Content != "" {
 		onDelta(choice.Message.Content)
 	}
-	reasoningSummary := strings.TrimSpace(choice.Message.ReasoningContent)
+	reasoningSummary := cmp.Or(strings.TrimSpace(reasoningText(choice.Message.Reasoning)), strings.TrimSpace(reasoningText(choice.Message.ReasoningContent)))
 	if reasoningSummary != "" {
 		if reasoningHandler := ReasoningHandlerFromContext(ctx); reasoningHandler != nil {
 			reasoningHandler(ReasoningUpdate{Text: reasoningSummary, Done: true})
@@ -896,10 +932,11 @@ func (p *openAIProvider) chatNonStreaming(ctx context.Context, params chatComple
 	toolCalls := p.fromOpenAIToolCalls(choice.Message.ToolCalls)
 
 	return Response{
-		Content:          choice.Message.Content,
-		ToolCalls:        toolCalls,
-		Usage:            fromOpenAIUsage(completion.Usage),
-		Message:          Message{Role: RoleAssistant, Content: choice.Message.Content, ToolCalls: toolCalls},
+		Content:   choice.Message.Content,
+		ToolCalls: toolCalls,
+		Usage:     fromOpenAIUsage(completion.Usage),
+		Message: Message{Role: RoleAssistant, Content: choice.Message.Content, ToolCalls: toolCalls,
+			Reasoning: p.receivedReasoning(resp, choice.Message.Reasoning, choice.Message.ReasoningContent)},
 		ReasoningSummary: reasoningSummary,
 		Timing:           Timing{Start: start, End: end},
 	}, nil
@@ -924,7 +961,7 @@ var reservedRequestParams = map[string]bool{
 }
 
 // IsReservedRequestParam reports whether key is a request field caretz sets
-// itself, which OpenAIProviderOptions.Params can't override.
+// itself. Responses requests allow params.store to override the default.
 func IsReservedRequestParam(key string) bool {
 	return reservedRequestParams[key]
 }
@@ -933,7 +970,9 @@ func IsReservedRequestParam(key string) bool {
 // its top-level object. Reserved fields keep caretz's value.
 func (p *openAIProvider) requestBody(payload any) ([]byte, error) {
 	body, err := json.Marshal(payload)
-	if err != nil || len(p.params) == 0 {
+	_, responses := payload.(responsesRequest)
+	replay := responses && p.responsesReplayEnabled()
+	if err != nil || (len(p.params) == 0 && !replay) {
 		return body, err
 	}
 	var fields map[string]json.RawMessage
@@ -941,10 +980,17 @@ func (p *openAIProvider) requestBody(payload any) ([]byte, error) {
 		return nil, fmt.Errorf("merge request params: %w", err)
 	}
 	for key, value := range p.params {
-		if IsReservedRequestParam(key) {
+		if IsReservedRequestParam(key) && (!responses || key != "store") {
 			continue
 		}
 		fields[key] = value
+	}
+	if replay {
+		include, err := responsesReplayInclude(fields["include"])
+		if err != nil {
+			return nil, err
+		}
+		fields["include"] = include
 	}
 	return json.Marshal(fields)
 }
@@ -972,7 +1018,16 @@ func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any,
 		setChatGPTRoutingHeaders(req)
 	}
 
-	resp, err := p.httpClient.Do(req)
+	client := p.httpClient
+	if requestHasReasoning(payload) {
+		// In particular, a 307/308 can forward the entire request body.
+		noRedirect := *client
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &noRedirect
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -1075,12 +1130,13 @@ func reasoningContentFromRaw(raw string) string {
 		return ""
 	}
 	var payload struct {
+		Reasoning        string `json:"reasoning"`
 		ReasoningContent string `json:"reasoning_content"`
 	}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return ""
 	}
-	return payload.ReasoningContent
+	return cmp.Or(payload.Reasoning, payload.ReasoningContent)
 }
 
 type openAIUsage struct {
@@ -1132,8 +1188,13 @@ func (p *openAIProvider) toOpenAIMessages(systemPrompt string, messages []Messag
 	if systemPrompt != "" {
 		result = append(result, chatMessage{Role: "system", Content: stringPointer(systemPrompt)})
 	}
-	for _, msg := range messages {
-		result = append(result, p.toOpenAIMessage(msg))
+	for _, msg := range p.ReplayMessages(messages) {
+		wire := p.toOpenAIMessage(msg)
+		if msg.Reasoning != nil {
+			wire.Reasoning = msg.Reasoning.Text
+			wire.ReasoningContent = msg.Reasoning.Content
+		}
+		result = append(result, wire)
 	}
 	return result
 }
@@ -1284,7 +1345,8 @@ type chatCompletionMessage struct {
 	Role             string         `json:"role"`
 	Content          string         `json:"content"`
 	ToolCalls        []chatToolCall `json:"tool_calls"`
-	ReasoningContent string         `json:"reasoning_content"`
+	Reasoning        *string        `json:"reasoning"`
+	ReasoningContent *string        `json:"reasoning_content"`
 }
 
 type chatCompletionChunk struct {
@@ -1297,7 +1359,8 @@ type chatCompletionChunk struct {
 type chatCompletionDelta struct {
 	Role             string              `json:"role"`
 	Content          string              `json:"content"`
-	ReasoningContent string              `json:"reasoning_content"`
+	Reasoning        *string             `json:"reasoning"`
+	ReasoningContent *string             `json:"reasoning_content"`
 	ToolCalls        []chatToolCallDelta `json:"tool_calls"`
 }
 
@@ -1314,19 +1377,15 @@ type chatFunctionDelta struct {
 }
 
 type chatStreamAccumulator struct {
-	hasChoice        bool
-	content          strings.Builder
-	messageReasoning string
-	toolCalls        map[int]*chatToolCall
-	order            []int
+	hasChoice bool
+	content   strings.Builder
+	toolCalls map[int]*chatToolCall
+	order     []int
 }
 
 func (a *chatStreamAccumulator) addDelta(delta chatCompletionDelta) {
 	a.hasChoice = true
 	a.content.WriteString(delta.Content)
-	if delta.ReasoningContent != "" {
-		a.messageReasoning += delta.ReasoningContent
-	}
 	for _, tc := range delta.ToolCalls {
 		call, ok := a.toolCalls[tc.Index]
 		if !ok {
@@ -1366,22 +1425,27 @@ func (a *chatStreamAccumulator) toolCallList() []ToolCall {
 }
 
 type responsesStreamEvent struct {
-	Type     string              `json:"type"`
-	Delta    string              `json:"delta"`
-	Text     string              `json:"text"`
-	Message  string              `json:"message"`
-	Item     responsesOutputItem `json:"item"`
-	Code     string              `json:"code"`
-	Response struct {
-		Usage responseUsage `json:"usage"`
-		Error struct {
-			Message string `json:"message"`
-			Code    string `json:"code"`
-		} `json:"error"`
-		IncompleteDetails struct {
-			Reason string `json:"reason"`
-		} `json:"incomplete_details"`
-	} `json:"response"`
+	Type        string          `json:"type"`
+	Delta       string          `json:"delta"`
+	Text        string          `json:"text"`
+	Message     string          `json:"message"`
+	OutputIndex int             `json:"output_index"`
+	Item        json.RawMessage `json:"item"`
+	Code        string          `json:"code"`
+	Response    responsesOutput `json:"response"`
+}
+
+type responsesOutput struct {
+	Output []json.RawMessage `json:"output"`
+	Status string            `json:"status"`
+	Usage  responseUsage     `json:"usage"`
+	Error  struct {
+		Message string `json:"message"`
+		Code    string `json:"code"`
+	} `json:"error"`
+	IncompleteDetails struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
 }
 
 type responsesOutputItem struct {
@@ -1390,7 +1454,11 @@ type responsesOutputItem struct {
 	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
-	Summary   []struct {
+	Content   []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Summary []struct {
 		Text string `json:"text"`
 	} `json:"summary"`
 }

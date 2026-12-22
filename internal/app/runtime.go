@@ -241,7 +241,8 @@ func (rt *Runtime) NewAdapterSession(adapterType, channelID string, opts Adapter
 		Model: &caretz.ModelOptions{
 			APIKey: settings.APIKey, BaseURL: settings.BaseURL, Model: settings.Model,
 			Protocol: settings.Protocol, ReasoningEffort: settings.ReasoningEffort, Params: settings.Params,
-			ContextWindow: settings.ContextWindow, ReservedTokens: settings.ReservedTokens,
+			ReasoningReplay: settings.ReasoningReplay,
+			ContextWindow:   settings.ContextWindow, ReservedTokens: settings.ReservedTokens,
 			KeepRecentTokens: settings.KeepRecentTokens, SummaryTokens: settings.SummaryTokens,
 			Timeout: settings.LLMTimeout, MaxAttempts: settings.LLMMaxAttempts,
 		},
@@ -722,6 +723,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		MaxAttempts:           runtimeConfig.LLMMaxAttempts,
 		ReasoningEffort:       runtimeConfig.ReasoningEffort,
 		Params:                runtimeConfig.Params,
+		ReasoningReplay:       runtimeConfig.ReasoningReplay,
 		Protocol:              runtimeConfig.Protocol,
 		Logf:                  logger.Info,
 	})
@@ -737,6 +739,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 			Model:            runtimeConfig.Model,
 			ReasoningEffort:  runtimeConfig.ReasoningEffort,
 			Params:           runtimeConfig.Params,
+			ReasoningReplay:  runtimeConfig.ReasoningReplay,
 			Protocol:         runtimeConfig.Protocol,
 			ContextWindow:    runtimeConfig.ContextWindow,
 			ReservedTokens:   runtimeConfig.ReservedTokens,

@@ -338,10 +338,6 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 	if err != nil {
 		return nil, fmt.Errorf("failed to restore task state: %w", err)
 	}
-	if len(llmMessages) > 0 {
-		logger.Info("context restored %d messages, ~%d tokens", len(llmMessages), contextManager.EstimateRawTokens(llmMessages, llmToolDefinitions))
-	}
-
 	loop := NewAgentLoop(AgentLoopParams{
 		Logger:                     logger,
 		Provider:                   llmProvider,
@@ -358,6 +354,9 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 		Now:                        params.Now,
 	})
 	loop.ownsSessionExecution = ownsSessionExecution
+	if len(llmMessages) > 0 {
+		logger.Info("context restored %d messages, ~%d tokens", len(llmMessages), contextManager.EstimateRawTokens(llmMessages, llmToolDefinitions))
+	}
 
 	session := &AgentSession{
 		AgentLoop: loop,
@@ -680,7 +679,7 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		return nil, fmt.Errorf("failed to append agent event to event session store: %w", err)
 	}
 
-	if ctx.Err() == nil && a.contextManager != nil && a.contextManager.IsCompactionRequired(a.activeMessages(), a.llmToolDefinitions) {
+	if ctx.Err() == nil && a.contextManager != nil && a.contextManager.IsCompactionRequired(a.nextTurnHistory(), a.llmToolDefinitions) {
 		if _, err := a.compactContext(ctx, newEvent.Originator.ID, e.Originator.ID, e.Originator.Version, "post-response", newLLMmessage.Content); err != nil {
 			if ctx.Err() != nil {
 				return resp, nil
@@ -997,31 +996,48 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		if !summary {
 			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
 			systemPrompt = a.systemPrompt
-			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(messages, toolDefs) {
-				result, err := a.compactContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "mid-loop", newMessage.Content)
-				if err != nil {
-					return nil, err
-				}
-				if result != nil && result.Compacted {
+			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(loopGuard.request(messages), toolDefs) {
+				compactTurn := func() (bool, error) {
+					activeResult, err := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-mid-loop", newMessage.Content)
+					if err != nil || activeResult == nil || !activeResult.Compacted {
+						return false, err
+					}
 					messages = a.activeMessages()
 					a.setActiveMessages(messages)
-					a.logger.Debug("Iteration %d: compacted context before LLM request: before=%d after=%d",
-						iteration, result.BeforeTokens, result.AfterTokens)
-				} else {
-					estimatedTokens := a.contextManager.EstimateTokens(messages, toolDefs)
+					a.logger.Debug("Iteration %d: active tool-chain compacted context before LLM request: before=%d after=%d",
+						iteration, activeResult.BeforeTokens, activeResult.AfterTokens)
+					return true, nil
+				}
+				// Folding in older turns alone would buy only a few steps when the
+				// current turn is long. One summary of the turn's older steps also
+				// folds in the earlier turns and the previous summary.
+				compacted := false
+				if turnTokens, long := a.currentTurnOutgrowsKeepRecent(messages); long {
+					a.logger.Info("Iteration %d: compacting the current turn's tool calls: current_turn=%d keep_recent=%d",
+						iteration, turnTokens, a.contextManager.KeepRecentTokens())
+					var err error
+					if compacted, err = compactTurn(); err != nil {
+						return nil, err
+					}
+				}
+				if !compacted {
+					result, err := a.compactContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "mid-loop", newMessage.Content)
+					if err != nil {
+						return nil, err
+					}
+					if result != nil && result.Compacted {
+						messages = a.activeMessages()
+						a.setActiveMessages(messages)
+						a.logger.Debug("Iteration %d: compacted context before LLM request: before=%d after=%d",
+							iteration, result.BeforeTokens, result.AfterTokens)
+					}
+					estimatedTokens := a.contextManager.EstimateTokens(loopGuard.request(messages), toolDefs)
 					threshold := a.contextManager.ContextWindow() - a.contextManager.ReservedTokens()
 					if estimatedTokens > threshold {
-						a.logger.Info("Iteration %d: compaction skipped but request remains above threshold: calibrated=%d threshold=%d; no older complete turns are available to summarize",
+						a.logger.Info("Iteration %d: request remains above threshold after compacting older turns: calibrated=%d threshold=%d; compacting the current turn's tool calls",
 							iteration, estimatedTokens, threshold)
-						activeResult, err := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-mid-loop", newMessage.Content)
-						if err != nil {
+						if _, err := compactTurn(); err != nil {
 							return nil, err
-						}
-						if activeResult != nil && activeResult.Compacted {
-							messages = a.activeMessages()
-							a.setActiveMessages(messages)
-							a.logger.Debug("Iteration %d: active tool-chain compacted context before LLM request: before=%d after=%d",
-								iteration, activeResult.BeforeTokens, activeResult.AfterTokens)
 						}
 					}
 				}
@@ -1032,10 +1048,11 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			toolDefs = nil
 		}
 
+		requestMessages := loopGuard.request(messages)
 		requestEstimate := 0
 		if a.contextManager != nil && !summary {
-			requestEstimate = a.contextManager.EstimateRawTokens(messages, toolDefs)
-			a.logger.Info("%s #%d → ~%d tokens msgs=%d", requestKind, iteration, a.contextManager.EstimateTokens(messages, toolDefs), len(messages))
+			requestEstimate = a.contextManager.EstimateRawTokens(requestMessages, toolDefs)
+			a.logger.Info("%s #%d → ~%d tokens msgs=%d", requestKind, iteration, a.contextManager.EstimateTokens(requestMessages, toolDefs), len(requestMessages))
 			a.logger.Debug("Iteration %d: raw request tokens=%d multiplier=%.2f",
 				iteration, requestEstimate, a.contextManager.TokenEstimateMultiplier())
 		} else {
@@ -1057,7 +1074,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		if !summary {
 			a.publishLLMReasoningStarted(originatorID, parentOriginatorID, parentOriginatorVersion)
 		}
-		result, err := llm.ChatContext(requestCtx, provider, systemPrompt, loopGuard.request(messages), toolDefs, func(delta string) {
+		result, err := llm.ChatContext(requestCtx, provider, systemPrompt, requestMessages, toolDefs, func(delta string) {
 			if !summary {
 				a.publishAssistantDelta(delta, false)
 			}
@@ -1087,12 +1104,12 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 						return nil, compactErr
 					}
 					compacted := result != nil && result.Compacted
-					if !compacted {
+					if !compacted || a.contextManager.IsCompactionRequired(a.activeMessages(), toolDefs) {
 						activeResult, activeErr := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-context-size-retry", newMessage.Content)
 						if activeErr != nil {
 							return nil, activeErr
 						}
-						compacted = activeResult != nil && activeResult.Compacted
+						compacted = compacted || (activeResult != nil && activeResult.Compacted)
 					}
 					if compacted {
 						a.removeActiveMessage(newMessage)
@@ -1595,7 +1612,7 @@ func (a *AgentSession) finalizeInterruptedTurnWithNotes(originatorID, parentOrig
 	if _, err := a.contextSessionStore.AppendAgentResponse(responseEvent); err != nil {
 		return fmt.Errorf("append interrupted assistant response: %w", err)
 	}
-	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: message})
+	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: message, Synthetic: true, Interrupted: true})
 
 	auditEvent := eventing.NewAgentInterruptedLogMessage(originatorID, "", inReplyTo, recoveryID, reason, message, pendingIDs)
 	if err := a.eventSessionStore.Append(auditEvent); err != nil {
@@ -1985,7 +2002,7 @@ func (a *AgentSession) RecordCommandOutcome(key, message string) (bool, error) {
 	if _, err := a.contextSessionStore.AppendAgentResponse(event); err != nil {
 		return false, err
 	}
-	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: content})
+	a.appendActiveMessage(llm.Message{Role: llm.RoleAssistant, Content: content, Synthetic: true})
 	return true, nil
 }
 
@@ -2018,6 +2035,19 @@ func cloneMessages(messages []llm.Message) []llm.Message {
 	for i, msg := range messages {
 		out[i] = msg
 		out[i].ToolCalls = append([]llm.ToolCall{}, msg.ToolCalls...)
+		out[i].ResponsesReasoning = msg.ResponsesReasoning.Clone()
+		if msg.Reasoning != nil {
+			reasoning := *msg.Reasoning
+			if reasoning.Text != nil {
+				text := *reasoning.Text
+				reasoning.Text = &text
+			}
+			if reasoning.Content != nil {
+				content := *reasoning.Content
+				reasoning.Content = &content
+			}
+			out[i].Reasoning = &reasoning
+		}
 	}
 	return out
 }

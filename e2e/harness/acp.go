@@ -142,8 +142,17 @@ func (c *ACPClient) Updates(kind string) []map[string]any {
 // AgentText joins the text of every agent_message_chunk received so far:
 // what an editor shows as the assistant's answer.
 func (c *ACPClient) AgentText() string {
+	return c.agentText("agent_message_chunk")
+}
+
+// AgentThought joins the reasoning text the editor received.
+func (c *ACPClient) AgentThought() string {
+	return c.agentText("agent_thought_chunk")
+}
+
+func (c *ACPClient) agentText(kind string) string {
 	var b strings.Builder
-	for _, update := range c.Updates("agent_message_chunk") {
+	for _, update := range c.Updates(kind) {
 		content, _ := update["content"].(map[string]any)
 		if text, ok := content["text"].(string); ok {
 			b.WriteString(text)
