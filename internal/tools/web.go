@@ -139,6 +139,10 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 	if len(providers) == 0 {
 		return llm.Message{}, fmt.Errorf("web search provider is not configured")
 	}
+	notice, err := takeWebSearch(ctx)
+	if err != nil {
+		return llm.Message{}, err
+	}
 	// Try providers in preference order so a quota, rate-limit, or outage
 	// error from one (e.g. Brave's 402 USAGE_LIMIT_EXCEEDED) falls through
 	// to the next configured provider.
@@ -146,7 +150,7 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 	for _, p := range providers {
 		resp, err := p.provider.Search(ctx, args)
 		if err == nil {
-			output := formatWebSearchOutput(args.Query, maxResults, p.name, resp)
+			output := formatWebSearchOutput(args.Query, maxResults, p.name, resp) + notice
 			return llm.Message{Role: llm.RoleTool, Content: output, ToolCallID: searchTool.ID}, nil
 		}
 		if ctx.Err() != nil {
@@ -155,9 +159,9 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 		failures = append(failures, fmt.Sprintf("%s: %v", p.name, err))
 	}
 	if len(failures) == 1 {
-		return llm.Message{}, fmt.Errorf("web search failed: %s", failures[0])
+		return llm.Message{}, fmt.Errorf("web search failed: %s%s", failures[0], notice)
 	}
-	return llm.Message{}, fmt.Errorf("all web search providers failed: %s", strings.Join(failures, "; "))
+	return llm.Message{}, fmt.Errorf("all web search providers failed: %s%s", strings.Join(failures, "; "), notice)
 }
 
 func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.ToolCall) (llm.Message, error) {

@@ -37,6 +37,9 @@ func (r *Registry) ValidateConfig() error {
 	if err := validateLocalImageConfig(r.toolConfigFor("localImage")); err != nil {
 		return err
 	}
+	if _, err := r.webSearchMaxPerTurn(); err != nil {
+		return err
+	}
 	if r != nil {
 		for name, tool := range r.customTools {
 			if tool.ValidateConfig == nil {

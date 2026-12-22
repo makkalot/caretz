@@ -951,6 +951,10 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, err := a.toolRegistry.WithWebSearchTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
 	originatorID := turn.OriginatorID
 	parentOriginatorID := turn.ParentOriginatorID
 	parentOriginatorVersion := turn.ParentOriginatorVersion
