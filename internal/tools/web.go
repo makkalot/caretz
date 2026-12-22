@@ -92,10 +92,13 @@ func webSearchToolDefinition() llm.ToolDefinition {
 	}
 }
 
+// webFetchFormatRaw asks WebFetch for the page source instead of extracted text.
+const webFetchFormatRaw = "raw"
+
 func webFetchToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "WebFetch",
-		Description: "Fetch and extract readable content from a web URL. Uses Tavily Extract when configured and falls back to direct HTTP for text/HTML pages.",
+		Description: "Fetch and extract readable content from a web URL. Uses Tavily Extract when configured and falls back to direct HTTP for text/HTML pages. Extraction can drop links; use format raw to keep them.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -113,7 +116,7 @@ func webFetchToolDefinition() llm.ToolDefinition {
 				},
 				"format": map[string]any{
 					"type":        "string",
-					"description": "Preferred extracted content format: markdown or text (default: markdown)",
+					"description": "Extracted content as markdown or text, or raw for the unmodified page source (default: markdown)",
 				},
 			},
 			"required": []string{"url"},
@@ -168,14 +171,16 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 	if args.URL == "" {
 		return llm.Message{}, withUnexpectedArgs(fetchTool, &args, fmt.Errorf("url is required"))
 	}
-	format := args.Format
+	format := strings.ToLower(strings.TrimSpace(args.Format))
 	if format == "" {
 		format = "markdown"
 	}
+	raw := format == webFetchFormatRaw
 
 	var content, source string
 	var err error
-	if strings.TrimSpace(r.TavilyAPIKey) != "" {
+	// Tavily only returns extracted content, so raw always fetches directly.
+	if !raw && strings.TrimSpace(r.TavilyAPIKey) != "" {
 		content, source, err = r.fetchViaTavilyExtract(ctx, args.URL, args.Query, format)
 	}
 	if err != nil || strings.TrimSpace(content) == "" {
@@ -184,7 +189,7 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 		}
 	}
 	if strings.TrimSpace(content) == "" {
-		fallbackContent, fallbackErr := r.fetchDirectHTTP(ctx, args.URL)
+		fallbackContent, fallbackErr := r.fetchDirectHTTP(ctx, args.URL, raw)
 		if fallbackErr != nil {
 			if err != nil {
 				return llm.Message{}, fmt.Errorf("tavily extract failed: %v; http fallback failed: %w", err, fallbackErr)

@@ -49,6 +49,37 @@ func TestWebFetchMaxBytesLimitsOnlyThePreview(t *testing.T) {
 	}
 }
 
+func TestWebFetchRawReturnsPageSourceWithoutTavily(t *testing.T) {
+	page := "\n<html><head><script>let x = 1</script></head><body>\n  <a href=\"/guide\">Guide</a>\n</body></html>\n"
+	for _, format := range []string{"raw", " RAW "} {
+		r := &Registry{
+			TavilyAPIKey: "test-key",
+			HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodGet || req.URL.Host != "1.1.1.1" {
+					t.Fatalf("raw fetch sent %s %s, want only a direct GET", req.Method, req.URL)
+				}
+				return textResponse(200, "text/html", page), nil
+			}),
+		}
+		result, err := r.HandleToolCall(makeToolCall("WebFetch", "fetch", map[string]any{"url": "http://1.1.1.1/docs", "format": format}))
+		want := "[WebFetch: http://1.1.1.1/docs, source=direct-http]\n" + page
+		if err != nil || result.Content != want {
+			t.Fatalf("format %q returned %q, error %v; want %q", format, result.Content, err, want)
+		}
+	}
+}
+
+func TestWebFetchRawBlocksPrivateAddresses(t *testing.T) {
+	r := &Registry{HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		t.Fatalf("raw fetch reached %s", req.URL)
+		return nil, nil
+	})}
+	_, err := r.HandleToolCall(makeToolCall("WebFetch", "fetch", map[string]any{"url": "http://127.0.0.1", "format": "raw"}))
+	if err == nil || !strings.Contains(err.Error(), "blocked private or local address") {
+		t.Fatalf("expected private address block, got %v", err)
+	}
+}
+
 func TestWebFetchMarksHTTPCaptureLimit(t *testing.T) {
 	r := &Registry{HTTPClient: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return textResponse(200, "text/plain", strings.Repeat("x", maxToolHTTPBody)+"omitted"), nil

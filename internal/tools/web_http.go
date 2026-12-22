@@ -17,7 +17,9 @@ import (
 const maxToolHTTPBody = 1024 * 1024
 const HTTPOutputLimitNotice = "[HTTP output incomplete: 1 MiB capture limit]"
 
-func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string) (string, error) {
+// fetchDirectHTTP returns the page as readable text, or its unmodified source
+// when raw is set.
+func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, raw bool) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -63,10 +65,12 @@ func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string) (string, 
 	}
 	truncated := len(data) > maxToolHTTPBody
 	text := string(data[:min(len(data), maxToolHTTPBody)])
-	if strings.Contains(contentType, "html") || looksLikeHTML(text) {
-		text = htmlToText(text)
+	if !raw {
+		if strings.Contains(contentType, "html") || looksLikeHTML(text) {
+			text = htmlToText(text)
+		}
+		text = strings.TrimSpace(text)
 	}
-	text = strings.TrimSpace(text)
 	if truncated {
 		text += "\n" + HTTPOutputLimitNotice
 	}

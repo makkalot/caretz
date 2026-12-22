@@ -58,9 +58,11 @@ func TestCompactionContextWindowFromEnvironment(t *testing.T) {
 }
 
 // longTaskWindow gives the assistant a context window that a handful of
-// large file reads outgrow, so caretz compacts in the middle of a task.
+// large file reads outgrow, so caretz compacts in the middle of a task. The
+// window also holds the tool definitions; its size leaves room for their
+// descriptions to change a little without moving the scripted compactions.
 func longTaskWindow(g *story.Given, parts int) *story.Given {
-	g.Env("CARETZ_CONTEXT_WINDOW", "6000").
+	g.Env("CARETZ_CONTEXT_WINDOW", "6080").
 		Env("CARETZ_RESERVED_TOKENS", "100").
 		Env("CARETZ_KEEP_RECENT_TOKENS", "1").
 		Env("CARETZ_SUMMARY_TOKENS", "100")

@@ -45,6 +45,15 @@ renders in the browser may come back nearly empty.
 Direct fetches follow up to five redirects and refuse private, loopback, and
 link-local addresses.
 
+Extracted text can lose a page's links. When the model needs them, it can set
+`format` to `raw` to get the page source unchanged. Raw fetches always go
+directly to the site, even with a Tavily key. HTML often exceeds the preview
+budget, so Caretz saves the source to a file the model can search for links:
+
+```sh
+caretz -p "fetch the raw page at https://go.dev/doc/ and list the tutorials it links to"
+```
+
 Both tools run in the Caretz process, not in the Bash sandbox, so
 [network rules](../sandboxing/network.md) for commands don't apply to them. To
 turn them off, use `--disable-tool WebFetch,WebSearch`. For setup problems, see
