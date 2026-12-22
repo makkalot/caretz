@@ -260,6 +260,83 @@ Feature: Keeping oversized tool output
     And the tool result for "fetch" in request 2 does not contain "<a href=\"/guide/install\">Install guide</a>"
     And the tool result for "links" in request 3 contains "<a href=\"/guide/install\">Install guide</a>"
 
+  # Test: TestWebFetchSavesPDFForBash (e2e/tool_output_test.go)
+  Scenario: WebFetch saves a PDF that the assistant reads with Bash
+    $SAVED_REPORT is the path returned by WebFetch.
+    Given a website "files.test" serving:
+      """
+      %PDF-1.4
+      (Quarterly revenue grew)
+      %%EOF
+      """
+    And my shell has HTTP_PROXY set to "http://files.test"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/report"}
+      """
+    And the assistant runs:
+      """
+      grep -a revenue "$SAVED_REPORT"
+      """
+    And the assistant replies "Revenue grew."
+    When I ask caretz "What does the PDF report say?"
+    Then caretz finishes successfully
+    And the website "files.test" was visited
+    And the tool result for "fetch" in request 2 contains "Saved file: "
+    And the tool result for "fetch" in request 2 contains "pdftotext"
+    And the tool result for "fetch" in request 2 does not contain "Quarterly revenue grew"
+    And the tool result for "text" in request 3 contains "Quarterly revenue grew"
+
+  # Test: TestWebFetchSavesImageForLocalImage (e2e/tool_output_test.go)
+  Scenario: WebFetch saves an image that the assistant looks at with LocalImage
+    $SAVED_REPORT is the path returned by WebFetch.
+    Given a website "files.test" serving:
+      """
+      GIF89a fake image
+      """
+    And a website "vision.test" serving:
+      """
+      {"choices":[{"message":{"content":"A diagram with three boxes"}}]}
+      """
+    And my caretz config is:
+      """
+      {"profiles":{"general":{"toolConfig":{"localImage":{"endpoint":"http://vision.test/v1/chat/completions","model":"fake-vision"}}}}}
+      """
+    And my shell has HTTP_PROXY set to "http://files.test"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/diagram"}
+      """
+    And the assistant uses the "LocalImage" tool with:
+      """
+      {"file_path":"$SAVED_REPORT"}
+      """
+    And the assistant replies "The diagram has three boxes."
+    When I ask caretz "What does the diagram show?"
+    Then caretz finishes successfully
+    And the website "files.test" was visited
+    And the website "vision.test" was visited
+    And the tool result for "fetch" in request 2 contains "Use LocalImage to look at it."
+    And the tool result for "look" in request 3 contains "A diagram with three boxes"
+
+  # Test: TestIncognitoWebFetchDoesNotSaveFiles (e2e/tool_output_test.go)
+  Scenario: incognito refuses to download a file
+    Given a website "files.test" serving:
+      """
+      %PDF-1.4
+      %%EOF
+      """
+    And my shell has HTTP_PROXY set to "http://files.test"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/report"}
+      """
+    And the assistant replies "I can't keep files in this session."
+    When I ask caretz "Fetch the PDF report." with --incognito
+    Then caretz finishes successfully
+    And the file ".caretz/tool-output" does not exist
+    And the tool result for "fetch" in request 2 contains "this session does not save files"
+
   # Test: TestWebFetchSavesPageBeyondRequestedPreview (e2e/tool_output_test.go)
   Scenario: WebFetch keeps the full page when the assistant requests a short preview
     $SAVED_REPORT is the path returned by WebFetch.

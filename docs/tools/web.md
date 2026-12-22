@@ -54,6 +54,31 @@ budget, so Caretz saves the source to a file the model can search for links:
 caretz -p "fetch the raw page at https://go.dev/doc/ and list the tutorials it links to"
 ```
 
+## Images, PDFs, and Other Files
+
+Point Caretz at a file on the web and `WebFetch` downloads it for the model to
+work with:
+
+```sh
+caretz -p "read the paper at https://arxiv.org/pdf/1706.03762 and summarize section 3"
+```
+
+| File | How the model reads it |
+| --- | --- |
+| PNG, JPEG, GIF, WebP | `LocalImage`, when [configured](local-image.md) |
+| PDF | Bash, with a tool such as `pdftotext` |
+| Word, Excel, PowerPoint, OpenDocument, EPUB | Bash, with a tool such as `pandoc` |
+| MP4, WebM, MOV, MP3, M4A, WAV, Ogg | Bash, with a tool such as `ffmpeg` |
+
+Caretz doesn't include the converters, so install the ones you need. Files are
+saved with [long tool results](_index.md#open-long-tool-results), up to 25 MiB
+each; a larger file is refused. `--incognito` sessions don't download files.
+With a Tavily key, Tavily may return a document's text instead of the file;
+`format` set to `raw` always gets the file. Links to video pages, such as
+YouTube, return the page and not the video.
+
+## Limits and Setup
+
 Both tools run in the Caretz process, not in the Bash sandbox, so
 [network rules](../sandboxing/network.md) for commands don't apply to them. To
 turn them off, use `--disable-tool WebFetch,WebSearch`. For setup problems, see

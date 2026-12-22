@@ -1263,6 +1263,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			toolStart := time.Now()
 
 			toolCtx := ctx
+			if !a.toolOutput.incognito {
+				toolCtx = tools.WithFileSaver(toolCtx, a.toolOutput.saveFile)
+			}
 			grantedPermissions := map[string]bool{}
 			var toolCallRes llm.Message
 			var err error

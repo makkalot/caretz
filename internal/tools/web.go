@@ -98,7 +98,7 @@ const webFetchFormatRaw = "raw"
 func webFetchToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "WebFetch",
-		Description: "Fetch and extract readable content from a web URL. Uses Tavily Extract when configured and falls back to direct HTTP for text/HTML pages. Extraction can drop links; use format raw to keep them.",
+		Description: "Fetch and extract readable content from a web URL. Uses Tavily Extract when configured and falls back to direct HTTP for text/HTML pages. Extraction can drop links; use format raw to keep them. Images, PDFs, office documents, audio and video are saved to a file.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

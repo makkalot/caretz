@@ -25,7 +25,7 @@ caretz --disable-tool Bash -p "review this diff without running anything"
 | `CallSubagent` | Hand a job to a [subagent](../customization/subagents.md) | Always |
 | `ListSubagents`, `CancelSubagent` | Track and stop [background subagents](../customization/background.md) | When the session has a subagent |
 | `AskUser` | Ask you [multiple-choice questions](../cli/questions.md) | When someone can answer |
-| `WebFetch` | Read a public web page | Always |
+| `WebFetch` | Read a public web page or [download a file](web.md#images-pdfs-and-other-files) | Always |
 | `WebSearch` | Search the web | With an API key, see [Web search and fetch](web.md) |
 | `LocalImage` | Describe an image with a local vision model | When [configured](local-image.md) |
 | `SendFile` | Send a workspace file to the user | In ACP editors and apps that support it |
@@ -55,7 +55,7 @@ gives a Bash command for the rest.
 
 Results live under `.caretz/tool-output/<session>/` in the workspace. The
 directory is ignored by Git and read-only inside the sandbox. Caretz saves
-up to 10 MiB per file, notes incomplete captures, and removes the oldest
+up to 10 MiB per result, notes incomplete captures, and removes the oldest
 files when a session exceeds 50 MiB. On session start it clears files older
 than seven days. With `--incognito`, the preview appears without a saved file.
 
