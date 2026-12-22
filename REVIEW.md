@@ -142,7 +142,10 @@ config as untrusted input.
    Important unless it is a fixed, host-side helper that never takes model
    input (like the existing ones in `internal/chatgptauth`, `internal/herdr`,
    and `internal/app`). Model-chosen commands run only through the sandbox
-   runner or the approval flow (`RunApproved`).
+   runner or the approval flow (`RunApproved`). `internal/codecheck` enforces
+   this; check that the reason for each new exception in `command_test.go` is
+   true. A host-side program that reads the workspace must not run programs the
+   workspace names, as git does with `core.fsmonitor`.
 2. **File tools check paths.** Any new file read, write, delete, or list on a
    path the model supplies opens the location returned by the registry's
    `readablePath` / `writablePath`, through `internal/safefile`. Checking a
