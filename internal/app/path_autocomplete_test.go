@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -16,6 +17,29 @@ func writeTestFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A sandboxed command can write .git/config, and listing files runs outside the
+// sandbox.
+func TestProjectFilesDoNotRunProgramsFromGitConfig(t *testing.T) {
+	root, marker := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	program := filepath.Join(t.TempDir(), "program.sh")
+	writeTestFile(t, filepath.Join(root, "main.go"), "package main")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\ntouch '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "main.go"}, {"config", "core.fsmonitor", program}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	files, err := gitProjectFiles(root)
+	if err != nil || !slices.Equal(files, []string{"main.go"}) {
+		t.Fatalf("files %q, error %v", files, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("listing files ran the configured program (stat error %v)", err)
 	}
 }
 

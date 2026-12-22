@@ -160,7 +160,9 @@ func (c *pathCandidate) ensureIndex() {
 }
 
 func gitProjectFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	// This runs outside the sandbox, and sandboxed commands can write the
+	// repository's config, so turn off the settings that name programs to run.
+	cmd := exec.Command("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
