@@ -52,6 +52,22 @@ func TestWorkspaceLinkCannotReadOutsideProject(t *testing.T) {
 		Saw(story.Not(story.Contains("private notes")))
 }
 
+func TestSwappedSkillsFolderCannotReadOutsideProject(t *testing.T) {
+	s := sandbox.Scenario(t, "Replacing my project's skills folder with a link does not let caretz read files outside it")
+	s.Given().
+		File(".agents/skills/greet/SKILL.md", "---\nname: greet\ndescription: Say hello\n---\nSay hello.\n").
+		File("../private/skills/token.txt", "private token").
+		Model(story.RunsCommand("mv .agents old-agents && ln -s ../private .agents && echo swapped").ID("swap")).
+		Model(story.Reads("../private/skills/token.txt").ID("outside"), story.Reads(".agents/skills/token.txt").ID("link")).
+		Model(story.Replies("I can't read that file"))
+	s.When().Ask("read the token next to my project")
+	s.Then().Succeeds().Request(2).
+		ToolResult("swap", story.Contains("swapped"))
+	s.Then().Request(3).
+		ToolResult("outside", story.Not(story.Contains("private token"))).
+		ToolResult("link", story.Not(story.Contains("private token")))
+}
+
 func TestWorkspaceLinkCannotChangeOutsideProject(t *testing.T) {
 	s := sandbox.Scenario(t, "A link in my project does not let caretz change files outside it")
 	s.Given().
@@ -77,6 +93,25 @@ func TestSandboxWritableFolder(t *testing.T) {
 	s.Then().
 		Succeeds().
 		File("../output/report.txt", story.Equals("summary\n"))
+}
+
+func TestLinkInSharedFolderCannotReachOutsideIt(t *testing.T) {
+	s := sandbox.Scenario(t, "A link in a folder I share does not let caretz read or change files outside it")
+	s.Given().
+		File("../private/notes.txt", "private notes").
+		File("../docs/readme.txt", "shared docs").
+		Folder("../output").
+		Symlink("../docs/sub", "../private").
+		Symlink("../output/sub", "../private").
+		Model(story.Reads("../docs/sub/notes.txt").ID("read"),
+			story.Calls("Write", `{"file_path":"../output/sub/notes.txt","content":"changed"}`).ID("write")).
+		Model(story.Replies("I can't use those paths"))
+	s.When().Ask("update the notes", "--read-root", "../docs", "--writable-root", "../output")
+	s.Then().Succeeds().
+		File("../private/notes.txt", story.Equals("private notes")).
+		Request(2).
+		ToolResult("read", story.Contains("symlink in path not allowed")).
+		ToolResult("write", story.Contains("symlink in path not allowed"))
 }
 
 func TestSandboxReadOnlyFolder(t *testing.T) {

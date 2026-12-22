@@ -2,11 +2,15 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/lib/llm"
 )
 
@@ -14,6 +18,16 @@ const MaxSendFileBytes = 49 * 1024 * 1024
 
 type FileSender interface {
 	SendFile(context.Context, string, string, string) (string, error)
+}
+
+// OpenFileSender is a FileSender that takes the file SendFile already opened
+// and checked. Implement it: a sender that reopens the path can be given a
+// different file if something replaced it in between.
+type OpenFileSender interface {
+	FileSender
+	// SendOpenFile sends file, which is closed when it returns. path is only
+	// for naming the file.
+	SendOpenFile(ctx context.Context, file *os.File, path, caption, messageID string) (string, error)
 }
 
 type sendFileMessageIDContextKey struct{}
@@ -68,25 +82,37 @@ func (r *Registry) handleSendFileToolCall(ctx context.Context, sendFileTool llm.
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
-	safe, reason := r.isPathReadableContext(ctx, filePath, cwd)
-	if !safe {
+	location, reason := r.readablePath(ctx, filePath, cwd)
+	if reason != "" {
 		return llm.Message{}, r.outsideRootPermission(PermissionPathRead, filePath, reason, false)
 	}
 	if !isSendFileExtensionAllowed(filePath) {
 		return llm.Message{}, fmt.Errorf("unsupported file type: %s", filepath.Ext(filePath))
 	}
-	info, err := os.Stat(filePath)
-	if err != nil {
-		return llm.Message{}, fmt.Errorf("file not found: %s", args.FilePath)
-	}
-	if !info.Mode().IsRegular() {
+	file, err := location.Open()
+	switch {
+	case errors.Is(err, safefile.ErrNotRegular), errors.Is(err, syscall.EISDIR):
 		return llm.Message{}, fmt.Errorf("not a regular file: %s", args.FilePath)
+	case errors.Is(err, fs.ErrNotExist):
+		return llm.Message{}, fmt.Errorf("file not found: %s", args.FilePath)
+	case err != nil:
+		return llm.Message{}, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return llm.Message{}, err
 	}
 	if info.Size() > MaxSendFileBytes {
 		return llm.Message{}, fmt.Errorf("file exceeds %d bytes: %s", MaxSendFileBytes, args.FilePath)
 	}
 
-	result, err := r.FileSender.SendFile(ctx, filePath, args.Caption, sendFileMessageID(ctx))
+	var result string
+	if sender, ok := r.FileSender.(OpenFileSender); ok {
+		result, err = sender.SendOpenFile(ctx, file, filePath, args.Caption, sendFileMessageID(ctx))
+	} else {
+		result, err = r.FileSender.SendFile(ctx, filePath, args.Caption, sendFileMessageID(ctx))
+	}
 	if err != nil {
 		return llm.Message{}, err
 	}

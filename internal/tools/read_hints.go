@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/makkalot/caretz/internal/safefile"
 )
 
 const (
@@ -37,8 +39,7 @@ func (r *Registry) readFileError(err error, requested, filePath, workspace strin
 		return errors.New(msg)
 	case errors.Is(err, fs.ErrPermission):
 		return fmt.Errorf("permission denied reading %s", requested)
-	}
-	if info, statErr := os.Stat(filePath); statErr == nil && info.IsDir() {
+	case errors.Is(err, syscall.EISDIR):
 		return fmt.Errorf("%s is a directory; use Ls to list it or Find to search it", requested)
 	}
 	return fmt.Errorf("reading %s: %w", requested, err)
@@ -69,7 +70,7 @@ func (r *Registry) similarPaths(filePath, workspace string) []string {
 	deadline := time.Now().Add(readHintMaxDuration)
 	entries := 0
 	var found []pathSuggestion
-	_ = filepath.WalkDir(workspace, func(path string, d fs.DirEntry, err error) error {
+	_ = safefile.WalkDir(workspace, func(path string, d fs.DirEntry, err error) error {
 		entries++
 		if entries > readHintMaxEntries || (entries%256 == 0 && time.Now().After(deadline)) {
 			return filepath.SkipAll

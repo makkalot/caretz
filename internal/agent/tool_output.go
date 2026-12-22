@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/llm"
@@ -112,16 +113,7 @@ func formatToolPreview(content, saveNotice string, limit int) string {
 // directory. Keeping the handles open prevents a path swap from redirecting
 // creation or cleanup through a symlink.
 func openOutputDir(parent *os.File, name string, create bool) (*os.File, error) {
-	if create {
-		if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
-			return nil, err
-		}
-	}
-	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
+	return safefile.OpenDirAt(parent, name, create, 0o700)
 }
 
 // lockOutputRoot never waits longer than wait. Sandboxed commands can read the

@@ -12,6 +12,7 @@ import (
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/goal"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/tasks"
 	"github.com/makkalot/caretz/lib/eventing"
 )
@@ -253,7 +254,7 @@ const goalMaxEvidenceFiles = 5000
 
 func goalWorkspaceFiles(workspace string, match func(rel string) bool) []string {
 	var files []string
-	_ = filepath.WalkDir(workspace, func(path string, entry os.DirEntry, err error) error {
+	_ = safefile.WalkDir(workspace, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -279,7 +280,7 @@ func goalWorkspaceFiles(workspace string, match func(rel string) bool) []string 
 }
 
 func goalFileHash(workspace, rel string) string {
-	data, err := os.ReadFile(filepath.Join(workspace, rel))
+	data, err := safefile.ReadContained(workspace, rel)
 	if err != nil {
 		return goal.MissingFile
 	}

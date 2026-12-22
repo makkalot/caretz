@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -162,8 +161,8 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
-	safe, reason := r.isPathReadableContext(ctx, filePath, cwd)
-	if !safe {
+	location, reason := r.readablePath(ctx, filePath, cwd)
+	if reason != "" {
 		return llm.Message{}, r.outsideRootPermission(PermissionPathRead, filePath, reason, false)
 	}
 
@@ -172,7 +171,7 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 		return llm.Message{}, err
 	}
 
-	data, err := os.ReadFile(filePath)
+	data, err := location.ReadFile()
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("reading image file: %w", err)
 	}

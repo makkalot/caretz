@@ -12,6 +12,7 @@ import (
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/goal"
+	"github.com/makkalot/caretz/internal/safefile"
 )
 
 const (
@@ -171,7 +172,7 @@ func renderGoalChanges(ctx context.Context, session *agent.AgentSession, state g
 		case file.DirtyAtStart:
 			body = "(this file was already modified before the goal started, so a diff would mix in earlier work; read the file)"
 		case file.Kind == "new":
-			data, err := os.ReadFile(filepath.Join(session.WorkspaceDir(), file.Path))
+			data, err := safefile.ReadContained(session.WorkspaceDir(), file.Path)
 			if err != nil {
 				continue
 			}
@@ -230,7 +231,7 @@ func goalFileLines(workspace, rel string) (int, error) {
 		}
 		rel = relative
 	}
-	data, err := os.ReadFile(filepath.Join(workspace, filepath.Clean(rel)))
+	data, err := safefile.ReadContained(workspace, filepath.Clean(rel))
 	if err != nil {
 		return 0, fmt.Errorf("%s does not exist", rel)
 	}

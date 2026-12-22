@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -153,13 +152,13 @@ func (r *Registry) handleReadToolCall(ctx context.Context, readTool llm.ToolCall
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
-	safe, reason := r.isPathReadableContext(ctx, filePath, cwd)
-	if !safe {
+	location, reason := r.readablePath(ctx, filePath, cwd)
+	if reason != "" {
 		r.logInfo("Read tool blocked: %s", reason)
 		return llm.Message{}, r.outsideRootPermission(PermissionPathRead, filePath, reason, false)
 	}
 
-	res, err := os.ReadFile(filePath)
+	res, err := location.ReadFile()
 	if err != nil {
 		return llm.Message{}, r.readFileError(err, args.FilePath, filePath, cwd)
 	}

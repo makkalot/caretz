@@ -9,6 +9,7 @@ type ToolHandler = internaltools.ToolHandler
 type Config = internaltools.Config
 type ToolConfigValidator = internaltools.ToolConfigValidator
 type FileSender = internaltools.FileSender
+type OpenFileSender = internaltools.OpenFileSender
 type VerificationResult = internaltools.VerificationResult
 
 var WithSendFileMessageID = internaltools.WithSendFileMessageID

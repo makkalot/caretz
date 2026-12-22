@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/goal"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/subagents"
 	"github.com/makkalot/caretz/internal/tasks"
 	"github.com/makkalot/caretz/internal/tools"
@@ -643,7 +642,7 @@ func goalEvidenceSources(workspace string, state goal.State) string {
 				continue
 			}
 			seen[rel] = true
-			data, err := os.ReadFile(filepath.Join(workspace, rel))
+			data, err := safefile.ReadContained(workspace, rel)
 			if err != nil {
 				continue
 			}
