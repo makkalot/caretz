@@ -314,8 +314,10 @@ type Model struct {
 	Reasoning       string   `json:"reasoning"`
 	ReasoningValues []string `json:"reasoningValues"`
 	ReasoningReplay *string  `json:"reasoningReplay,omitempty"`
-	ReasoningBudget *int     `json:"reasoningBudget,omitempty"`
-	Limit           Limit    `json:"limit"`
+	// ReasoningReplayBudget caps the past reasoning sent back to the model. It
+	// does not limit how much the model thinks.
+	ReasoningReplayBudget *int  `json:"reasoningReplayBudget,omitempty"`
+	Limit                 Limit `json:"limit"`
 	// Params are extra top-level request fields sent with every request to
 	// this model, such as temperature or a server-specific option.
 	Params map[string]json.RawMessage `json:"params,omitempty"`
@@ -866,8 +868,8 @@ func (c Config) resolveProviderModel(providerKey, modelKey, displayRef string) (
 	if model.ReasoningReplay != nil {
 		out.ReasoningReplay.Mode = *model.ReasoningReplay
 	}
-	if model.ReasoningBudget != nil {
-		out.ReasoningReplay.Budget = *model.ReasoningBudget
+	if model.ReasoningReplayBudget != nil {
+		out.ReasoningReplay.Budget = *model.ReasoningReplayBudget
 	}
 	if provider.Options.BaseURL != nil {
 		out.BaseURL = *provider.Options.BaseURL
@@ -1294,8 +1296,8 @@ func mergeModel(base, override Model) Model {
 	if override.ReasoningReplay != nil {
 		base.ReasoningReplay = override.ReasoningReplay
 	}
-	if override.ReasoningBudget != nil {
-		base.ReasoningBudget = override.ReasoningBudget
+	if override.ReasoningReplayBudget != nil {
+		base.ReasoningReplayBudget = override.ReasoningReplayBudget
 	}
 	if override.Params != nil {
 		base.Params = maps.Clone(override.Params)
@@ -1417,11 +1419,11 @@ func validateReasoningReplay(providerKey, modelKey string, model Model) error {
 			return fmt.Errorf("config provider %q model %q reasoningReplay must be one of off, current-turn or all", providerKey, modelKey)
 		}
 	}
-	if model.ReasoningBudget != nil && *model.ReasoningBudget <= 0 {
-		return fmt.Errorf("config provider %q model %q reasoningBudget must be positive", providerKey, modelKey)
+	if model.ReasoningReplayBudget != nil && *model.ReasoningReplayBudget <= 0 {
+		return fmt.Errorf("config provider %q model %q reasoningReplayBudget must be positive", providerKey, modelKey)
 	}
-	if model.ReasoningBudget != nil && mode == llm.ReplayAll && llm.IsDeepSeek(modelID) {
-		return fmt.Errorf("config provider %q model %q reasoningBudget cannot be used with DeepSeek reasoningReplay all", providerKey, modelKey)
+	if model.ReasoningReplayBudget != nil && mode == llm.ReplayAll && llm.IsDeepSeek(modelID) {
+		return fmt.Errorf("config provider %q model %q reasoningReplayBudget cannot be used with DeepSeek reasoningReplay all", providerKey, modelKey)
 	}
 	return nil
 }

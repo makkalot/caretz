@@ -204,51 +204,51 @@ Feature: Continuing earlier work
     And what the assistant saw from reading "notes.txt" contains "Use the integration tag"
     And the assistant's prior thinking in request 2 is ""
 
-  # Test: TestSessionsRejectNonPositiveReasoningBudget (e2e/sessions_test.go)
-  Scenario: caretz reports a zero reasoning budget before asking the assistant
+  # Test: TestSessionsRejectNonPositiveReasoningReplayBudget (e2e/sessions_test.go)
+  Scenario: caretz reports a zero reasoning replay budget before asking the assistant
     Given my caretz config is:
       """
       {
         "provider": {
           "gpu": {
             "options": {"baseURL": "$MODEL_ENDPOINT"},
-            "models": {"model": {"reasoningBudget": 0}}
+            "models": {"model": {"reasoningReplayBudget": 0}}
           }
         }
       }
       """
     When I ask caretz "check the API" with --model gpu/model
     Then caretz exits with code 1
-    And caretz's error output contains "reasoningBudget must be positive"
+    And caretz's error output contains "reasoningReplayBudget must be positive"
     And caretz did not contact the assistant
 
-  # Test: TestSessionsRejectDeepSeekReasoningBudgetWithAll (e2e/sessions_test.go)
-  Scenario: caretz reports that DeepSeek with all replay cannot use a reasoning budget
+  # Test: TestSessionsRejectDeepSeekReasoningReplayBudgetWithAll (e2e/sessions_test.go)
+  Scenario: caretz reports that DeepSeek with all replay cannot use a reasoning replay budget
     Given my caretz config is:
       """
       {
         "provider": {
           "gpu": {
             "options": {"baseURL": "$MODEL_ENDPOINT"},
-            "models": {"deepseek": {"reasoningReplay": "all", "reasoningBudget": 12}}
+            "models": {"deepseek": {"reasoningReplay": "all", "reasoningReplayBudget": 12}}
           }
         }
       }
       """
     When I ask caretz "check the API" with --model gpu/deepseek
     Then caretz exits with code 1
-    And caretz's error output contains "reasoningBudget cannot be used with DeepSeek reasoningReplay all"
+    And caretz's error output contains "reasoningReplayBudget cannot be used with DeepSeek reasoningReplay all"
     And caretz did not contact the assistant
 
   # Test: TestSessionsTrimReasoningOverBudget (e2e/sessions_test.go)
-  Scenario: caretz drops older thinking when tool steps exceed the reasoning budget
+  Scenario: caretz drops older thinking when tool steps exceed the reasoning replay budget
     Given my caretz config is:
       """
       {
         "provider": {
           "gpu": {
             "options": {"baseURL": "$MODEL_ENDPOINT"},
-            "models": {"model": {"reasoningReplay": "current-turn", "reasoningBudget": 12}}
+            "models": {"model": {"reasoningReplay": "current-turn", "reasoningReplayBudget": 12}}
           }
         }
       }

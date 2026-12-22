@@ -15,7 +15,7 @@ func TestRuntimeReasoningReplayFollowsSelectedModel(t *testing.T) {
 		Provider: map[string]config.Provider{
 			"gpu": {
 				Local: &local, Options: config.ProviderOptions{BaseURL: stringPtr("https://gpu.test/v1")},
-				Models: map[string]config.Model{"qwen": {ReasoningReplay: &all, ReasoningBudget: &budget}},
+				Models: map[string]config.Model{"qwen": {ReasoningReplay: &all, ReasoningReplayBudget: &budget}},
 			},
 			"hosted": {
 				Local: &hosted, Options: config.ProviderOptions{BaseURL: stringPtr("http://127.0.0.1:8080/v1")},

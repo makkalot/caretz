@@ -14,18 +14,18 @@ func TestLoadReasoningReplay(t *testing.T) {
 	for _, tt := range []struct {
 		name, model, fields, wantError string
 	}{
-		{"valid", "qwen", `"reasoningReplay":"all","reasoningBudget":42`, ""},
+		{"valid", "qwen", `"reasoningReplay":"all","reasoningReplayBudget":42`, ""},
 		{"invalid mode", "qwen", `"reasoningReplay":"forever"`, "reasoningReplay must be one of"},
 		{"empty mode", "qwen", `"reasoningReplay":""`, "reasoningReplay must be one of"},
-		{"zero budget", "qwen", `"reasoningBudget":0`, "reasoningBudget must be positive"},
-		{"negative budget", "qwen", `"reasoningBudget":-7`, "reasoningBudget must be positive"},
-		{"fractional budget", "qwen", `"reasoningBudget":1.5`, "reasoningBudget"},
-		{"DeepSeek default", "DeepSeek-v4", `"reasoningBudget":8`, "reasoningBudget cannot be used with DeepSeek"},
-		{"DeepSeek all", "DeepSeek-v4", `"reasoningReplay":"all","reasoningBudget":8`, "reasoningBudget cannot be used with DeepSeek"},
-		{"DeepSeek current turn", "DeepSeek-v4", `"reasoningReplay":"current-turn","reasoningBudget":8`, ""},
+		{"zero budget", "qwen", `"reasoningReplayBudget":0`, "reasoningReplayBudget must be positive"},
+		{"negative budget", "qwen", `"reasoningReplayBudget":-7`, "reasoningReplayBudget must be positive"},
+		{"fractional budget", "qwen", `"reasoningReplayBudget":1.5`, "reasoningReplayBudget"},
+		{"DeepSeek default", "DeepSeek-v4", `"reasoningReplayBudget":8`, "reasoningReplayBudget cannot be used with DeepSeek"},
+		{"DeepSeek all", "DeepSeek-v4", `"reasoningReplay":"all","reasoningReplayBudget":8`, "reasoningReplayBudget cannot be used with DeepSeek"},
+		{"DeepSeek current turn", "DeepSeek-v4", `"reasoningReplay":"current-turn","reasoningReplayBudget":8`, ""},
 		{"DeepSeek default without budget", "DeepSeek-v4", `"protocol":"chat-completions"`, ""},
 		{"non-DeepSeek default", "qwen", `"protocol":"chat-completions"`, ""},
-		{"Responses settings", "qwen", `"protocol":"responses","reasoningReplay":"all","reasoningBudget":42,"params":{"store":true}`, ""},
+		{"Responses settings", "qwen", `"protocol":"responses","reasoningReplay":"all","reasoningReplayBudget":42,"params":{"store":true}`, ""},
 		{"Chat Completions store", "qwen", `"protocol":"chat-completions","params":{"store":true}`, "params.store is not allowed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

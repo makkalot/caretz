@@ -200,47 +200,47 @@ func TestSessionsDisableReasoningReplay(t *testing.T) {
 		Request(2).Reasoning(story.Equals(""))
 }
 
-func TestSessionsRejectNonPositiveReasoningBudget(t *testing.T) {
-	s := sessions.Scenario(t, "caretz reports a zero reasoning budget before asking the assistant")
+func TestSessionsRejectNonPositiveReasoningReplayBudget(t *testing.T) {
+	s := sessions.Scenario(t, "caretz reports a zero reasoning replay budget before asking the assistant")
 	s.Given().Config(`{
   "provider": {
     "gpu": {
       "options": {"baseURL": "$MODEL_ENDPOINT"},
-      "models": {"model": {"reasoningBudget": 0}}
+      "models": {"model": {"reasoningReplayBudget": 0}}
     }
   }
 }`)
 	s.When().Ask("check the API", "--model", "gpu/model")
 	s.Then().ExitCode(1).
-		Stderr(story.Contains("reasoningBudget must be positive")).
+		Stderr(story.Contains("reasoningReplayBudget must be positive")).
 		RequestCount(0)
 }
 
-func TestSessionsRejectDeepSeekReasoningBudgetWithAll(t *testing.T) {
-	s := sessions.Scenario(t, "caretz reports that DeepSeek with all replay cannot use a reasoning budget")
+func TestSessionsRejectDeepSeekReasoningReplayBudgetWithAll(t *testing.T) {
+	s := sessions.Scenario(t, "caretz reports that DeepSeek with all replay cannot use a reasoning replay budget")
 	s.Given().Config(`{
   "provider": {
     "gpu": {
       "options": {"baseURL": "$MODEL_ENDPOINT"},
-      "models": {"deepseek": {"reasoningReplay": "all", "reasoningBudget": 12}}
+      "models": {"deepseek": {"reasoningReplay": "all", "reasoningReplayBudget": 12}}
     }
   }
 }`)
 	s.When().Ask("check the API", "--model", "gpu/deepseek")
 	s.Then().ExitCode(1).
-		Stderr(story.Contains("reasoningBudget cannot be used with DeepSeek reasoningReplay all")).
+		Stderr(story.Contains("reasoningReplayBudget cannot be used with DeepSeek reasoningReplay all")).
 		RequestCount(0)
 }
 
 func TestSessionsTrimReasoningOverBudget(t *testing.T) {
-	s := sessions.Scenario(t, "caretz drops older thinking when tool steps exceed the reasoning budget")
+	s := sessions.Scenario(t, "caretz drops older thinking when tool steps exceed the reasoning replay budget")
 	const first, second, newest = "Read API.", "Read the tests.", "Compare the files."
 	s.Given().
 		Config(`{
   "provider": {
     "gpu": {
       "options": {"baseURL": "$MODEL_ENDPOINT"},
-      "models": {"model": {"reasoningReplay": "current-turn", "reasoningBudget": 12}}
+      "models": {"model": {"reasoningReplay": "current-turn", "reasoningReplayBudget": 12}}
     }
   }
 }`).

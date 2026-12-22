@@ -35,7 +35,7 @@ Each entry under `models` is a preset. Its key is the name you pick, and
           "model": "qwen",
           "reasoning": "high",
           "reasoningReplay": "all",
-          "reasoningBudget": 4096,
+          "reasoningReplayBudget": 4096,
           "limit": { "context": 128000 }
         }
       }
@@ -78,7 +78,8 @@ defaults to `store: false` in either mode.
 Subagents, bots, goal roles, and scheduled runs use the settings of their
 selected models.
 
-Set `reasoningBudget` to a positive token count to cap replay. When thinking
+Set `reasoningReplayBudget` to a positive token count to cap replay. It limits
+the past thinking sent back, not how much the model thinks. When thinking
 exceeds the cap, Caretz drops the oldest reasoning until at most half the
 budget remains, keeping the newest entry even if it exceeds the budget by
 itself. By default, replay has no separate cap. DeepSeek with `all` requires
