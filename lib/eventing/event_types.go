@@ -1,3 +1,4 @@
+// Package eventing defines session event payloads and delivers them to subscribers.
 package eventing
 
 import (

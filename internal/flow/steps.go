@@ -1,0 +1,291 @@
+package flow
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/makkalot/caretz/lib/eventing"
+	"github.com/makkalot/caretz/lib/llm"
+)
+
+// Steps carries the current key path. Flow code uses Scope and Each to extend it.
+type Steps struct {
+	*execution
+	path   string
+	inEach bool
+}
+
+func (s *Steps) reserve(key string) (string, error) {
+	if err := s.ctx.Err(); err != nil {
+		return "", err
+	}
+	if key == "" {
+		return "", fmt.Errorf("empty flow key")
+	}
+	// Escape path segments so a literal slash cannot alias a nested key.
+	key = strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
+	if s.path != "" {
+		key = s.path + "/" + key
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waiting {
+		return "", ErrWaiting
+	}
+	if _, ok := s.keys[key]; ok {
+		return "", fmt.Errorf("duplicate flow key %q", key)
+	}
+	s.keys[key] = struct{}{}
+	return key, nil
+}
+
+func Scope(s *Steps, key string) (*Steps, error) {
+	path, err := s.reserve(key)
+	if err != nil {
+		return nil, err
+	}
+	return &Steps{execution: s.execution, path: path, inEach: s.inEach}, nil
+}
+
+type Role struct {
+	Prompt       string   `json:"prompt"`
+	Model        string   `json:"model,omitempty"`
+	AllowedTools []string `json:"allowed_tools"`
+}
+
+type AgentRequest struct {
+	RunID string
+	Key   string
+	Role  Role
+	Input json.RawMessage
+}
+
+type AgentResult struct {
+	Output         json.RawMessage
+	Usage          llm.Usage
+	ChildSessionID string
+}
+
+// AgentRunner starts a fresh child session for every request. On failure it
+// can still report usage and the child session ID.
+type AgentRunner interface {
+	RunAgent(context.Context, AgentRequest) (AgentResult, error)
+}
+
+func Agent[In, Out any](s *Steps, key string, role Role, input In, validate func(Out) error) (Out, error) {
+	data, err := json.Marshal(input)
+	if err != nil {
+		var zero Out
+		return zero, fmt.Errorf("encode agent input: %w", err)
+	}
+	identity := struct {
+		Role  Role            `json:"role"`
+		Input json.RawMessage `json:"input"`
+	}{role, data}
+	return step(s, key, identity, validate, func(ctx context.Context, path string) (AgentResult, error) {
+		if s.run.agents == nil {
+			return AgentResult{}, fmt.Errorf("flow has no agent runner")
+		}
+		return s.run.agents.RunAgent(ctx, AgentRequest{RunID: s.run.id, Key: path, Role: role, Input: data})
+	})
+}
+
+func Do[In, Out any](s *Steps, key string, input In, work func(context.Context, In) (Out, error)) (Out, error) {
+	return step[Out](s, key, input, nil, func(ctx context.Context, _ string) (AgentResult, error) {
+		result, err := work(ctx, input)
+		if err != nil {
+			return AgentResult{}, err
+		}
+		data, err := json.Marshal(result)
+		if err != nil {
+			return AgentResult{}, fmt.Errorf("encode step output: %w", err)
+		}
+		return AgentResult{Output: data}, nil
+	})
+}
+
+func step[Out any](s *Steps, key string, input any, validate func(Out) error, work func(context.Context, string) (AgentResult, error)) (Out, error) {
+	var zero Out
+	path, err := s.reserve(key)
+	if err != nil {
+		return zero, err
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return zero, fmt.Errorf("encode step %q input: %w", path, err)
+	}
+	if result, ok := savedStep(s, path, data, validate); ok {
+		return result, nil
+	}
+	value, err := saveValue(s.ctx, s.run.blobs, data)
+	if err != nil {
+		return zero, fmt.Errorf("save step %q input: %w", path, err)
+	}
+	event := eventing.FlowEvent{Type: eventing.FlowStepStarted, Key: path, Input: value}
+	if err := s.emit(event); err != nil {
+		return zero, err
+	}
+	var attempt AgentResult
+	err = s.ctx.Err()
+	if err == nil {
+		attempt, err = work(s.ctx, path)
+	}
+	event.Type, event.ChildSessionID = eventing.FlowStepCompleted, attempt.ChildSessionID
+	if attempt.Usage != (llm.Usage{}) {
+		event.Usage = &attempt.Usage
+	}
+	var result Out
+	if err == nil {
+		result, err = decodeResult(attempt.Output, validate)
+	}
+	if err == nil {
+		// Compact and escape the JSON exactly as the envelope does.
+		var data json.RawMessage
+		data, err = json.Marshal(attempt.Output)
+		if err == nil {
+			event.Output, err = saveValue(s.ctx, s.run.blobs, data)
+		}
+	}
+	if err != nil {
+		event.Type, event.Error = eventing.FlowStepFailed, err.Error()
+	}
+	if saveErr := s.emit(event); saveErr != nil {
+		return zero, saveErr
+	}
+	if err != nil {
+		return zero, fmt.Errorf("step %q: %w", path, err)
+	}
+	return result, nil
+}
+
+func savedStep[Out any](s *Steps, path string, input json.RawMessage, validate func(Out) error) (Out, bool) {
+	var zero Out
+	s.mu.Lock()
+	old := s.state.Steps[path]
+	s.mu.Unlock()
+	if old.Status != eventing.FlowDone {
+		return zero, false
+	}
+	previousInput, err := ReadValue(s.ctx, s.run.blobs, old.Input)
+	if err != nil || !bytes.Equal(previousInput, input) {
+		return zero, false
+	}
+	output, err := ReadValue(s.ctx, s.run.blobs, old.Output)
+	if err != nil {
+		return zero, false
+	}
+	result, err := decodeResult(output, validate)
+	return result, err == nil
+}
+
+func decodeResult[Out any](output json.RawMessage, validate func(Out) error) (Out, error) {
+	var result Out
+	if err := json.Unmarshal(output, &result); err != nil {
+		return result, fmt.Errorf("decode step output: %w", err)
+	}
+	if validate != nil {
+		if err := validate(result); err != nil {
+			return result, fmt.Errorf("validate step output: %w", err)
+		}
+	}
+	return result, nil
+}
+
+type ItemResult[Out any] struct {
+	Value Out
+	Err   error
+}
+
+// Each runs up to three item functions concurrently by default. Item functions
+// are orchestration: use Do or Agent for work that should be saved and replayed.
+// The optional limit applies to this Each invocation.
+func Each[Item, Out any](s *Steps, key string, items []Item, id func(Item) string, work func(context.Context, *Steps, Item) (Out, error), limit ...int) ([]ItemResult[Out], error) {
+	group, err := Scope(s, key)
+	if err != nil {
+		return nil, err
+	}
+	parallel := 3
+	if len(limit) > 0 {
+		if len(limit) != 1 || limit[0] < 1 {
+			return nil, fmt.Errorf("Each requires one positive concurrency limit")
+		}
+		parallel = limit[0]
+	}
+	group.inEach = true
+	scopes := make([]*Steps, len(items))
+	for i, item := range items {
+		scopes[i], err = Scope(group, id(item))
+		if err != nil {
+			return nil, err
+		}
+	}
+	results := make([]ItemResult[Out], len(items))
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(parallel, len(items)) {
+		workers.Go(func() {
+			for s.ctx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= len(items) {
+					return
+				}
+				results[i].Value, results[i].Err = work(s.ctx, scopes[i], items[i])
+			}
+		})
+	}
+	workers.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.saveErr != nil {
+		return nil, s.saveErr
+	}
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func Human(s *Steps, key string, question eventing.FlowQuestion) (string, error) {
+	if s.inEach {
+		return "", fmt.Errorf("Human cannot be called inside Each")
+	}
+	path, err := s.reserve(key)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	previous, auto := s.state.questions[path], s.state.AutoApprove
+	pending := s.state.Pending != nil && s.state.Pending.Key == path
+	s.mu.Unlock()
+	currentJSON, err := json.Marshal(question)
+	if err != nil {
+		return "", fmt.Errorf("encode question %q: %w", path, err)
+	}
+	previousJSON, err := json.Marshal(previous.Question)
+	if err != nil {
+		return "", fmt.Errorf("encode saved question %q: %w", path, err)
+	}
+	same := bytes.Equal(previousJSON, currentJSON)
+	if same && previous.Answer != nil {
+		return previous.Answer.Text, nil
+	}
+	if !same || !pending {
+		if err := s.emit(eventing.FlowEvent{Type: eventing.FlowQuestionAsked, Key: path, Question: &question}); err != nil {
+			return "", err
+		}
+	}
+	if auto && question.Default != nil {
+		answer := eventing.FlowAnswer{Text: *question.Default, UsedDefault: true}
+		err := s.emit(eventing.FlowEvent{Type: eventing.FlowQuestionAnswered, Key: path, Answer: &answer})
+		return answer.Text, err
+	}
+	s.mu.Lock()
+	s.waiting = true
+	s.mu.Unlock()
+	return "", ErrWaiting
+}
