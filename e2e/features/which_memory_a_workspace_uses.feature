@@ -720,6 +720,7 @@ Feature: Which memory a workspace uses
       {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
       """
     And the folder "." is a git repository
+    And I trust this project
     And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
@@ -784,6 +785,7 @@ Feature: Which memory a workspace uses
       {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
       """
     And the folder "." is a git repository
+    And I trust this project
     And a file ".caretz/agents/reviewer.md" containing:
       """
       ---

@@ -61,9 +61,10 @@ func agentHookSources(dirs []string, workspaceDir string) []hooks.Source {
 // resolveHooks collects hooks and permissions from caretz profiles and, when
 // claudeCompat.settings is on, Claude Code's settings files. Workspace hooks
 // and allow rules apply only once trusted: trustFlag trusts their current
-// content and records it, so later runs trust it until it changes. version
-// is the caretz version hooks see in their input.
-func resolveHooks(fileConfig config.Config, cwd, homeConfigPath string, agentsDirs []string, version string, trustFlag bool, stderr io.Writer) (hookSetup, error) {
+// content and records it, so later runs trust it until it changes. Without the
+// flag, confirm asks the user instead; it is nil when nobody can answer.
+// version is the caretz version hooks see in their input.
+func resolveHooks(fileConfig config.Config, cwd, homeConfigPath string, agentsDirs []string, version string, trustFlag bool, confirm trustConfirm, stderr io.Writer) (hookSetup, error) {
 	var sources []hooks.Source
 	for _, source := range fileConfig.PolicySources {
 		scope := hooks.ScopeWorkspace
@@ -98,22 +99,42 @@ func resolveHooks(fileConfig config.Config, cwd, homeConfigPath string, agentsDi
 			}
 		}
 	}
-	agentSources := agentHookSources(agentsDirs, subagents.AgentsDir(cwd))
+	// An untrusted project's agents don't load, but their hooks still count
+	// here, so trusting the project trusts what is there now.
+	agentSources := agentHookSources(protectedAgentDirs(cwd, agentsDirs), subagents.AgentsDir(cwd))
 	if len(sources) == 0 && len(agentSources) == 0 {
 		return setup, nil
 	}
-	hash := hooks.TrustHash(append(slices.Clone(sources), agentSources...))
-	store := hooks.TrustStore{Path: hooks.TrustStorePath(homeConfigPath)}
+	hash := hooks.TrustHash(cwd, append(slices.Clone(sources), agentSources...))
+	store := trustStore(homeConfigPath)
 	trusted, err := store.Trusted(cwd, hash)
 	if err != nil {
 		return setup, err
 	}
-	if !trusted && trustFlag {
+	accepted := trustFlag
+	if !trusted && !trustFlag && confirm != nil {
+		untrusted := hooks.Build(sources, false).Untrusted
+		for _, source := range agentSources {
+			if source.Scope.InWorkspace() {
+				untrusted = append(untrusted, source.Path+": hooks")
+			}
+		}
+		// Some settings, such as additionalDirectories, count for the hash
+		// but never apply, so there may be nothing to ask about.
+		if len(untrusted) > 0 {
+			if accepted, err = confirm(hooksTrustQuestion(cwd, untrusted)); err != nil {
+				return setup, err
+			}
+		}
+	}
+	if !trusted && accepted {
 		if err := store.Trust(cwd, hash); err != nil {
 			return setup, err
 		}
 		trusted = true
-		output.Warnf(stderr, "trusted this workspace's hooks and allow rules as they are now; a change to them needs --trust-workspace-hooks again")
+		if trustFlag {
+			output.Warnf(stderr, "trusted this workspace's hooks and allow rules as they are now; a change to them needs --trust-workspace again")
+		}
 	}
 	setup.policy = hooks.Build(sources, trusted)
 	setup.policy.Version = version
@@ -129,7 +150,7 @@ func resolveHooks(fileConfig config.Config, cwd, homeConfigPath string, agentsDi
 		setup.policy.TrustAgentHooks(source.Path, source.Hooks)
 	}
 	if len(untrustedAgents) > 0 {
-		output.Warnf(stderr, "hooks in workspace agents are not trusted, ignored: %s; run once with --trust-workspace-hooks to trust them", strings.Join(untrustedAgents, ", "))
+		output.Warnf(stderr, "hooks in workspace agents are not trusted, ignored: %s; run once with --trust-workspace to trust them", strings.Join(untrustedAgents, ", "))
 	}
 	// Without a home directory, ~/ rules stay unmapped and only stop the file
 	// tools.

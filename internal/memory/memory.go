@@ -32,7 +32,7 @@ func Scope(workspace string, owner libmemory.Owner) libmemory.Scope {
 // is the readable path plus a short hash, so two paths that read the same
 // once their separators are replaced still get different keys.
 func ProjectKey(workspace string) string {
-	root := projectRoot(workspace)
+	root := ProjectRoot(workspace)
 	sum := sha256.Sum256([]byte(root))
 	var b strings.Builder
 	for _, r := range root {
@@ -53,9 +53,10 @@ func ProjectKey(workspace string) string {
 	return name + "-" + hex.EncodeToString(sum[:4])
 }
 
-// projectRoot finds the folder that identifies workspace's project: the main
-// checkout of the git repository that contains it, or workspace itself.
-func projectRoot(workspace string) string {
+// ProjectRoot finds the folder that identifies workspace's project: the main
+// checkout of the git repository that contains it, or workspace itself. Memory
+// and workspace trust are both kept per project.
+func ProjectRoot(workspace string) string {
 	dir := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
@@ -87,7 +88,7 @@ func projectRoot(workspace string) string {
 // linkedWorktreeMain returns the main checkout of the linked worktree whose
 // .git file is marker, or "" when marker isn't one. The repository must point
 // back at marker, so a .git file a cloned repository ships can't claim
-// another project's memory.
+// another project's memory or the trust the user gave it.
 func linkedWorktreeMain(marker string) string {
 	data, err := os.ReadFile(marker)
 	if err != nil {

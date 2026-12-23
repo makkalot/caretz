@@ -6,7 +6,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationProjectRules (e2e/customization_test.go)
   Scenario: caretz follows the rules in my project's AGENTS.md
-    Given a file "AGENTS.md" containing:
+    Given I trust this project
+    And a file "AGENTS.md" containing:
       """
       - Run `go test ./...` after Go changes.
       """
@@ -17,7 +18,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationOwnSystemPromptKeepsRules (e2e/customization_test.go)
   Scenario: my own system prompt still keeps the project's rules
-    Given a file "AGENTS.md" containing:
+    Given I trust this project
+    And a file "AGENTS.md" containing:
       """
       - Ask before changing a public API.
       """
@@ -29,7 +31,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationSkillOffered (e2e/customization_test.go)
   Scenario: caretz knows about the skills in my project
-    Given a file ".caretz/skills/release-check/SKILL.md" containing:
+    Given I trust this project
+    And a file ".caretz/skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -48,7 +51,8 @@ Feature: Teaching caretz my project
   # Test: TestCustomizationInvalidSkillSkipped (e2e/customization_test.go)
   Scenario: a broken skill is left out without breaking the others
     A SKILL.md without a description isn't offered; the valid skill beside it still is.
-    Given a file ".caretz/skills/release-check/SKILL.md" containing:
+    Given I trust this project
+    And a file ".caretz/skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -73,7 +77,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationSkillLoaded (e2e/customization_test.go)
   Scenario: caretz follows a skill when the task needs it
-    Given a file ".caretz/skills/release-check/SKILL.md" containing:
+    Given I trust this project
+    And a file ".caretz/skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -91,7 +96,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationPersonalSkill (e2e/customization_test.go)
   Scenario: my personal skills are available in every project
-    Given a file "~/.config/caretz/skills/release-check/SKILL.md" containing:
+    Given I trust this project
+    And a file "~/.config/caretz/skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -106,7 +112,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationProjectSkillOverridesPersonal (e2e/customization_test.go)
   Scenario: a project skill replaces my personal skill with the same name
-    Given a file "~/.config/caretz/skills/release-check/SKILL.md" containing:
+    Given I trust this project
+    And a file "~/.config/caretz/skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -132,7 +139,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationClaudeSkills (e2e/customization_test.go)
   Scenario: skills I already keep for Claude work without copying
-    Given a file ".claude/skills/release-check/SKILL.md" containing:
+    Given I trust this project
+    And a file ".claude/skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -149,7 +157,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationSubagent (e2e/customization_test.go)
   Scenario: caretz hands a focused job to a specialist agent
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes for bugs.
@@ -167,7 +176,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationBackgroundSubagentFinishesBeforeExit (e2e/customization_test.go)
   Scenario: a one-shot run waits for a specialist agent working in the background
-    Given a file ".caretz/agents/searcher.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/searcher.md" containing:
       """
       ---
       description: Searches the code.
@@ -194,7 +204,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationSubagentResumesAfterCaretzIsKilled (e2e/customization_test.go)
   Scenario: a specialist agent cut short by a crash picks up where it stopped
-    Given a file ".caretz/agents/searcher.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/searcher.md" containing:
       """
       ---
       description: Searches the code.
@@ -228,7 +239,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationBackgroundSubagentCanChangeFiles (e2e/customization_test.go)
   Scenario: a specialist agent that can change files does so in the background
-    Given a file ".caretz/agents/fixer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/fixer.md" containing:
       """
       ---
       description: Fixes bugs.
@@ -255,7 +267,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationCoordinatorDelegatesChanges (e2e/customization_test.go)
   Scenario: a coordinating session can't change files, so it delegates the change to an agent that can
-    Given my caretz config is:
+    Given I trust this project
+    And my caretz config is:
       """
       {
         "profile": "coordinator",
@@ -301,7 +314,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationCoordinatorDirectChangeFails (e2e/customization_test.go)
   Scenario: a coordinating session's own commands can't change files
-    Given my caretz config is:
+    Given I trust this project
+    And my caretz config is:
       """
       {
         "profile": "coordinator",
@@ -332,7 +346,8 @@ Feature: Teaching caretz my project
   # Test: TestCustomizationCoordinatorModeCannotBeSwitched (e2e/customization_test.go)
   Scenario: a coordinating session stays read-only when my editor asks for build mode
     The profile's main block fixes the session's mode, so only its subagents can change files.
-    Given my caretz config is:
+    Given I trust this project
+    And my caretz config is:
       """
       {
         "profile": "coordinator",
@@ -362,7 +377,8 @@ Feature: Teaching caretz my project
 
   # Test: TestCustomizationPlanFlagKeepsCoordinatorSubagentsReadOnly (e2e/customization_test.go)
   Scenario: with --plan, the subagents of a coordinating session can't change files either
-    Given my caretz config is:
+    Given I trust this project
+    And my caretz config is:
       """
       {
         "profile": "coordinator",

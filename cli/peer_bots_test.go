@@ -37,6 +37,7 @@ func TestRuntimePeerBotsListsBotsWithState(t *testing.T) {
 	var stderr bytes.Buffer
 	runtime, code := cli.BuildRuntime(context.Background(), []string{
 		"--workspace", workspace,
+		"--trust-workspace",
 		"--base-url", "http://127.0.0.1:1/v1",
 		"--model", "test-model",
 		"--no-model-discovery",

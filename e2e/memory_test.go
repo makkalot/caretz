@@ -95,6 +95,7 @@ func TestMemoryHiddenFromFileTools(t *testing.T) {
 func TestMemoryPeerBotKeepsItsOwn(t *testing.T) {
 	s := memoryFeature.Scenario(t, "a peer bot gets its own memory, not the project's")
 	s.Given().
+		Trust(".").
 		File(".caretz/agents/reviewer.md", reviewerBot).
 		ProjectMemoryFile("memory.md", projectMemory).
 		ProjectMemoryFile("peers/reviewer/memory.md", "- Already approved the config loader design. (2026-12-01)\n").
@@ -218,6 +219,7 @@ func TestMemoryToolUpdatesAnEntry(t *testing.T) {
 func TestMemoryPeerBotSavesItsOwn(t *testing.T) {
 	s := memoryFeature.Scenario(t, "a peer bot saves to its own memory")
 	s.Given().
+		Trust(".").
 		File(".caretz/agents/reviewer.md", reviewerBot).
 		Config(noReview).
 		Model(story.Calls("Memory", `{"action":"add","target":"project","text":"Approved the config loader design."}`)).

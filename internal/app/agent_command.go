@@ -106,6 +106,18 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		output.Errorf(stderr, "%v", err)
 		return 2
 	}
+	// Before the bot's profile is read, which can come from the project.
+	if prompt == "" && isTerminalStream(stdin) && isTerminalWriter(stderr) {
+		confirm := terminalTrustConfirm(stdin, stderr)
+		declined, err := askWorkspaceTrust(&baseFlags, confirm)
+		if err != nil {
+			output.Errorf(stderr, "%v", err)
+			return 1
+		}
+		if !declined {
+			baseFlags.confirmHooks = confirm
+		}
+	}
 	if peerName != "" {
 		// A bot's history lives in one stable session per workspace.
 		selectedAdapter, flagSessionID = peerAdapter, peerName
@@ -689,16 +701,11 @@ func applyPeerProfile(flags *baseFlagValues, name string) error {
 	if flags.Changed["profile"] {
 		return nil
 	}
-	cwd, configRoot, err := flagRoots(flags)
+	agentsDirs, err := loadableAgentDirs(flags)
 	if err != nil {
 		return err
 	}
-	homeAgentsDir, err := config.HomeAgentsDir()
-	if err != nil {
-		return err
-	}
-	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
-	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied), name)
+	def, err := subagents.LoadFromDirs(agentsDirs, name)
 	if err != nil || !def.IsPeer() || def.Profile == "" {
 		// preparePeerLaunch reports a missing or non-peer definition.
 		return nil

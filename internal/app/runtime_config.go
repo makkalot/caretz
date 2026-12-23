@@ -380,7 +380,9 @@ type taskToggleFlag struct {
 }
 
 type baseFlagValues struct {
-	resumeModel            string
+	resumeModel string
+	// confirmHooks asks about new or changed hooks; nil when nobody can answer.
+	confirmHooks           trustConfirm
 	Workspace              string         `flag:"workspace" help:"Workspace directory for tools, sandbox, config discovery, and AGENTS.md" group:"Workspace and configuration"`
 	ConfigRoot             string         `flag:"config-root" help:"Directory for project config, sessions, and agents. Defaults to .caretz; overrides CARETZ_CONFIG_ROOT." group:"Workspace and configuration"`
 	Profile                string         `flag:"profile" help:"Advanced runtime profile (defaults to general)" group:"Workspace and configuration"`
@@ -413,7 +415,8 @@ type baseFlagValues struct {
 	AllowDocker            bool           `flag:"allow-docker" help:"Allow sandboxed Bash commands to use the host Docker daemon" group:"Execution and sandbox"`
 	AskSandboxOff          bool           `flag:"ask-sandbox-off" help:"Ask before rerunning a sandbox-blocked Bash command outside the sandbox" group:"Execution and sandbox"`
 	PermissionTimeout      time.Duration  `flag:"permission-timeout" default:"0" help:"Deny an unanswered permission request after this long; 0 waits until answered" group:"Execution and sandbox"`
-	TrustWorkspaceHooks    bool           `flag:"trust-workspace-hooks" help:"Trust this workspace's hooks and permission allow rules as they are now, and remember it until they change" group:"Execution and sandbox"`
+	TrustWorkspace         bool           `flag:"trust-workspace" help:"Trust this project and remember it: load its AGENTS.md, skills, and agents, and run its hooks and permission allow rules until those change" group:"Execution and sandbox"`
+	TrustWorkspaceHooks    bool           `flag:"trust-workspace-hooks" help:"Old name for --trust-workspace" group:"Execution and sandbox"`
 	SessionExec            bool           `flag:"session-exec" help:"Use persistent native execution state for Bash commands (default true; false runs each command on its own)" group:"Execution and sandbox"`
 	PlanMode               bool           `flag:"plan" help:"Run in plan mode: disable file mutation tools and make Bash sandbox read-only" group:"Execution and sandbox"`
 	ReadableRoots          stringListFlag `flag:"read-root" help:"Additional directory that tools and the sandbox may read from. Can be specified multiple times." group:"Execution and sandbox"`
@@ -690,25 +693,39 @@ func runtimeReadableResourceRoots(cwd string, skillDirs, agentDirs []string) []s
 	return existingDirs(paths)
 }
 
-func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSupplied bool) []string {
+// projectSkillDirs are the skill directories a project can bring, relative to
+// it; later ones override earlier ones.
+var projectSkillDirs = []string{
+	filepath.Join(".claude", "skills"),
+	filepath.Join(".agents", "skills"),
+	filepath.Join(".caretz", "skills"),
+}
+
+// skillDirsForRuntime lists the directories skills load from. The project's
+// own are included only when the user trusts it.
+func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSupplied, trusted bool) []string {
 	dirs := []string{homeSkillsDir}
 	if configRootSupplied {
 		dirs = append(dirs, filepath.Join(configRoot, "skills"))
 	}
-	dirs = append(dirs,
-		filepath.Join(cwd, ".claude", "skills"),
-		filepath.Join(cwd, ".agents", "skills"),
-		filepath.Join(cwd, ".caretz", "skills"),
-	)
+	if trusted {
+		for _, dir := range projectSkillDirs {
+			dirs = append(dirs, filepath.Join(cwd, dir))
+		}
+	}
 	return dirs
 }
 
-func agentDirsForRuntime(homeAgentsDir, cwd, configRoot string, configRootSupplied bool) []string {
+// agentDirsForRuntime lists the directories agents load from. The project's
+// own is included only when the user trusts it.
+func agentDirsForRuntime(homeAgentsDir, cwd, configRoot string, configRootSupplied, trusted bool) []string {
 	dirs := []string{homeAgentsDir}
 	if configRootSupplied {
 		dirs = append(dirs, filepath.Join(configRoot, "agents"))
 	}
-	dirs = append(dirs, filepath.Join(cwd, ".caretz", "agents"))
+	if trusted {
+		dirs = append(dirs, filepath.Join(cwd, ".caretz", "agents"))
+	}
 	return dirs
 }
 

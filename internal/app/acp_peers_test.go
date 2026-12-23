@@ -178,6 +178,7 @@ func TestACPSessionSendsAndReceivesPeerMessages(t *testing.T) {
 	workspace := writeACPPeerWorkspace(t)
 	provider := newPeerACPProvider()
 	rt := newTestACPRuntime(t, workspace, provider)
+	trustTestWorkspace(t, rt.HomeConfigPath, workspace)
 	writer, stop := serveACPInBackground(t, rt)
 
 	writeRPC(t, writer, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"sessionId":"s1","cwd":`+quoteJSON(workspace)+`}}`)
@@ -538,6 +539,7 @@ func TestACPSessionLoadDeliversWaitingPeerMessageAfterReplay(t *testing.T) {
 	workspace := writeACPPeerWorkspace(t)
 	provider := newPeerACPProvider()
 	rt := newTestACPRuntime(t, workspace, provider)
+	trustTestWorkspace(t, rt.HomeConfigPath, workspace)
 
 	writer, stop := serveACPInBackground(t, rt)
 	writeRPC(t, writer, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"sessionId":"s1","cwd":`+quoteJSON(workspace)+`}}`)

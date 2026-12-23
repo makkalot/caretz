@@ -7,8 +7,26 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/makkalot/caretz/internal/hooks"
 	"github.com/makkalot/caretz/internal/memory"
 )
+
+// Trust records that I trusted the project in the folder rel, "." for the
+// workspace itself, in an earlier session. It covers the files the project
+// brings, not its hooks or allow rules.
+func (g *Given) Trust(rel string) *Given {
+	g.s.t.Helper()
+	text := "I trust this project"
+	if rel != "." {
+		text = fmt.Sprintf("I trust the project in %q", rel)
+	}
+	g.s.record(phaseGiven, text, nil)
+	store := hooks.TrustStore{Path: hooks.TrustStorePath(filepath.Join(g.s.Env.Home, ".config", "caretz", "config.json"))}
+	if err := store.TrustFolder(g.s.path(rel)); err != nil {
+		g.s.t.Fatal(err)
+	}
+	return g
+}
 
 // ProjectMemoryPlaceholder stands for the memory folder of the project caretz
 // works in, in scripted tool arguments, so a .feature file never shows a

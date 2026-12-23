@@ -217,6 +217,7 @@ Feature: Checking caretz's work with hooks
       """
       {"profiles": {"general": {"permissions": {"deny": ["Bash(rm *)"]}}}}
       """
+    And I trust this project
     And a file ".caretz/agents/cleaner.md" containing:
       """
       ---
@@ -269,7 +270,7 @@ Feature: Checking caretz's work with hooks
     Then caretz finishes successfully
     And the file "hook-ran" does not exist
     And caretz's error output contains "workspace settings are not trusted"
-    And caretz's error output contains "--trust-workspace-hooks"
+    And caretz's error output contains "run once with --trust-workspace to trust them"
 
   # Test: TestHooksTextShowsAsHookLinesNotTags (e2e/hooks_test.go)
   Scenario: what hooks add shows as [hooks] lines, not as part of my messages
@@ -403,7 +404,9 @@ Feature: Checking caretz's work with hooks
 
   # Test: TestHooksWorkspaceAgentHooksNeedTrust (e2e/hooks_test.go)
   Scenario: hooks in a project's agent file don't run until I trust them
-    Given a file ".caretz/agents/builder.md" containing:
+    I trusted the project before its agent had hooks. The agent loads, but new hooks need trust again.
+    Given I trust this project
+    And a file ".caretz/agents/builder.md" containing:
       """
       ---
       description: Builds the project.

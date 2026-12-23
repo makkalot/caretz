@@ -31,7 +31,9 @@ in Zed's `settings.json`, using the absolute path to the binary:
 
 Open the agent panel, start a new Caretz thread, and give it a task. Zed
 sends the project folder as the workspace, so `AGENTS.md`, skills, and
-`.caretz/config.json` from that project apply. If your Zed version uses a
+`.caretz/config.json` from that project apply. The editor can't ask whether you
+[trust the project](customization/trust.md), so run
+`caretz --trust-workspace` in it once first. If your Zed version uses a
 different key for external agents, follow Zed's external-agent documentation;
 the command is always `caretz acp`.
 
