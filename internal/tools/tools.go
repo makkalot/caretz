@@ -187,6 +187,9 @@ type Tool struct {
 	// model calls it through SessionTool once a <caretz-tools> notice in the
 	// conversation describes it.
 	Deferred bool
+	// OnDemand keeps a deferred tool from enabling the shared dispatcher
+	// until the conversation includes its announcement.
+	OnDemand bool
 }
 
 func (r *Registry) WithWorkspaceDir(dir string) *Registry {
@@ -1096,7 +1099,7 @@ func (r *Registry) ToolDefinitions() []llm.ToolDefinition {
 				defs = append(defs, r.sessionTools[name].Definition)
 			}
 		}
-		if r.hasDeferredSessionTools() {
+		if r.hasDefaultDeferredSessionTools() {
 			defs = append(defs, sessionToolDefinition())
 		}
 	}

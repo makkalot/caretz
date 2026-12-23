@@ -54,7 +54,12 @@ func (r *Registry) fetchDirectHTTP(ctx context.Context, rawURL string, maxBytes 
 		return "", fmt.Errorf("unsupported content type: %s", contentType)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
+	readLimit := maxBytes
+	if contentType == "" || strings.Contains(contentType, "html") {
+		// Allow bounded room for markup before fetchWeb caps the extracted text.
+		readLimit *= 4
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(readLimit)+1))
 	if err != nil {
 		return "", fmt.Errorf("read http response: %w", err)
 	}

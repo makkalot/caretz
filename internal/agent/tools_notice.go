@@ -5,11 +5,28 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/makkalot/caretz/internal/sessiontools"
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/llm"
 )
 
 var toolsNoticePattern = regexp.MustCompile(`(?s)\n*<caretz-tools names="([^"]*)">.*?</caretz-tools>`)
+
+func (a *AgentSession) announcePromptTools(prompt string) {
+	a.integrationMu.Lock()
+	var announcers []sessiontools.PromptToolAnnouncer
+	for _, integration := range a.integrations {
+		if announcer, ok := integration.(sessiontools.PromptToolAnnouncer); ok {
+			announcers = append(announcers, announcer)
+		}
+	}
+	a.integrationMu.Unlock()
+	for _, announcer := range announcers {
+		if names := announcer.PromptTools(prompt); len(names) != 0 {
+			a.AnnounceSessionTools(names...)
+		}
+	}
+}
 
 // AnnounceSessionTools asks for the deferred session tools among names to be
 // described to the model. The description goes on the next user message, not

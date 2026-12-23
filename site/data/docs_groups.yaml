@@ -11,6 +11,7 @@
     - /docs/cli
     - /docs/sessions
     - /docs/goals
+    - /docs/flows
     - /docs/schedules
 - group: Sandboxing
   items:

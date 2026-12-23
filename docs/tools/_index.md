@@ -46,6 +46,31 @@ Tool names are case-insensitive in `--tools` and `--disable-tool`. To keep the
 same set every time, put `tools` or `disabledTools` in a
 [profile](../profiles/custom-profiles.md).
 
+## Flow Tools
+
+In a saved main session, Caretz announces these deferred tools with a short
+list of available flows when you ask about flows or the session has runs.
+The model calls them through `SessionTool`. Flow child agents and their
+subagents never receive them.
+
+| Tool | What it does |
+| --- | --- |
+| `FlowStart` | Start a registered flow, such as [research](../flows/_index.md). |
+| `FlowStatus` | List this session's runs or inspect one. |
+| `FlowStep` | Show a saved step's input, output, or error. |
+| `FlowControl` | Answer, resume, retry, restart, or cancel a run. |
+
+With `FlowControl`, answering a pending flow question opens the original
+question for you to answer directly. The model cannot supply an answer.
+When no question picker is available, use `/flow:answer`.
+
+Only you can pass `--yes` with `/research`. The model can start a flow only
+if it declares `AllowModelStart: true`. For flows marked `EditsFiles: true`,
+the model asks you before starting, retrying, or restarting. It also needs
+your confirmation to resume a run you cancelled. See
+[Inspect and continue a run](../flows/manage.md) for the corresponding
+slash commands.
+
 ## Add Your Own
 
 - [Add tools to the CLI](custom-cli.md): ship your own `caretz` binary with

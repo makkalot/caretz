@@ -25,6 +25,11 @@ type Integration interface {
 	Close() error
 }
 
+// PromptToolAnnouncer selects deferred tools relevant to a user's prompt.
+type PromptToolAnnouncer interface {
+	PromptTools(string) []string
+}
+
 type Factory func(SessionEventGateway) (Integration, error)
 
 type asyncRequestKey struct{}
