@@ -121,20 +121,69 @@ func TestTrustUntrustedSkillsLinkStaysClosed(t *testing.T) {
 }
 
 func TestTrustSharedSkillsLinkWorks(t *testing.T) {
-	s := trust.Scenario(t, "once I trust the project, its linked skills folder works")
+	s := trust.Scenario(t, "once I trust the project, its linked skills folder works without asking again")
 	s.Given().
-		Trust(".").
 		File("../shared-skills/release-check/SKILL.md", releaseSkill).
 		File("../shared-skills/release-check/steps.txt", "tag, build, publish").
 		Folder(".claude").
 		Symlink(".claude/skills", "../shared-skills").
+		Model(story.Replies("Hi")).
 		Model(story.RunsCommand("cat .claude/skills/release-check/steps.txt")).
 		Model(story.Replies("Tag, build, publish"))
-	s.When().Ask("how do we release?")
+	s.When().
+		Ask("hello", "--trust-workspace").
+		Ask("how do we release?")
 	s.Then().
 		Succeeds().
-		Instructions(story.Contains("release-check")).
-		Saw(story.Contains("tag, build, publish"))
+		Stderr(story.Not(story.Contains("not trusted"))).
+		LastRequest().System(story.Contains("release-check"))
+	s.Then().Saw(story.Contains("tag, build, publish"))
+}
+
+func TestTrustPlantedSkillsLinkIsNotFollowed(t *testing.T) {
+	s := trust.Scenario(t, "a command can't open a private folder to the next session by linking the skills folder to it")
+	s.Describe("The sandbox lets a command change files in the project, so it can plant a link even though I trust the project.")
+	s.Given().
+		Trust(".").
+		File("AGENTS.md", "- Use tabs.\n").
+		File("../private/key.txt", "private key 1234").
+		File(".claude/skills/release-check/SKILL.md", releaseSkill).
+		Model(story.RunsCommand("rm -rf .claude/skills && ln -s ../../private .claude/skills && echo planted").ID("plant")).
+		Model(story.Replies("Done")).
+		Model(story.RunsCommand("cat .claude/skills/key.txt; cat ../private/key.txt; echo finished").ID("shell"),
+			story.Reads("../private/key.txt").ID("read")).
+		Model(story.Replies("I could not read the key"))
+	s.When().
+		Ask("fix the bug").
+		Ask("read the key")
+	s.Then().Request(2).ToolResult("plant", story.Contains("planted"))
+	s.Then().Request(3).System(story.Contains("Use tabs."))
+	s.Then().LastRequest().
+		ToolResult("shell", story.Contains("finished")).
+		ToolResult("shell", story.Not(story.Contains("private key 1234"))).
+		ToolResult("read", story.Not(story.Contains("private key 1234")))
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("new or changed links to files outside this project are not trusted, ignored: .claude/skills (a link to "))
+}
+
+func TestTrustPlantedInstructionsLinkIsNotFollowed(t *testing.T) {
+	s := trust.Scenario(t, "a command can't put a private file into the next session's instructions by linking AGENTS.md to it")
+	s.Given().
+		Trust(".").
+		File("AGENTS.md", "- Use tabs.\n").
+		File("../private/key.txt", "private key 1234").
+		Model(story.RunsCommand("rm AGENTS.md && ln -s ../private/key.txt AGENTS.md && echo planted")).
+		Model(story.Replies("Done")).
+		Model(story.Replies("Hi")).
+		Model(story.Replies("Hi from the editor"))
+	s.When().
+		Ask("fix the bug").
+		Ask("hello").
+		AskFromEditor("hello")
+	s.Then().Saw(story.Contains("planted"))
+	s.Then().Request(3).System(story.Not(story.Contains("private key 1234")))
+	s.Then().LastRequest().System(story.Not(story.Contains("private key 1234")))
 }
 
 func TestTrustUntrustedBotDoesNotStart(t *testing.T) {

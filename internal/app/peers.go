@@ -97,7 +97,7 @@ func isPeerBot(flags *baseFlagValues, name string) bool {
 		return false
 	}
 	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
-	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, true), name)
+	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, workspaceTrust{folder: true}), name)
 	return err == nil && def.IsPeer()
 }
 

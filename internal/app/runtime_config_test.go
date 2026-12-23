@@ -515,7 +515,7 @@ func TestRuntimeResourceDirsIncludeCompatibleWorkspaceSkills(t *testing.T) {
 	homeAgents := filepath.Join(t.TempDir(), "home", "agents")
 	configRoot := filepath.Join(cwd, ".caretz")
 
-	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, false, true)
+	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, false, workspaceTrust{folder: true})
 	wantSkillDirs := []string{
 		homeSkills,
 		filepath.Join(cwd, ".claude", "skills"),
@@ -526,7 +526,7 @@ func TestRuntimeResourceDirsIncludeCompatibleWorkspaceSkills(t *testing.T) {
 		t.Fatalf("skillDirs = %#v, want %#v", skillDirs, wantSkillDirs)
 	}
 
-	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, false, true)
+	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, false, workspaceTrust{folder: true})
 	wantAgentDirs := []string{homeAgents, filepath.Join(cwd, ".caretz", "agents")}
 	if fmt.Sprint(agentDirs) != fmt.Sprint(wantAgentDirs) {
 		t.Fatalf("agentDirs = %#v, want %#v", agentDirs, wantAgentDirs)
@@ -539,7 +539,7 @@ func TestRuntimeResourceDirsLayerConfigRootBeforeWorkspace(t *testing.T) {
 	homeSkills := filepath.Join(t.TempDir(), "home", "skills")
 	homeAgents := filepath.Join(t.TempDir(), "home", "agents")
 
-	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, true, true)
+	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, true, workspaceTrust{folder: true})
 	wantSkillDirs := []string{
 		homeSkills,
 		filepath.Join(configRoot, "skills"),
@@ -551,7 +551,7 @@ func TestRuntimeResourceDirsLayerConfigRootBeforeWorkspace(t *testing.T) {
 		t.Fatalf("skillDirs = %#v, want %#v", skillDirs, wantSkillDirs)
 	}
 
-	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, true, true)
+	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, true, workspaceTrust{folder: true})
 	wantAgentDirs := []string{
 		homeAgents,
 		filepath.Join(configRoot, "agents"),
@@ -566,7 +566,7 @@ func TestRuntimeResourceDirsLayerConfigRootBeforeWorkspace(t *testing.T) {
 func TestEnsureAgentsDirsCreatesMissingDirs(t *testing.T) {
 	cwd := t.TempDir()
 	homeAgents := filepath.Join(t.TempDir(), "home", "agents")
-	dirs := agentDirsForRuntime(homeAgents, cwd, filepath.Join(t.TempDir(), "state"), true, false)
+	dirs := agentDirsForRuntime(homeAgents, cwd, filepath.Join(t.TempDir(), "state"), true, workspaceTrust{})
 	// The project's own is protected even while the project is untrusted.
 	dirs = protectedAgentDirs(cwd, dirs)
 	if want := filepath.Join(cwd, ".caretz", "agents"); !slices.Contains(dirs, want) {

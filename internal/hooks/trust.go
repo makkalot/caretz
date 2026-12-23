@@ -10,7 +10,8 @@ import (
 )
 
 // TrustStore records what the user trusted in each project. A project's files
-// (such as AGENTS.md, skills, and agents) are trusted once. Its hooks and
+// (such as AGENTS.md, skills, and agents) are trusted once, except that each
+// link leading outside the project is trusted with its target. Its hooks and
 // allow rules are trusted by a hash of their content (see TrustHash), so a
 // change to them, by anyone, including the model, needs new trust.
 type TrustStore struct {
@@ -28,6 +29,9 @@ type trustFile struct {
 type trustEntry struct {
 	// Folder is set once the user trusted the project's files.
 	Folder bool `json:"folder,omitempty"`
+	// Links are the links leading outside the project the user trusted, each
+	// with its target.
+	Links []string `json:"links,omitempty"`
 	// Hashes are the hooks and allow rules the user trusted. Worktrees can
 	// have different ones checked out, so all of them stay trusted.
 	Hashes    []string  `json:"hashes,omitempty"`
@@ -74,10 +78,27 @@ func (s TrustStore) Trust(workspace, hash string) error {
 	})
 }
 
-// TrustFolder records that the user trusts the files of workspace's project.
-// It doesn't trust its hooks or allow rules; use Trust for those.
-func (s TrustStore) TrustFolder(workspace string) error {
-	return s.update(workspace, func(entry *trustEntry) { entry.Folder = true })
+// TrustedLinks returns the links of workspace's project the user trusted.
+func (s TrustStore) TrustedLinks(workspace string) ([]string, error) {
+	file, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	return file.Workspaces[s.key(workspace)].Links, nil
+}
+
+// TrustFolder records that the user trusts the files of workspace's project,
+// and links, the ones among them that lead outside it. It doesn't trust its
+// hooks or allow rules; use Trust for those.
+func (s TrustStore) TrustFolder(workspace string, links ...string) error {
+	return s.update(workspace, func(entry *trustEntry) {
+		entry.Folder = true
+		for _, link := range links {
+			if !slices.Contains(entry.Links, link) {
+				entry.Links = append(entry.Links, link)
+			}
+		}
+	})
 }
 
 func (s TrustStore) update(workspace string, change func(*trustEntry)) error {

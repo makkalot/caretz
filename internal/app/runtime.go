@@ -351,13 +351,13 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if err != nil {
 		panic(fmt.Sprintf("failed to find home agents directory: %v", err))
 	}
-	trusted, err := resolveWorkspaceTrust(homeConfigPath, cwd, baseFlags.trustsWorkspace(), stderr)
+	trust, err := resolveWorkspaceTrust(homeConfigPath, cwd, baseFlags.trustsWorkspace(), stderr)
 	if err != nil {
 		output.Errorf(stderr, "failed to check whether this project is trusted: %v", err)
 		return nil, 1
 	}
-	skillDirs := skillDirsForRuntime(homeSkillsDir, cwd, configRoot, configRootSupplied, trusted)
-	agentsDirs := agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, trusted)
+	skillDirs := skillDirsForRuntime(homeSkillsDir, cwd, configRoot, configRootSupplied, trust)
+	agentsDirs := agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, trust)
 	protectedAgentsDirs := protectedAgentDirs(cwd, agentsDirs)
 	ensureAgentsDirs(protectedAgentsDirs, logger)
 
@@ -659,7 +659,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 
 	agentInstructions := ""
-	if trusted {
+	if trust.allows(projectInstructions) {
 		if agentInstructions, err = skills.LoadAgentInstructions(cwd); err != nil {
 			output.Warnf(stderr, "AGENTS.md could not be loaded: %v", err)
 		}

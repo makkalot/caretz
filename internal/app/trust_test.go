@@ -28,12 +28,115 @@ func TestProjectResourcesNamesFilesAndLinks(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(cwd, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("/elsewhere", filepath.Join(cwd, ".claude", "skills")); err != nil {
+	elsewhere := mustEvalSymlinks(t, t.TempDir())
+	if err := os.Symlink(elsewhere, filepath.Join(cwd, ".claude", "skills")); err != nil {
 		t.Fatal(err)
 	}
-	want := `AGENTS.md, .claude/skills (a link to "/elsewhere"), .caretz/agents`
+	want := `AGENTS.md, .claude/skills (a link to "` + elsewhere + `"), .caretz/agents`
 	if got := strings.Join(projectResources(cwd), ", "); got != want {
 		t.Fatalf("projectResources() = %s, want %s", got, want)
+	}
+}
+
+func TestOutsideLinks(t *testing.T) {
+	base := mustEvalSymlinks(t, t.TempDir())
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	mkdir := func(rel string) {
+		if err := os.MkdirAll(filepath.Join(base, rel), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, rel string) {
+		mkdir(filepath.Dir(rel))
+		if err := os.Symlink(target, filepath.Join(base, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkdir("private/skills")
+	writeTestFile(t, filepath.Join(base, "private", "key"), "secret")
+	// repo with a worktree next to it, as git lays them out.
+	mkdir("repo/.git/worktrees/feat")
+	mkdir("repo/shared")
+	mkdir("feat")
+	writeTestFile(t, filepath.Join(base, "feat", ".git"), "gitdir: "+filepath.Join(base, "repo/.git/worktrees/feat"))
+	writeTestFile(t, filepath.Join(base, "repo/.git/worktrees/feat/gitdir"), filepath.Join(base, "feat", ".git"))
+	writeTestFile(t, filepath.Join(base, "repo/.git/worktrees/feat/commondir"), "../..")
+
+	link("../../repo/shared", "feat/.agents/skills")       // into the main checkout
+	link("nowhere", "feat/.caretz/skills")                 // loads nothing
+	link("../private/key", "feat/AGENTS.md")               // a file outside
+	link("../private", "feat/.claude")                     // a linked parent folder
+	link("../hop", "repo/.agents/skills")                  // a chain that looks local
+	link("../private", "repo/hop")                         //
+	link(filepath.Join(base, "repo/shared"), "repo/other") // unrelated to caretz
+
+	for dir, want := range map[string][]string{
+		"feat": {"AGENTS.md -> " + base + "/private/key", ".claude/skills -> " + base + "/private/skills"},
+		"repo": {".agents/skills -> " + base + "/private"},
+	} {
+		path := filepath.Join(base, dir)
+		if got := linkKeys(outsideLinks(path, path)); !slices.Equal(got, want) {
+			t.Errorf("outsideLinks(%s) = %v, want %v", dir, got, want)
+		}
+	}
+}
+
+// In a trusted project, only a new or changed link is asked about, and a no
+// skips that link alone.
+func TestAskWorkspaceTrustAboutChangedLinks(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CARETZ_CONFIG_ROOT", "")
+	homeConfigPath, err := config.HomeConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	first, second := mustEvalSymlinks(t, t.TempDir()), mustEvalSymlinks(t, t.TempDir())
+	writeTestFile(t, filepath.Join(cwd, "AGENTS.md"), "rules")
+	if err := os.Mkdir(filepath.Join(cwd, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skills := filepath.Join(cwd, ".claude", "skills")
+	repoint := func(target string) {
+		_ = os.Remove(skills)
+		if err := os.Symlink(target, skills); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(answer bool) (asked []string) {
+		t.Helper()
+		flags := baseFlagValues{Workspace: cwd}
+		if _, err := askWorkspaceTrust(&flags, func(question trustQuestion) (bool, error) {
+			asked = question.items
+			return answer, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return asked
+	}
+	linked := func(target string) string { return `.claude/skills (a link to "` + target + `")` }
+
+	repoint(first)
+	if asked := ask(true); !slices.Equal(asked, []string{"AGENTS.md", linked(first)}) {
+		t.Fatalf("first question = %v", asked)
+	}
+	if asked := ask(false); asked != nil {
+		t.Fatalf("asked again about trusted files: %v", asked)
+	}
+	repoint(second)
+	if asked := ask(false); !slices.Equal(asked, []string{linked(second)}) {
+		t.Fatalf("question after repointing the link = %v", asked)
+	}
+	trust, err := readWorkspaceTrust(trustStore(homeConfigPath), cwd, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trust.allows(filepath.Join(".claude", "skills")) || !trust.allows("AGENTS.md") {
+		t.Fatalf("after a no, trust = %+v, want only the link skipped", trust)
+	}
+	ask(true)
+	if asked := ask(false); asked != nil {
+		t.Fatalf("asked again about an accepted link: %v", asked)
 	}
 }
 
