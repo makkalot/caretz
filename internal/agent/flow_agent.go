@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -49,8 +50,12 @@ func (r flowAgentRunner) RunAgent(ctx context.Context, req flow.AgentRequest) (f
 	}
 	var usage llm.Usage
 	ctx = context.WithValue(ctx, flowUsageKey{}, &usage)
-	_, err = child.RunStructured(child.withAutoDeniedPermissions(ctx), "Step input (JSON):\n"+string(req.Input), &result.Output)
+	target := req.NewOutput()
+	_, err = child.runStructured(child.withAutoDeniedPermissions(ctx), "Step input (JSON):\n"+string(req.Input), target, req.ValidateOutput, decodeStructuredObject)
 	result.Usage = usage
+	if err == nil {
+		result.Output, err = json.Marshal(target)
+	}
 	return result, err
 }
 

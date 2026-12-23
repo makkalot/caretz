@@ -71,6 +71,7 @@ func (a *AgentSession) ResumeBackgroundFlow(ctx context.Context, registry *flow.
 }
 
 // AnswerBackgroundFlow records a user's answer and queues another execution.
+// An empty key selects the pending question.
 func (a *AgentSession) AnswerBackgroundFlow(ctx context.Context, registry *flow.Registry, id, key, answer string, timeout time.Duration) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("flow run ID is required")
@@ -172,7 +173,11 @@ func (a *AgentSession) prepareFlow(ctx context.Context, child *AgentSession, reg
 	case prepared:
 		err = run.Prepare(ctx, name, input, opts.AutoApprove)
 	case answer != nil:
-		err = run.Answer(ctx, answer.key, answer.text)
+		key := answer.key
+		if key == "" && state.Pending != nil {
+			key = state.Pending.Key
+		}
+		err = run.Answer(ctx, key, answer.text)
 	case state.Status == eventing.FlowDone:
 		err = fmt.Errorf("flow %s already finished", child.channelId)
 	case state.Status == eventing.FlowWaiting && state.Pending != nil:

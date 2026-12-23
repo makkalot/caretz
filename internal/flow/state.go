@@ -21,6 +21,7 @@ type State struct {
 	Active, Completed int
 
 	questions map[string]eventing.FlowEvent
+	attempts  map[string]int
 }
 
 type StepState struct {
@@ -34,6 +35,7 @@ func Replay(runID string, events []*types.Event, live bool) (State, error) {
 	s := State{
 		ID: runID, Steps: make(map[string]StepState),
 		questions: make(map[string]eventing.FlowEvent),
+		attempts:  make(map[string]int),
 	}
 	for _, envelope := range events {
 		if !eventing.IsFlowEvent(envelope.EventType) {
@@ -90,6 +92,7 @@ func (s *State) apply(e eventing.FlowEvent) {
 			s.Pending = nil
 		}
 	case eventing.FlowStepStarted:
+		s.attempts[e.Key]++
 		s.Steps[e.Key] = StepState{Status: eventing.FlowRunning, FlowEvent: e}
 	case eventing.FlowStepCompleted, eventing.FlowStepFailed:
 		status := eventing.FlowDone

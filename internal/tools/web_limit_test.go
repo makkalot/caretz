@@ -168,3 +168,49 @@ func TestWebSearchTurnConcurrentCalls(t *testing.T) {
 		t.Errorf("provider requests = %d, successes = %d, want %d each", requests.Load(), successful.Load(), limit)
 	}
 }
+
+func TestStructuredWebSearchBudgetAndFallback(t *testing.T) {
+	var calls []string
+	r := &Registry{
+		ToolConfig: Config{"webSearch": {"maxPerTurn": 2}}, BraveSearchAPIKey: "test", TavilyAPIKey: "test",
+		HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls = append(calls, req.URL.Host)
+			if req.URL.Host == "api.search.brave.com" {
+				return jsonResponse(503, "{}"), nil
+			}
+			return jsonResponse(200, `{"results":[{"title":"source","url":"https://93.184.216.34"}]}`), nil
+		}),
+	}
+	ctx, err := r.WithWebSearchBudget(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := WebSearchToolArguments{Query: "query", MaxResults: 1}
+	got, err := r.SearchWeb(ctx, args)
+	if err != nil || len(got.Results) != 1 || got.Results[0].URL != "https://93.184.216.34" {
+		t.Fatalf("structured fallback = %+v, %v", got, err)
+	}
+	if _, err := r.SearchWeb(ctx, args); err == nil || !strings.Contains(err.Error(), "limit reached") {
+		t.Fatalf("expected budget error, got %v", err)
+	}
+	if len(calls) != 2 || calls[0] != "api.search.brave.com" || calls[1] != "api.tavily.com" {
+		t.Fatalf("provider calls = %v", calls)
+	}
+}
+
+func TestStructuredWebToolsHonorDisabledToolsAndPrivateAddresses(t *testing.T) {
+	r := &Registry{BraveSearchAPIKey: "test", TavilyAPIKey: "test", HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected network request to %s", req.URL)
+		return nil, fmt.Errorf("unexpected network request")
+	})}
+	disabled := r.WithDisabledTools(map[string]bool{"WebSearch": true, "WebFetch": true})
+	if _, err := disabled.SearchWeb(t.Context(), WebSearchToolArguments{Query: "query"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("disabled search error = %v", err)
+	}
+	if _, err := disabled.FetchWeb(t.Context(), WebFetchToolArguments{URL: "https://93.184.216.34"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("disabled fetch error = %v", err)
+	}
+	if _, err := r.FetchWeb(t.Context(), WebFetchToolArguments{URL: "http://127.0.0.1"}); err == nil || !strings.Contains(err.Error(), "blocked private") {
+		t.Fatalf("private address fetch error = %v", err)
+	}
+}

@@ -16,6 +16,17 @@ import (
 
 const inlineLimit = 16 * 1024
 
+// SaveReport writes report.md into the current run's folder.
+func SaveReport(ctx context.Context, s *Steps, data []byte) error {
+	if s.run.blobs == nil {
+		return fmt.Errorf("flow has no report store")
+	}
+	if err := s.run.blobs.Write(ctx, "report.md", data); err != nil {
+		return fmt.Errorf("save flow report: %w", err)
+	}
+	return nil
+}
+
 // BlobStore is scoped to one run's session folder.
 type BlobStore interface {
 	Read(ctx context.Context, name string) ([]byte, error)

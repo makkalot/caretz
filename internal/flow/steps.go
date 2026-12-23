@@ -64,6 +64,10 @@ type AgentRequest struct {
 	Key   string
 	Role  Role
 	Input json.RawMessage
+	// NewOutput returns a fresh pointer to the expected output type.
+	NewOutput func() any
+	// ValidateOutput validates a decoded pointer from NewOutput.
+	ValidateOutput func(any) error
 }
 
 type AgentResult struct {
@@ -95,8 +99,32 @@ func Agent[In, Out any](s *Steps, key string, role Role, input In, validate func
 		if s.run.agents == nil {
 			return AgentResult{}, fmt.Errorf("flow has no agent runner")
 		}
-		return s.run.agents.RunAgent(ctx, AgentRequest{RunID: s.run.id, Key: path, Role: role, Input: data})
+		req := AgentRequest{RunID: s.run.id, Key: path, Role: role, Input: data, NewOutput: func() any { return new(Out) }}
+		if validate != nil {
+			req.ValidateOutput = func(v any) error {
+				out, ok := v.(*Out)
+				if !ok || out == nil {
+					return fmt.Errorf("unexpected step output target %T", v)
+				}
+				return validate(*out)
+			}
+		}
+		return s.run.agents.RunAgent(ctx, req)
 	})
+}
+
+// StepAttempts counts recorded starts of steps with this final key segment.
+// Call before issuing work when restoring a budget shared across executions.
+func (s *Steps) StepAttempts(key string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for path, attempts := range s.state.attempts {
+		if path == key || strings.HasSuffix(path, "/"+key) {
+			count += attempts
+		}
+	}
+	return count
 }
 
 func Do[In, Out any](s *Steps, key string, input In, work func(context.Context, In) (Out, error)) (Out, error) {
