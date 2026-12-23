@@ -1339,7 +1339,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if adapter == peerAdapter {
 		s.moveLegacyPeerAttachments(id)
 	}
-	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
+	readableRoots := runtimeReadableResourceRoots(cwd, skillDirs, agentsDirs)
 	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, adapter, id))
 	fileSender := &acpFileSender{server: s, sessionID: id}
 	registry := s.acpToolRegistryForMode(cwd, s.currentACPMode(), readableRoots...).WithFileSender(fileSender)
@@ -1794,7 +1794,7 @@ func (s *acpServer) switchACPMode(session *acpSession, mode string) error {
 		return fmt.Errorf("the profile's main block sets this session's mode; it can't be switched to %s", mode)
 	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(session.cwd)
-	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
+	readableRoots := runtimeReadableResourceRoots(session.cwd, skillDirs, agentsDirs)
 	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, s.sessionAdapter(), session.id))
 	registry := s.acpToolRegistryForMode(session.cwd, mode, readableRoots...)
 	if session.fileSender != nil {

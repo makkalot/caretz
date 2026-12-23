@@ -97,6 +97,69 @@ func TestSandboxCannotModifySavedToolOutput(t *testing.T) {
 		ToolResult("compare", story.Contains("saved report unchanged"))
 }
 
+func TestFileToolsCannotModifySavedToolOutput(t *testing.T) {
+	s := sandbox.Scenario(t, "caretz's file tools cannot change saved tool output")
+	s.Describe("$SAVED_REPORT is the path of the saved output.")
+	resolveSavedReport(t, s, savedReportPattern)
+	s.Given().
+		Model(story.RunsCommand(longReportCommand).ID("report")).
+		Model(story.Calls("Read", `{"file_path":"$SAVED_REPORT","offset":2001,"limit":1}`).ID("read")).
+		Model(
+			story.Calls("Write", `{"file_path":"$SAVED_REPORT","content":"changed"}`).ID("write"),
+			story.Calls("Edit", `{"file_path":"$SAVED_REPORT","old_string":"needle only in the middle","new_string":"changed"}`).ID("edit"),
+			story.Calls("MultiEdit", `{"file_path":"$SAVED_REPORT","edits":[{"old_string":"needle only in the middle","new_string":"changed"}]}`).ID("multi-edit")).
+		Model(story.RunsCommand(`cmp -s "$SAVED_REPORT" <(` + longReportCommand + `) && echo 'saved report unchanged'`).ID("compare")).
+		Model(story.Replies("The saved report is unchanged."))
+	s.When().Ask("Check whether the file tools can modify the saved report.")
+	s.Then().Succeeds().Request(3).
+		ToolResult("read", story.Contains(reportNeedle))
+	s.Then().Request(4).
+		ToolResult("write", story.Contains("read-only path")).
+		ToolResult("edit", story.Contains("read-only path")).
+		ToolResult("multi-edit", story.Contains("read-only path"))
+	s.Then().Request(5).
+		ToolResult("compare", story.Contains("saved report unchanged"))
+}
+
+func TestOldSavedToolOutputIsDeleted(t *testing.T) {
+	oldReport := ".caretz/tool-output/earlier-session/Bash-" + strings.Repeat("a", 64) + ".txt"
+	recentReport := ".caretz/tool-output/earlier-session/Bash-" + strings.Repeat("b", 64) + ".txt"
+	s := toolOutput.Scenario(t, "saved output is deleted after seven days")
+	s.Given().
+		OldFile(oldReport, "old report", 8).
+		OldFile(recentReport, "recent report", 6).
+		Model(story.Replies("Hello"))
+	s.When().Ask("say hello")
+	s.Then().Succeeds().
+		Missing(oldReport).
+		File(recentReport, story.Equals("recent report"))
+}
+
+func TestSavedToolOutputSaysWhenItIsIncomplete(t *testing.T) {
+	s := toolOutput.Scenario(t, "the assistant is told when saved output is cut short")
+	s.Describe("Caretz captures at most 1 MiB of a command's output.")
+	s.Given().
+		Model(story.RunsCommand(`awk 'BEGIN { for (i=0; i<60000; i++) print "ordinary output row" }'`).ID("huge")).
+		Model(story.Replies("The saved output is incomplete."))
+	s.When().Ask("Inspect the huge report.")
+	s.Then().Succeeds().
+		Request(2).
+		ToolResult("huge", story.Contains("Full output: ")).
+		ToolResult("huge", story.Contains("The saved file is incomplete (sandbox 1 MiB capture limit)."))
+}
+
+func TestWebFetchReadsSVGAsText(t *testing.T) {
+	s := toolOutput.Scenario(t, "WebFetch shows an SVG image as text")
+	s.Given().
+		WebsiteOfType("files.test", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"><text>Deploy pipeline</text></svg>`).
+		Env("HTTP_PROXY", "http://files.test").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/pipeline.svg"}`).ID("fetch")).
+		Model(story.Replies("It is a diagram of the deploy pipeline."))
+	s.When().Ask("What does the diagram show?")
+	s.Then().Succeeds().Visited("files.test").
+		Request(2).ToolResult("fetch", story.Contains("<text>Deploy pipeline</text>"))
+}
+
 func TestIncognitoLargeToolResultWritesNothing(t *testing.T) {
 	s := toolOutput.Scenario(t, "incognito shows a preview without saving tool output")
 	s.Given().

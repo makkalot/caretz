@@ -110,6 +110,52 @@ Feature: Keeping oversized tool output
     And the tool result for "child-search" in request 5 contains "needle only in the middle"
     And the tool result for "child-shell" in request 5 contains "needle only in the middle"
 
+  # Test: TestOldSavedToolOutputIsDeleted (e2e/tool_output_test.go)
+  Scenario: saved output is deleted after seven days
+    Given a file ".caretz/tool-output/earlier-session/Bash-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt" last changed 8 days ago containing:
+      """
+      old report
+      """
+    And a file ".caretz/tool-output/earlier-session/Bash-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt" last changed 6 days ago containing:
+      """
+      recent report
+      """
+    And the assistant replies "Hello"
+    When I ask caretz "say hello"
+    Then caretz finishes successfully
+    And the file ".caretz/tool-output/earlier-session/Bash-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt" does not exist
+    And the file ".caretz/tool-output/earlier-session/Bash-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt" is "recent report"
+
+  # Test: TestSavedToolOutputSaysWhenItIsIncomplete (e2e/tool_output_test.go)
+  Scenario: the assistant is told when saved output is cut short
+    Caretz captures at most 1 MiB of a command's output.
+    Given the assistant runs:
+      """
+      awk 'BEGIN { for (i=0; i<60000; i++) print "ordinary output row" }'
+      """
+    And the assistant replies "The saved output is incomplete."
+    When I ask caretz "Inspect the huge report."
+    Then caretz finishes successfully
+    And the tool result for "huge" in request 2 contains "Full output: "
+    And the tool result for "huge" in request 2 contains "The saved file is incomplete (sandbox 1 MiB capture limit)."
+
+  # Test: TestWebFetchReadsSVGAsText (e2e/tool_output_test.go)
+  Scenario: WebFetch shows an SVG image as text
+    Given a website "files.test" serving "image/svg+xml" content:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg"><text>Deploy pipeline</text></svg>
+      """
+    And my shell has HTTP_PROXY set to "http://files.test"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/pipeline.svg"}
+      """
+    And the assistant replies "It is a diagram of the deploy pipeline."
+    When I ask caretz "What does the diagram show?"
+    Then caretz finishes successfully
+    And the website "files.test" was visited
+    And the tool result for "fetch" in request 2 contains "<text>Deploy pipeline</text>"
+
   # Test: TestIncognitoLargeToolResultWritesNothing (e2e/tool_output_test.go)
   Scenario: incognito shows a preview without saving tool output
     Given the assistant runs:

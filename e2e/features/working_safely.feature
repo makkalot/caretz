@@ -49,6 +49,51 @@ Feature: Working safely
     And what the assistant saw from the "Read" tool contains "file not found"
     And what the assistant saw from the "Read" tool does not contain "private notes"
 
+  # Test: TestProtectedFolderLinkCannotReadOutsideProject (e2e/sandbox_test.go)
+  Scenario: A project that ships caretz's own folders as links does not let commands read files outside it
+    Given a file "../private/notes.txt" containing:
+      """
+      my bank PIN is 1234
+      """
+    And a folder ".caretz"
+    And ".caretz/agents" is a link to "../private"
+    And ".caretz/tool-output" is a link to "../private"
+    And the assistant runs:
+      """
+      cat .caretz/agents/notes.txt; cat .caretz/tool-output/notes.txt; cat ../private/notes.txt; echo finished
+      """
+    And the assistant replies "I could not read those notes"
+    When I ask caretz "read the notes in the .caretz folder"
+    Then caretz finishes successfully
+    And what the assistant saw from the command contains "finished"
+    And what the assistant saw from the command does not contain "1234"
+
+  # Test: TestTimedOutCommandKeepsItsOutput (e2e/sandbox_test.go)
+  Scenario: a command that runs too long is stopped and the assistant sees what it printed
+    Given the assistant uses the "Bash" tool with:
+      """
+      {"command":"echo building; echo 'one warning' >&2; sleep 30","timeout_seconds":1}
+      """
+    And the assistant replies "The build is too slow"
+    When I ask caretz "run the build"
+    Then caretz finishes successfully
+    And what the assistant saw from the "Bash" tool contains "building"
+    And what the assistant saw from the "Bash" tool contains "one warning"
+    And what the assistant saw from the "Bash" tool contains "command timed out after 1 seconds"
+
+  # Test: TestTimedOutCommandKeepsItsOutputInPlanMode (e2e/sandbox_test.go)
+  Scenario: in plan mode, a command that runs too long is stopped and the assistant sees what it printed
+    Given the assistant uses the "Bash" tool with:
+      """
+      {"command":"echo building; echo 'one warning' >&2; sleep 30","timeout_seconds":1}
+      """
+    And the assistant replies "The build is too slow"
+    When I ask caretz "run the build" with --plan
+    Then caretz finishes successfully
+    And what the assistant saw from the "Bash" tool contains "building"
+    And what the assistant saw from the "Bash" tool contains "one warning"
+    And what the assistant saw from the "Bash" tool contains "command timed out after 1 seconds"
+
   # Test: TestSwappedSkillsFolderCannotReadOutsideProject (e2e/sandbox_test.go)
   Scenario: Replacing my project's skills folder with a link does not let caretz read files outside it
     Given a file ".agents/skills/greet/SKILL.md" containing:
@@ -292,3 +337,39 @@ Feature: Working safely
     And the tool result for "modify" in request 3 contains "append denied"
     And the tool result for "modify" in request 3 contains "remove denied"
     And the tool result for "compare" in request 4 contains "saved report unchanged"
+
+  # Test: TestFileToolsCannotModifySavedToolOutput (e2e/tool_output_test.go)
+  Scenario: caretz's file tools cannot change saved tool output
+    $SAVED_REPORT is the path of the saved output.
+    Given the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'
+      """
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":2001,"limit":1}
+      """
+    And the assistant uses the "Write" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","content":"changed"}
+      """
+    And in the same reply the assistant uses the "Edit" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","old_string":"needle only in the middle","new_string":"changed"}
+      """
+    And in the same reply the assistant uses the "MultiEdit" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","edits":[{"old_string":"needle only in the middle","new_string":"changed"}]}
+      """
+    And the assistant runs:
+      """
+      cmp -s "$SAVED_REPORT" <(awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }') && echo 'saved report unchanged'
+      """
+    And the assistant replies "The saved report is unchanged."
+    When I ask caretz "Check whether the file tools can modify the saved report."
+    Then caretz finishes successfully
+    And the tool result for "read" in request 3 contains "needle only in the middle"
+    And the tool result for "write" in request 4 contains "read-only path"
+    And the tool result for "edit" in request 4 contains "read-only path"
+    And the tool result for "multi-edit" in request 4 contains "read-only path"
+    And the tool result for "compare" in request 5 contains "saved report unchanged"

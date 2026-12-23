@@ -19,6 +19,17 @@ Feature: Working with files
     And caretz's answer contains "empty main function"
     And what the assistant saw from reading "main.go" contains "func main() {}"
 
+  # Test: TestFilesReadsNonEnglishText (e2e/files_test.go)
+  Scenario: caretz reads a long file of non-English text
+    Caretz checks the first 4096 bytes to tell text from binary. Here that cut falls inside a character.
+    Given a large file "notes.txt" repeating "日本\n" 800 times
+    And the assistant reads "notes.txt"
+    And the assistant replies "The notes repeat the word for Japan"
+    When I ask caretz "what do my notes say?"
+    Then caretz finishes successfully
+    And what the assistant saw from reading "notes.txt" contains "1: 日本"
+    And what the assistant saw from reading "notes.txt" does not contain "Binary file contents are not shown"
+
   # Test: TestFilesWrites (e2e/files_test.go)
   Scenario: caretz creates a new file
     Given the assistant writes "docs/notes.md":
