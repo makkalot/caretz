@@ -44,12 +44,22 @@ func (i flowIntegration) PromptTools(prompt string) []string {
 	if !i.controller.session.CanHostFlowTools() {
 		return nil
 	}
+	if runs, _ := i.controller.session.BackgroundFlowRuns(); len(runs) > 0 {
+		return flowToolNames
+	}
+	if matchesFlowPrompt(prompt, i.controller.registry) {
+		return flowToolNames
+	}
+	return nil
+}
+
+func matchesFlowPrompt(prompt string, registry *flow.Registry) bool {
 	words := strings.FieldsFunc(strings.ToLower(prompt), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
 	})
 	for n, word := range words {
 		if slices.ContainsFunc(flowToolNames, func(name string) bool { return strings.EqualFold(name, word) }) {
-			return flowToolNames
+			return true
 		}
 		if n+1 == len(words) {
 			continue
@@ -60,21 +70,33 @@ func (i flowIntegration) PromptTools(prompt string) []string {
 			word == "flows" && next == "are" && n+2 < len(words) &&
 				(words[n+2] == "available" || words[n+2] == "registered") ||
 			word == "flow" && next == "runs" {
-			return flowToolNames
+			return true
 		}
-		if next == "flow" && n > 0 {
-			verb := words[n-1]
-			if verb == "the" && n > 1 {
-				verb = words[n-2]
+		target := words[n+1:]
+		for len(target) > 0 && slices.Contains([]string{"a", "an", "the", "my", "another", "new"}, target[0]) {
+			target = target[1:]
+		}
+		if len(target) == 0 {
+			continue
+		}
+		switch word {
+		case "what", "which", "list", "show":
+			if target[0] == "flows" {
+				return true
 			}
-			if verb == "start" || verb == "run" {
-				if _, ok := i.controller.registry.Lookup(word); ok {
-					return flowToolNames
+		case "start", "run", "use", "launch":
+			if len(target) >= 2 && target[1] == "flow" {
+				if _, ok := registry.Lookup(target[0]); ok {
+					return true
 				}
+			}
+		case "cancel", "resume", "retry", "restart", "answer":
+			if _, ok := registry.Lookup(target[0]); ok {
+				return true
 			}
 		}
 	}
-	return nil
+	return false
 }
 
 func (i flowIntegration) Tools() []tools.Tool {
@@ -234,6 +256,9 @@ func (i flowIntegration) allowMutation() error {
 }
 
 func (i flowIntegration) confirmControl(ctx context.Context, call llm.ToolCall, state flow.State, action flowAction) error {
+	if action.action == "retry" && !state.HasStep(action.key) {
+		return fmt.Errorf("flow %s has no step %q", state.ID, action.key)
+	}
 	def, ok := i.controller.registry.Lookup(state.Name)
 	if !ok {
 		return fmt.Errorf("flow %q is no longer registered", state.Name)
@@ -247,7 +272,7 @@ func (i flowIntegration) confirmControl(ctx context.Context, call llm.ToolCall, 
 	}
 	command := action.action + " " + state.Name + " (" + state.ID + ")"
 	if action.key != "" {
-		command += " at " + action.key
+		command += fmt.Sprintf(" at %q", action.key)
 	}
 	var preview string
 	if action.action == "restart" {
@@ -283,6 +308,9 @@ func (i flowIntegration) confirm(ctx context.Context, call llm.ToolCall, command
 func flowAnswerFromUser(ctx context.Context, call llm.ToolCall, state flow.State) (string, error) {
 	if state.Pending == nil || state.Pending.Question == nil {
 		return "", fmt.Errorf("flow %s has no pending question", state.ID)
+	}
+	if !tools.QuestionAskerAvailable(ctx) {
+		return "", fmt.Errorf("no user question handler is available; ask the user to run /flow:answer %s TEXT", state.ID)
 	}
 	original := state.Pending.Question
 	question := eventing.Question{Header: "Flow", Question: original.Prompt}

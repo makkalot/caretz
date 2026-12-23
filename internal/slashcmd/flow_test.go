@@ -18,8 +18,13 @@ import (
 
 func testFlowSession(t *testing.T, defs ...flow.Definition) *agent.AgentSession {
 	t.Helper()
+	return openFlowTestSession(t, t.TempDir(), defs...)
+}
+
+func openFlowTestSession(t *testing.T, baseDir string, defs ...flow.Definition) *agent.AgentSession {
+	t.Helper()
 	session, err := agent.NewAgentSession("test", "flow-main", agent.SessionParams{
-		BaseDir: t.TempDir(), WorkspaceDir: t.TempDir(), Provider: &goalMockProvider{chat: func([]llm.Message) (llm.Response, bool) {
+		BaseDir: baseDir, WorkspaceDir: t.TempDir(), Provider: &goalMockProvider{chat: func([]llm.Message) (llm.Response, bool) {
 			return goalMockAnswer("ok"), true
 		}},
 	})
@@ -31,6 +36,91 @@ func testFlowSession(t *testing.T, defs ...flow.Definition) *agent.AgentSession 
 		t.Fatal(err)
 	}
 	return session
+}
+
+func TestFlowPromptMatching(t *testing.T) {
+	controller, err := sessionFlowController(testFlowSession(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{
+		"Start a research flow on X", "Use the research flow", "Launch another new research flow",
+		"What flows do you have?", "Which flows can I use?", "List flows", "Show my flows",
+		"Cancel the research flow", "Resume my research",
+	} {
+		if !matchesFlowPrompt(prompt, controller.registry) {
+			t.Errorf("missing announcement for %q", prompt)
+		}
+	}
+	for _, prompt := range []string{
+		"Map the authentication flow", "Debug the research flow", "Research how it works",
+		"Diagram the authentication flow and the available endpoints", "Now fix the token check",
+	} {
+		if matchesFlowPrompt(prompt, controller.registry) {
+			t.Errorf("unexpected announcement for %q", prompt)
+		}
+	}
+}
+
+func TestFlowToolsAnnouncedAfterReopening(t *testing.T) {
+	baseDir := t.TempDir()
+	def := (&flowFixture{}).definition()
+	session := openFlowTestSession(t, baseDir, def)
+	controller, err := sessionFlowController(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bypass start's explicit announcement so the persisted context is clean.
+	if _, err := session.StartBackgroundFlow(t.Context(), controller.registry, "fixture", "work", agent.FlowOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFlowTest(t, session)
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openFlowTestSession(t, baseDir, def)
+	for _, message := range reopened.GetContextMessages() {
+		if strings.Contains(message.Content, "<caretz-tools") {
+			t.Fatal("fixture unexpectedly carried a tool notice across reopen")
+		}
+	}
+	integration, ok := reopened.Integration(flowIntegrationName)
+	if !ok || len(integration.(flowIntegration).PromptTools("Can we continue?")) == 0 {
+		t.Fatal("existing run did not enable discovery without flow keywords")
+	}
+	if _, err := reopened.Call(t.Context(), "resume my research"); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range reopened.GetContextMessages() {
+		if strings.Contains(message.Content, "resume my research") && strings.Contains(message.Content, "<caretz-tools") {
+			return
+		}
+	}
+	t.Fatal("reopened session did not announce the flow tools")
+}
+
+func TestFlowAnswerShortPrefixIsAnswerText(t *testing.T) {
+	session := testFlowSession(t, (&flowFixture{}).definition())
+	controller, err := sessionFlowController(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := session.StartBackgroundFlow(t.Context(), controller.registry, "fixture", "work", agent.FlowOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFlowTest(t, session)
+	short := session.BackgroundFlowShortID(id)
+	for _, text := range []string{"a narrower focus", short[:1] + " narrower focus", short[:3] + " narrower focus"} {
+		run, answer, err := flowAnswerArgs(controller, text)
+		if err != nil || run != "" || answer == nil || *answer != text {
+			t.Fatalf("parsing %q got run %q, answer %v, error %v", text, run, answer, err)
+		}
+	}
+	run, answer, err := flowAnswerArgs(controller, short+" narrower focus")
+	if err != nil || run != id || answer == nil || *answer != "narrower focus" {
+		t.Fatalf("short ID got run %q, answer %v, error %v", run, answer, err)
+	}
 }
 
 func waitFlowTest(t *testing.T, session *agent.AgentSession) {
@@ -236,7 +326,8 @@ func TestFlowToolsRejectModelAnswersAutoApprovalAndForbiddenStarts(t *testing.T)
 	}
 	waitFlowTest(t, session)
 	for _, action := range []string{"answer", "resume"} {
-		if _, err := flowTool(ctx, session, "FlowControl", fmt.Sprintf(`{"action":%q}`, action)); err == nil || !strings.Contains(err.Error(), "no user question handler") {
+		if _, err := flowTool(ctx, session, "FlowControl", fmt.Sprintf(`{"action":%q}`, action)); err == nil ||
+			!strings.Contains(err.Error(), "no user question handler") || !strings.Contains(err.Error(), "/flow:answer") {
 			t.Fatalf("%s without a picker = %v", action, err)
 		}
 	}
@@ -346,6 +437,14 @@ func TestFlowToolsConfirmFileEditsAndResumeAfterCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFlowTest(t, session)
+	ctx := tools.WithPermissionRequester(t.Context(), func(context.Context, llm.ToolCall, *tools.PermissionError) (bool, error) {
+		t.Error("invalid retry key reached user confirmation")
+		return false, nil
+	})
+	if _, err := flowTool(ctx, session, "FlowControl", `{"action":"retry","key":"unknown\nstep"}`); err == nil ||
+		!strings.Contains(err.Error(), `has no step "unknown\nstep"`) {
+		t.Fatalf("invalid retry key got %v", err)
+	}
 	approveFlowTool(t, session, "FlowControl", `{"action":"resume"}`, "", false)
 	if calls.Load() != 1 {
 		t.Fatal("declined resume executed the flow")

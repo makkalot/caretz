@@ -63,6 +63,9 @@ func (c flowController) resolve(ref string) (string, error) {
 	if slices.Contains(ids, ref) {
 		return ref, nil
 	}
+	if len(ref) < 4 {
+		return "", fmt.Errorf("%w %q in this session", errFlowNotFound, ref)
+	}
 	var matches []string
 	for _, id := range ids {
 		suffix, _ := strings.CutPrefix(id, c.session.ChannelID()+"-flow-")

@@ -267,9 +267,7 @@ func (r *Run) Reset(ctx context.Context, key string) error {
 		return err
 	}
 	defer x.close()
-	_, step := x.state.Steps[key]
-	_, question := x.state.questions[key]
-	if !step && !question {
+	if !x.state.HasStep(key) {
 		return fmt.Errorf("flow run %s has no step or question %q", r.id, key)
 	}
 	return x.emit(eventing.FlowEvent{Type: eventing.FlowStepReset, Key: key})

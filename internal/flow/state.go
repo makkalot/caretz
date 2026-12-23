@@ -122,6 +122,13 @@ func (s *State) apply(e eventing.FlowEvent) {
 	}
 }
 
+// HasStep reports whether key identifies a recorded step or Human question.
+func (s State) HasStep(key string) bool {
+	_, step := s.Steps[key]
+	_, question := s.questions[key]
+	return step || question
+}
+
 func (s State) Progress() string {
 	id := s.ID
 	if len(id) > 4 {
