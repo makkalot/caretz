@@ -17,8 +17,7 @@ import (
 // Steps carries the current key path. Flow code uses Scope and Each to extend it.
 type Steps struct {
 	*execution
-	path   string
-	inEach bool
+	path string
 }
 
 func (s *Steps) reserve(key string) (string, error) {
@@ -50,12 +49,13 @@ func Scope(s *Steps, key string) (*Steps, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Steps{execution: s.execution, path: path, inEach: s.inEach}, nil
+	return &Steps{execution: s.execution, path: path}, nil
 }
 
 type Role struct {
-	Prompt       string   `json:"prompt"`
-	Model        string   `json:"model,omitempty"`
+	Prompt string `json:"prompt"`
+	Model  string `json:"model,omitempty"`
+	// AllowedTools is the tool allowlist. A nil or empty list allows no tools.
 	AllowedTools []string `json:"allowed_tools"`
 }
 
@@ -80,7 +80,7 @@ type AgentRunner interface {
 
 func Agent[In, Out any](s *Steps, key string, role Role, input In, validate func(Out) error) (Out, error) {
 	if len(role.AllowedTools) == 0 {
-		role.AllowedTools = nil
+		role.AllowedTools = []string{}
 	}
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -145,6 +145,9 @@ func step[Out any](s *Steps, key string, input any, validate func(Out) error, wo
 	err = s.ctx.Err()
 	if err == nil {
 		attempt, err = work(s.ctx, path)
+	}
+	if err == nil && len(attempt.Output) == 0 {
+		err = fmt.Errorf("empty step output")
 	}
 	event.Type, event.ChildSessionID = eventing.FlowStepCompleted, attempt.ChildSessionID
 	if attempt.Usage != (llm.Usage{}) {
@@ -233,7 +236,6 @@ func Each[Item, Out any](s *Steps, key string, items []Item, id func(Item) strin
 	}
 	s.eachDepth.Add(1)
 	defer s.eachDepth.Add(-1)
-	group.inEach = true
 	scopes := make([]*Steps, len(items))
 	for i, item := range items {
 		scopes[i], err = Scope(group, id(item))
@@ -268,7 +270,7 @@ func Each[Item, Out any](s *Steps, key string, items []Item, id func(Item) strin
 }
 
 func Human(s *Steps, key string, question eventing.FlowQuestion) (string, error) {
-	if s.inEach || s.eachDepth.Load() > 0 {
+	if s.eachDepth.Load() > 0 {
 		return "", fmt.Errorf("Human cannot be called inside Each")
 	}
 	path, err := s.reserve(key)

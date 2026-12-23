@@ -397,6 +397,26 @@ func TestCancelWithInterruptedCause(t *testing.T) {
 	}
 }
 
+func TestAgentRejectsEmptyOutput(t *testing.T) {
+	const id = "empty-output"
+	registry := register(t, func(_ context.Context, s *Steps, _ json.RawMessage) (any, error) {
+		return Agent[string, json.RawMessage](s, "role", Role{Prompt: "draft"}, "input", nil)
+	})
+	agent := fakeAgent(func(context.Context, AgentRequest) (AgentResult, error) {
+		return AgentResult{}, nil
+	})
+	store := &memoryEvents{}
+	run := NewRun(id, registry, store, nil, agent)
+	if _, err := run.Start(t.Context(), "research", nil, false); err == nil || !strings.Contains(err.Error(), "empty step output") {
+		t.Fatalf("start error = %v, want empty output error", err)
+	}
+	state := readState(t, store, id)
+	step := state.Steps["role"]
+	if state.Status != eventing.FlowFailed || step.Status != eventing.FlowFailed || step.Output != nil {
+		t.Fatalf("run status = %s, step = %+v", state.Status, step)
+	}
+}
+
 func TestAgentValidationAndAttemptMetadata(t *testing.T) {
 	type result struct {
 		Value string `json:"value"`

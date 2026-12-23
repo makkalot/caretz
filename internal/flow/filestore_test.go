@@ -99,6 +99,9 @@ func TestResumeWithFileStore(t *testing.T) {
 	})
 	agent := fakeAgent(func(_ context.Context, req AgentRequest) (AgentResult, error) {
 		c.add(req.Key)
+		if req.Role.AllowedTools == nil || len(req.Role.AllowedTools) != 0 {
+			return AgentResult{}, fmt.Errorf("agent allowlist = %#v, want a non-nil empty slice", req.Role.AllowedTools)
+		}
 		return AgentResult{Output: json.RawMessage(`{ "z": 9007199254740993, "a": "<tag>" }`)}, nil
 	})
 	store, path := newFileEvents(t, id)
@@ -114,5 +117,14 @@ func TestResumeWithFileStore(t *testing.T) {
 	}
 	if c.counts["do"] != 1 || c.counts["agent"] != 1 {
 		t.Fatalf("finished steps reran: %v", c.counts)
+	}
+	if err := run.Reset(t.Context(), "agent"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := run.Resume(t.Context()); err != nil || string(got) != want {
+		t.Fatalf("resume after reset = %s, %v", got, err)
+	}
+	if c.counts["do"] != 1 || c.counts["agent"] != 2 {
+		t.Fatalf("reset should rerun only the agent: %v", c.counts)
 	}
 }
