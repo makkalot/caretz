@@ -303,7 +303,7 @@ func (o *CLIOutput) renderMessageWithTool(msg llm.Message, tool llm.ToolCall) {
 func splitForDisplay(msg llm.Message) (string, string) {
 	content, added := agent.SplitHookContext(msg.Content)
 	if msg.Role == llm.RoleUser {
-		content = agent.StripToolsNotice(agent.StripModeNotice(content))
+		content = agent.StripFlowNotice(agent.StripToolsNotice(agent.StripModeNotice(content)))
 	}
 	return content, added
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/makkalot/caretz/internal/flow"
+	"github.com/makkalot/caretz/lib/eventing"
 	"github.com/makkalot/caretz/lib/llm"
 )
 
@@ -31,6 +32,12 @@ func (r flowAgentRunner) RunAgent(ctx context.Context, req flow.AgentRequest) (f
 			child.logger.Warn("Close flow step %s: %v", child.channelId, closeErr)
 		}
 	}()
+	// Link the child before the model call so listings can hide it even
+	// while the step is running or after a crash before its terminal event.
+	owner := r.session.ChannelID()
+	if err := r.session.AppendAuditEvent(eventing.NewSubagentInvocationStarted(owner, req.Key, result.ChildSessionID, owner, "", child.ContextWindow())); err != nil {
+		return result, fmt.Errorf("record flow step %q child session: %w", req.Key, err)
+	}
 	if ref := strings.TrimSpace(req.Role.Model); ref != "" {
 		model, err := child.resolveSubagentModel(ctx, SubagentModelRequest{Name: req.Key, Ref: ref})
 		if err != nil {

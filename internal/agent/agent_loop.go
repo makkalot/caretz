@@ -22,7 +22,6 @@ type AgentTurn struct {
 	Message                 llm.Message
 	Summary                 bool
 	Stop                    <-chan struct{}
-	BackgroundStatus        string
 }
 
 // AgentLoop owns the executable agent loop state: model runtime, tools, active

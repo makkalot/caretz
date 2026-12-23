@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,11 +106,19 @@ func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, 
 		}
 	}
 	parentTools := a.ToolRegistry()
-	child, err := a.NewChildSessionWithOptions(ChildSessionOptions{
-		Prefix: "flow", ResumeChannelID: id, SystemPrompt: "Background flow session.",
-		ToolRegistry:      parentTools.WithoutBackgroundJobs().WithLivePermissionsFrom(parentTools),
+	registryTools := parentTools.ForSubagent().WithoutBackgroundJobs().WithLivePermissionsFrom(parentTools)
+	if parentTools.WorkspaceReadOnly() {
+		registryTools = registryTools.WithReadOnlyWorkspace()
+	}
+	var freshID string
+	if id == "" {
+		freshID = a.channelId + "-flow-" + uuid.NewV4().String()
+	}
+	child, err := a.newChildSession(ChildSessionOptions{
+		ResumeChannelID: id, SystemPrompt: "Background flow session.",
+		ToolRegistry:      registryTools,
 		IsolatedExecution: true, NonInteractivePermissions: true,
-	})
+	}, freshID)
 	if err != nil {
 		return "", fmt.Errorf("open flow session: %w", err)
 	}
@@ -177,7 +187,8 @@ func (a *AgentSession) prepareFlow(ctx context.Context, child *AgentSession, reg
 
 func (a *AgentSession) checkFlowOwner(id string) error {
 	suffix, ok := strings.CutPrefix(id, a.channelId+"-flow-")
-	if _, err := strconv.ParseUint(suffix, 10, 64); !ok || err != nil {
+	_, legacyErr := strconv.ParseUint(suffix, 10, 64)
+	if !ok || (!isFlowUUID(suffix) && legacyErr != nil) {
 		return fmt.Errorf("flow %q does not belong to this session", id)
 	}
 	a.asyncOwnedMu.Lock()
@@ -196,6 +207,11 @@ func (a *AgentSession) checkFlowOwner(id string) error {
 		}
 	}
 	return fmt.Errorf("flow %q does not belong to this session", id)
+}
+
+func isFlowUUID(s string) bool {
+	id, err := uuid.Parse(s)
+	return err == nil && id.String() == s
 }
 
 func checkFlowSessionPath(parent, id string) error {
@@ -249,7 +265,8 @@ func (a *AgentSession) runBackgroundFlow(ctx context.Context, run *asyncChild, r
 		releaseSlot = sync.OnceFunc(func() { <-asyncRunCapacity })
 		defer releaseSlot()
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(ctx, timeout, flow.ErrInterrupted)
+		cause := fmt.Errorf("flow timed out after %s: %w", timeout, flow.ErrInterrupted)
+		ctx, cancel = context.WithTimeoutCause(ctx, timeout, cause)
 		defer cancel()
 		if request.RequestID != "" && ctx.Err() == nil {
 			if err := a.PublishAsyncEvent(ctx, eventing.NewAsyncRunStarted(a.channelId, request)); err != nil && ctx.Err() == nil {
@@ -397,13 +414,31 @@ func (a *AgentSession) flowProgress(run *asyncChild) string {
 	if state.Status != eventing.FlowRunning {
 		return ""
 	}
-	state.ID = state.ID[max(0, len(state.ID)-4):]
+	suffix, _ := strings.CutPrefix(state.ID, a.channelId+"-flow-")
+	if isFlowUUID(suffix) {
+		state.ID = suffix[:4]
+	} else {
+		// Older runs have a timestamp suffix. Hash it so clock precision
+		// doesn't determine the short ID.
+		hash := sha256.Sum256([]byte(state.ID))
+		state.ID = fmt.Sprintf("%x", hash[:2])
+	}
 	return state.Progress()
 }
 
-func (a *AgentSession) flowTurnStatus(origin *eventing.MessageOrigin) string {
+var flowNoticePattern = regexp.MustCompile(`(?s)\n*<caretz-flow-status>.*?</caretz-flow-status>`)
+
+// StripFlowNotice removes flow status appended to a user's message.
+func StripFlowNotice(content string) string {
+	if !strings.Contains(content, "<caretz-flow-status>") {
+		return content
+	}
+	return flowNoticePattern.ReplaceAllString(content, "")
+}
+
+func (a *AgentSession) withFlowNotice(content string, origin *eventing.MessageOrigin) string {
 	if origin != nil {
-		return ""
+		return content
 	}
 	a.asyncOwnedMu.Lock()
 	var flows []*asyncChild
@@ -420,7 +455,10 @@ func (a *AgentSession) flowTurnStatus(origin *eventing.MessageOrigin) string {
 		}
 	}
 	slices.Sort(lines)
-	return strings.Join(lines, "\n")
+	if len(lines) == 0 {
+		return content
+	}
+	return content + "\n\n<caretz-flow-status>\nActive background flows:\n" + strings.Join(lines, "\n") + "\n</caretz-flow-status>"
 }
 
 func flowRoleTools(session *AgentSession, names []string, readOnly bool) *tools.Registry {

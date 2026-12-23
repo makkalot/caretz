@@ -87,8 +87,11 @@ func TestBackgroundFlowChatAndExactlyOneReport(t *testing.T) {
 	parent := &flowTestProvider{chat: func(ctx context.Context, system, prompt string, _ []llm.ToolDefinition) (llm.Response, error) {
 		parentCalls.Add(1)
 		if strings.Contains(prompt, "foreground request") {
-			if strings.Count(system, "· 0/1 steps, 1 running ·") != 1 {
-				t.Errorf("foreground system prompt lacks one flow line: %s", system)
+			if strings.Contains(system, "Active background flows:") || strings.Contains(system, "1 running") {
+				t.Errorf("flow progress changed the system prompt: %s", system)
+			}
+			if strings.Count(prompt, "· 0/1 steps, 1 running ·") != 1 || StripFlowNotice(StripDateStamp(prompt)) != "foreground request" {
+				t.Errorf("foreground user message lacks one removable flow line: %s", prompt)
 			}
 			close(foreground)
 			select {
@@ -98,6 +101,9 @@ func TestBackgroundFlowChatAndExactlyOneReport(t *testing.T) {
 			}
 		}
 		if strings.Contains(prompt, "result from child") {
+			if strings.Contains(prompt, "<caretz-flow-status>") {
+				t.Errorf("flow report has a progress notice: %s", prompt)
+			}
 			reports.Add(1)
 		}
 		return asyncTestResponse("parent reply"), nil
@@ -165,6 +171,39 @@ func TestBackgroundFlowChatAndExactlyOneReport(t *testing.T) {
 	step := state.Steps["role"]
 	if state.Status != eventing.FlowDone || state.TotalTokens != 18 || !strings.HasPrefix(step.ChildSessionID, id+"-step-") {
 		t.Fatalf("run status = %s, tokens = %d, step child = %s", state.Status, state.TotalTokens, step.ChildSessionID)
+	}
+}
+
+func TestFlowStepsFollowSubagentToolPolicy(t *testing.T) {
+	parent := newRecordingParent()
+	var calls atomic.Int32
+	model := &flowTestProvider{chat: func(_ context.Context, _, _ string, defs []llm.ToolDefinition) (llm.Response, error) {
+		calls.Add(1)
+		var got []string
+		for _, tool := range defs {
+			got = append(got, tool.Name)
+		}
+		if !slices.Equal(got, []string{"Read"}) {
+			t.Errorf("flow step tools = %v, want only Read", got)
+		}
+		return asyncTestResponse(`{"ok":true}`), nil
+	}}
+	reg := (&tools.Registry{}).WithSubagentTools(tools.SubagentTools{DisabledTools: map[string]bool{"Bash": true}})
+	session := newBackgroundSessionWithRegistry(t, parent, model, nil, reg)
+	if !session.ToolRegistry().IsToolEnabled("Bash") {
+		t.Fatal("test requires Bash to be enabled in the main session")
+	}
+	registry := testFlowRegistry(t, func(_ context.Context, s *flow.Steps, _ json.RawMessage) (any, error) {
+		role := flow.Role{Model: "child", AllowedTools: []string{"Read", "Bash"}}
+		return flow.Agent[string, json.RawMessage](s, "role", role, "input", nil)
+	})
+	id, err := session.StartBackgroundFlow(t.Context(), registry, "test-flow", nil, FlowOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFlows(t, session)
+	if status := savedFlowState(t, session, id).Status; calls.Load() != 1 || status != eventing.FlowDone {
+		t.Fatalf("flow model calls = %d, status = %s", calls.Load(), status)
 	}
 }
 
@@ -268,6 +307,7 @@ func TestBackgroundFlowStopCauses(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := eventing.FlowInterrupted
+			wantError := flow.ErrInterrupted.Error()
 			switch mode {
 			case "close":
 				awaitAsyncSignal(t, entered)
@@ -287,10 +327,18 @@ func TestBackgroundFlowStopCauses(t *testing.T) {
 					t.Fatal(err)
 				}
 				want = eventing.FlowCancelled
+				wantError = context.Canceled.Error()
+			case "timeout":
+				wantError = "flow timed out after 50ms: " + flow.ErrInterrupted.Error()
 			}
 			waitFlows(t, session)
-			if state := savedFlowState(t, session, id); state.Status != want || (want == eventing.FlowInterrupted && state.Error != flow.ErrInterrupted.Error()) {
-				t.Fatalf("status = %s, error = %q, want %s", state.Status, state.Error, want)
+			if state := savedFlowState(t, session, id); state.Status != want || state.Error != wantError {
+				t.Fatalf("status = %s, error = %q, want %s, %q", state.Status, state.Error, want, wantError)
+			}
+			if mode == "timeout" {
+				if calls := parent.calls(); len(calls) != 1 || !strings.Contains(calls[0], wantError) {
+					t.Fatalf("timeout report = %q", calls)
+				}
 			}
 			if mode == "close" {
 				if _, err := session.ResumeBackgroundFlow(t.Context(), registry, id, 0); err != nil {
@@ -371,7 +419,7 @@ func TestClosingSessionInterruptsQueuedFlowWithoutRunningIt(t *testing.T) {
 func TestBackgroundFlowProgressCoalescesBetweenTicks(t *testing.T) {
 	parent := newRecordingParent()
 	session := newBackgroundSession(t, parent, parent, nil)
-	child, err := session.NewChildSession("flow")
+	child, err := session.newChildSession(ChildSessionOptions{}, session.channelId+"-flow-9af10000-0000-4000-8000-000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +480,7 @@ func TestBackgroundFlowProgressCoalescesBetweenTicks(t *testing.T) {
 	awaitErr(t, done)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(updates) != 2 || !strings.Contains(updates[0], "0/1 steps, 1 running") ||
+	if len(updates) != 2 || !strings.Contains(updates[0], "test-flow 9af1 · running · 0/1 steps, 1 running") ||
 		!strings.Contains(updates[1], "1/2 steps, 1 running · 41k tokens") {
 		t.Fatalf("status updates = %q", updates)
 	}

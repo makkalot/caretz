@@ -661,7 +661,6 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		ParentOriginatorVersion: e.Originator.Version,
 		Message:                 *newLLMmessage,
 		Stop:                    stop,
-		BackgroundStatus:        a.flowTurnStatus(userMessage.Origin),
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -817,11 +816,15 @@ func (a *AgentSession) NewSiblingSession(channelID string) (*AgentSession, error
 }
 
 func (a *AgentSession) NewChildSessionWithOptions(opts ChildSessionOptions) (*AgentSession, error) {
+	return a.newChildSession(opts, "")
+}
+
+func (a *AgentSession) newChildSession(opts ChildSessionOptions, freshID string) (*AgentSession, error) {
 	prefix := opts.Prefix
 	if prefix == "" {
 		prefix = "child"
 	}
-	channelID := opts.ResumeChannelID
+	channelID := cmp.Or(opts.ResumeChannelID, freshID)
 	if channelID == "" {
 		channelID = fmt.Sprintf("%s-%s-%d", a.channelId, prefix, time.Now().UnixNano())
 	}
@@ -1002,9 +1005,6 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		if !summary {
 			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
 			systemPrompt = a.systemPrompt
-			if turn.BackgroundStatus != "" {
-				systemPrompt += "\n\nActive background flows:\n" + turn.BackgroundStatus
-			}
 			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(loopGuard.request(messages), toolDefs) {
 				compactTurn := func() (bool, error) {
 					activeResult, err := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-mid-loop", newMessage.Content)
@@ -1742,7 +1742,9 @@ func (a *AgentSession) convertToContextEvent(ctx context.Context, e *types.Event
 	// Hook context is stripped too, so a retried turn reuses the stored copy
 	// instead of running its prompt hooks again.
 	variants := modeNoticeVariants(logMessage.Content)
-	stored, ok, err := a.StoredUserMessage(e.Originator.Version, func(s string) string { return StripHookContext(StripToolsNotice(StripDateStamp(s))) }, variants...)
+	stored, ok, err := a.StoredUserMessage(e.Originator.Version, func(s string) string {
+		return StripFlowNotice(StripHookContext(StripToolsNotice(StripDateStamp(s))))
+	}, variants...)
 	if err != nil {
 		a.logger.Debug("Could not read context events to find the stored copy of a restored message; stamping it with today's date instead: %v", err)
 	}
@@ -1752,7 +1754,9 @@ func (a *AgentSession) convertToContextEvent(ctx context.Context, e *types.Event
 		if err != nil {
 			return nil, false, err
 		}
-		content = a.dates.stamp(withHookContext(a.withToolsNotice(a.withModeNotice(logMessage.Content)), hookContext))
+		content = a.withToolsNotice(a.withModeNotice(logMessage.Content))
+		content = a.withFlowNotice(content, logMessage.Origin)
+		content = a.dates.stamp(withHookContext(content, hookContext))
 	}
 	return eventing.NewLLMUserMessage(a.channelId, e.Originator.ID, e.Originator.Version, llm.Message{Role: llm.RoleUser, Content: content}), true, nil
 }
