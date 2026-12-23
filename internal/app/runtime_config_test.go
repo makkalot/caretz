@@ -589,7 +589,7 @@ func TestRuntimeReadableResourceRootsIncludesExistingSkillsAndAgents(t *testing.
 		t.Fatal(err)
 	}
 
-	got := runtimeReadableResourceRoots([]string{skillsDir, missingDir}, []string{agentsDir})
+	got := runtimeReadableResourceRoots(filepath.Join(root, "project"), []string{skillsDir, missingDir}, []string{agentsDir})
 	want := []string{mustEvalSymlinks(t, skillsDir), mustEvalSymlinks(t, agentsDir)}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("runtimeReadableResourceRoots() = %#v, want %#v", got, want)
@@ -603,10 +603,25 @@ func TestRuntimeReadableResourceRootsDeduplicatesResolvedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runtimeReadableResourceRoots([]string{sharedDir}, []string{sharedDir})
+	got := runtimeReadableResourceRoots(filepath.Join(root, "project"), []string{sharedDir}, []string{sharedDir})
 	want := []string{mustEvalSymlinks(t, sharedDir)}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("runtimeReadableResourceRoots() = %#v, want %#v", got, want)
+	}
+}
+
+func TestRuntimeReadableResourceRootsSkipsProjectAgentsLink(t *testing.T) {
+	outside, project := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".caretz"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(project, ".caretz", "agents")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := runtimeReadableResourceRoots(project, nil, []string{link}); len(got) != 0 {
+		t.Fatalf("runtimeReadableResourceRoots() = %#v, want none", got)
 	}
 }
 

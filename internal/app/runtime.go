@@ -499,7 +499,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		sandboxSettings.WritableRoots = appendUniqueStrings(sandboxSettings.WritableRoots, gitRoot)
 		sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, worktreeGitReadOnlyPaths(gitRoot)...)
 	}
-	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(skillDirs, agentsDirs)...)
+	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(cwd, skillDirs, agentsDirs)...)
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, agentsDirs...)
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, hookSettings.readOnlyPaths...)
 	memoryEnabled, err := resolveMemoryEnabled(profile.Memory, baseFlags)

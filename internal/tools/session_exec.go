@@ -64,10 +64,7 @@ func (r *Registry) runSessionBash(ctx context.Context, toolCall llm.ToolCall, cw
 		if errors.As(runErr, &blocked) {
 			return llm.Message{}, networkBlocked(toolCall.ID, command, stdout, stderr, blocked)
 		}
-		failed := llm.Message{Role: llm.RoleTool, Content: stdout + fmt.Sprintf("error: %v", runErr), ToolCallID: toolCall.ID}
-		if stderr != "" {
-			failed.Content = stdout + "sandbox error: " + stderr
-		}
+		failed := llm.Message{Role: llm.RoleTool, Content: failedCommandOutput(stdout, stderr, runErr), ToolCallID: toolCall.ID}
 		if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, background, failed, false); escalation != nil {
 			return llm.Message{}, escalation
 		}

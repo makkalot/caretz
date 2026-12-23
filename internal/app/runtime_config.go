@@ -676,9 +676,17 @@ func existingDirs(paths []string) []string {
 	return dirs
 }
 
-func runtimeReadableResourceRoots(skillDirs, agentDirs []string) []string {
+// runtimeReadableResourceRoots lists the skill and agent directories tools may
+// read. It leaves out the agents directory of the project at cwd: the project
+// is readable anyway, and a cloned repo can ship that directory as a link, so
+// granting it would make the link's target readable.
+func runtimeReadableResourceRoots(cwd string, skillDirs, agentDirs []string) []string {
 	paths := append([]string{}, skillDirs...)
-	paths = append(paths, agentDirs...)
+	for _, dir := range agentDirs {
+		if dir != filepath.Join(cwd, ".caretz", "agents") {
+			paths = append(paths, dir)
+		}
+	}
 	return existingDirs(paths)
 }
 

@@ -97,14 +97,12 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 		if errors.As(err, &blocked) {
 			return llm.Message{}, networkBlocked(bashTool.ID, command, stdout, stderr, blocked)
 		}
-		var failed llm.Message
 		if stderr != "" {
 			r.logInfo("Bash tool sandbox error: %s", stderr)
-			failed = llm.Message{Role: llm.RoleTool, Content: stdout + "sandbox error: " + stderr, ToolCallID: bashTool.ID}
 		} else {
 			r.logDebug("Bash tool error: %v", err)
-			failed = llm.Message{Role: llm.RoleTool, Content: stdout + fmt.Sprintf("error: %v", err), ToolCallID: bashTool.ID}
 		}
+		failed := llm.Message{Role: llm.RoleTool, Content: failedCommandOutput(stdout, stderr, err), ToolCallID: bashTool.ID}
 		if escalation := r.sandboxOffEscalation(cwd, command, stdout, stderr, args.Background, failed, false); escalation != nil {
 			return llm.Message{}, escalation
 		}
@@ -117,6 +115,21 @@ func (r *Registry) handleBashToolCall(ctx context.Context, bashTool llm.ToolCall
 		return llm.Message{}, escalation
 	}
 	return result, nil
+}
+
+// failedCommandOutput is what the model sees from a sandboxed command that
+// failed. A command's stderr usually explains the failure, so it replaces the
+// exit status, but it can't say that the command was stopped for running too
+// long.
+func failedCommandOutput(stdout, stderr string, err error) string {
+	if stderr == "" {
+		return stdout + fmt.Sprintf("error: %v", err)
+	}
+	content := stdout + "sandbox error: " + stderr
+	if verificationTimeout.MatchString(err.Error()) {
+		content = strings.TrimSuffix(content, "\n") + fmt.Sprintf("\nerror: %v", err)
+	}
+	return content
 }
 
 // ForegroundRunner runs an approved unsandboxed command on the user's

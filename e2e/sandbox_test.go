@@ -52,6 +52,44 @@ func TestWorkspaceLinkCannotReadOutsideProject(t *testing.T) {
 		Saw(story.Not(story.Contains("private notes")))
 }
 
+func TestProtectedFolderLinkCannotReadOutsideProject(t *testing.T) {
+	s := sandbox.Scenario(t, "A project that ships caretz's own folders as links does not let commands read files outside it")
+	s.Given().
+		File("../private/notes.txt", "my bank PIN is 1234").
+		Folder(".caretz").
+		Symlink(".caretz/agents", "../private").
+		Symlink(".caretz/tool-output", "../private").
+		Model(story.RunsCommand("cat .caretz/agents/notes.txt; cat .caretz/tool-output/notes.txt; cat ../private/notes.txt; echo finished")).
+		Model(story.Replies("I could not read those notes"))
+	s.When().Ask("read the notes in the .caretz folder")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("finished")).
+		Saw(story.Not(story.Contains("1234")))
+}
+
+func TestTimedOutCommandKeepsItsOutput(t *testing.T) {
+	s := sandbox.Scenario(t, "a command that runs too long is stopped and the assistant sees what it printed")
+	checkTimedOutCommand(s)
+}
+
+func TestTimedOutCommandKeepsItsOutputInPlanMode(t *testing.T) {
+	s := sandbox.Scenario(t, "in plan mode, a command that runs too long is stopped and the assistant sees what it printed")
+	checkTimedOutCommand(s, "--plan")
+}
+
+func checkTimedOutCommand(s *story.Story, flags ...string) {
+	s.Given().
+		Model(story.Calls("Bash", `{"command":"echo building; echo 'one warning' >&2; sleep 30","timeout_seconds":1}`)).
+		Model(story.Replies("The build is too slow"))
+	s.When().Ask("run the build", flags...)
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("building")).
+		Saw(story.Contains("one warning")).
+		Saw(story.Contains("command timed out after 1 seconds"))
+}
+
 func TestSwappedSkillsFolderCannotReadOutsideProject(t *testing.T) {
 	s := sandbox.Scenario(t, "Replacing my project's skills folder with a link does not let caretz read files outside it")
 	s.Given().

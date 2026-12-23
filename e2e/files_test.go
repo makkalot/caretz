@@ -26,6 +26,20 @@ func TestFilesReads(t *testing.T) {
 		Saw(story.Contains("func main() {}"))
 }
 
+func TestFilesReadsNonEnglishText(t *testing.T) {
+	s := files.Scenario(t, "caretz reads a long file of non-English text")
+	s.Describe("Caretz checks the first 4096 bytes to tell text from binary. Here that cut falls inside a character.")
+	s.Given().
+		LargeFile("notes.txt", "日本\n", 800).
+		Model(story.Reads("notes.txt")).
+		Model(story.Replies("The notes repeat the word for Japan"))
+	s.When().Ask("what do my notes say?")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("1: 日本")).
+		Saw(story.Not(story.Contains("Binary file contents are not shown")))
+}
+
 func TestFilesWrites(t *testing.T) {
 	s := files.Scenario(t, "caretz creates a new file")
 	s.Given().
