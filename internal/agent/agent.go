@@ -49,12 +49,13 @@ type AgentSession struct {
 	subagentModelResolver   SubagentModelResolver
 	executionMu             executionLock
 	lifecycleCtx            context.Context
-	lifecycleCancel         context.CancelFunc
+	lifecycleCancel         context.CancelCauseFunc
 	asyncRequests           eventing.Subscription
 	asyncWG                 sync.WaitGroup
 	asyncStartOnce          sync.Once
 	asyncStartErr           error
 	asyncOwnedMu            sync.Mutex
+	flowStartMu             sync.Mutex // serializes flow preparation with lifecycle shutdown
 	asyncOwned              map[string]*ownedAsyncRun
 	childSession            bool
 	subagentToolsInstalled  bool
@@ -376,7 +377,7 @@ func newAgentSessionWithContextManager(adapterType, channelId string, params Ses
 		permissionResolutions: map[string]eventing.PermissionResolution{},
 		permissionTimeout:     params.PermissionTimeout,
 	}
-	session.lifecycleCtx, session.lifecycleCancel = context.WithCancel(context.Background())
+	session.lifecycleCtx, session.lifecycleCancel = context.WithCancelCause(context.Background())
 	if err := session.restorePermissionResolutions(); err != nil {
 		return nil, err
 	}
@@ -660,6 +661,7 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		ParentOriginatorVersion: e.Originator.Version,
 		Message:                 *newLLMmessage,
 		Stop:                    stop,
+		BackgroundStatus:        a.flowTurnStatus(userMessage.Origin),
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1000,6 +1002,9 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		if !summary {
 			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
 			systemPrompt = a.systemPrompt
+			if turn.BackgroundStatus != "" {
+				systemPrompt += "\n\nActive background flows:\n" + turn.BackgroundStatus
+			}
 			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(loopGuard.request(messages), toolDefs) {
 				compactTurn := func() (bool, error) {
 					activeResult, err := a.compactActiveToolChainContext(ctx, originatorID, parentOriginatorID, parentOriginatorVersion, "active-tool-chain-mid-loop", newMessage.Content)
@@ -1154,6 +1159,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		}
 		contextSizeRecoveries = 0
 		result = normalizeLLMResponse(result)
+		recordFlowUsage(ctx, result.Usage)
 		a.resolveToolCallNames(&result)
 		speed := result.Speed()
 		a.logger.Info("%s #%d ← %s prompt=%d completion=%d reasoning=%d tok/s=%.1f ttft=%dms %s", requestKind, iteration, formatDuration(time.Since(requestStart)),

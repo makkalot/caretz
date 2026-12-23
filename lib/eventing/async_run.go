@@ -15,6 +15,7 @@ const (
 
 	AsyncRunForeground = "foreground"
 	AsyncRunSubagent   = "subagent"
+	AsyncRunFlow       = "flow"
 	// AsyncRunCommand runs Prompt as a shell command in the sandbox, then
 	// gives the session one turn to read its output.
 	AsyncRunCommand = "command"

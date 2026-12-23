@@ -45,16 +45,15 @@ func (o *PromptOutput) HandleLLMAgentResponseCreated(e *types.Event) error {
 	return err
 }
 
-// HandleStatusUpdated shows hook messages meant for the user; every other
-// status is activity, which -p leaves out.
+// HandleStatusUpdated shows user-facing hook messages and background flow progress.
 func (o *PromptOutput) HandleStatusUpdated(e *types.Event) error {
 	var payload eventing.Status
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return err
 	}
-	if payload.Source != agent.HooksStatusSource {
+	if payload.Source != agent.HooksStatusSource && payload.Source != eventing.AsyncRunFlow {
 		return nil
 	}
-	_, err := fmt.Fprintf(o.stderr, "[hooks] %s\n", payload.Message)
+	_, err := fmt.Fprintf(o.stderr, "[%s] %s\n", payload.Source, payload.Message)
 	return err
 }

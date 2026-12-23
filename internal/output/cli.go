@@ -1053,6 +1053,9 @@ func (o *CLIOutput) HandleSubagentInvocation(e *types.Event) error {
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return err
 	}
+	if payload.FlowStatus != "" {
+		return nil
+	}
 	if e.EventType == eventing.SubagentInvocationProgress {
 		if text, ok := agent.SubagentLoopGuardProgress(payload.Name, payload.Message); ok {
 			o.renderSubagentLoopGuard(payload.Name, text)

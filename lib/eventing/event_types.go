@@ -457,6 +457,7 @@ func DecodeRecoveryPayload(event *types.Event) (RecoveryPayload, error) {
 }
 
 type SubagentInvocation struct {
+	FlowStatus              FlowStatus     `json:"flow_status,omitempty"`
 	Name                    string         `json:"name"`
 	ChildSessionID          string         `json:"child_session_id"`
 	ParentSessionID         string         `json:"parent_session_id"`
@@ -478,6 +479,25 @@ type SubagentInvocation struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// StopReason says why a failed run ended; see the SubagentStop constants.
 	StopReason string `json:"stop_reason,omitempty"`
+}
+
+// NewBackgroundFlowInvocation indexes a flow in the parent's background run
+// history. The run session's Flow events contain the full state.
+func NewBackgroundFlowInvocation(parentID, runID, name string, status FlowStatus, detail string) *types.Event {
+	eventType := SubagentInvocationFailed
+	entry := SubagentInvocation{Name: name, ChildSessionID: runID, ParentSessionID: parentID, FlowStatus: status}
+	switch status {
+	case FlowRunning:
+		eventType = SubagentInvocationStarted
+	case FlowDone:
+		eventType = SubagentInvocationCompleted
+		entry.Result = detail
+	case FlowWaiting:
+		entry.Message = detail
+	default:
+		entry.Error = detail
+	}
+	return newSubagentInvocationEvent(parentID, eventType, entry)
 }
 
 // Why a subagent run ended without a result.

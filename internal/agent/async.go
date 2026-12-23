@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/makkalot/caretz/internal/flow"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/sessiontools"
 	"github.com/makkalot/caretz/internal/subagents"
@@ -175,7 +176,7 @@ func (a *AgentSession) PublishAsyncEvent(ctx context.Context, event *types.Event
 			if err != nil {
 				return err
 			}
-			if request.Mode != eventing.AsyncRunSubagent && request.Mode != eventing.AsyncRunCommand {
+			if request.Mode != eventing.AsyncRunSubagent && request.Mode != eventing.AsyncRunCommand && request.Mode != eventing.AsyncRunFlow {
 				return a.AppendAuditEvent(event)
 			}
 			runCtx, cancel := context.WithCancel(a.lifecycleCtx)
@@ -291,7 +292,7 @@ func (a *AgentSession) executeAsyncEvent(event *types.Event) {
 			result.Status = "panicked"
 			result.Error = fmt.Sprint(recovered)
 		}
-		if result.Status != "succeeded" {
+		if result.Status != "succeeded" && request.Mode != eventing.AsyncRunFlow {
 			label := request.SourceID
 			if label == "" {
 				label = request.RequestID
@@ -305,6 +306,12 @@ func (a *AgentSession) executeAsyncEvent(event *types.Event) {
 		_ = a.PublishAsyncEvent(context.Background(), eventing.NewAsyncRunCompleted(a.channelId, result))
 	}()
 	prepared := a.takePreparedAsyncChild(request.RequestID)
+	if request.Mode == eventing.AsyncRunFlow {
+		if prepared != nil {
+			result.Status, result.Error = a.runBackgroundFlow(prepared.bindCancel(baseCtx), prepared, request)
+		}
+		return
+	}
 	if prepared != nil {
 		baseCtx = prepared.bindCancel(baseCtx)
 		defer a.finishBackgroundRun(prepared)
@@ -522,6 +529,7 @@ type asyncChild struct {
 	definition subagents.Definition
 	child      *AgentSession
 	resumed    *SubagentRun // the earlier run this one continues, if any
+	flow       *backgroundFlow
 
 	finishOnce sync.Once
 	// releaseSlot gives up the run's concurrency slot once its child has ended.
@@ -559,11 +567,18 @@ func (r *asyncChild) bindCancel(parent context.Context) context.Context {
 
 // finishBackgroundRun forgets a run that has ended, releasing its context.
 func (a *AgentSession) finishBackgroundRun(run *asyncChild) {
+	a.finishBackgroundRunWithReport(run, "")
+}
+
+func (a *AgentSession) finishBackgroundRunWithReport(run *asyncChild, text string) {
 	run.finishOnce.Do(func() {
 		a.asyncOwnedMu.Lock()
 		delete(a.backgroundRuns, run.child.ChannelID())
 		a.asyncOwnedMu.Unlock()
 		run.requestCancel(context.Canceled)
+		if text != "" {
+			a.enqueueReport(&subagentReport{childID: run.child.ChannelID(), text: text, flow: true, delivered: make(chan struct{})})
+		}
 		a.backgroundWG.Done()
 	})
 }
@@ -573,6 +588,7 @@ type subagentReport struct {
 	childID   string
 	text      string
 	delivered chan struct{}
+	flow      bool
 }
 
 // reportBackgroundRun queues text for the next report turn, frees the run's
@@ -595,12 +611,17 @@ func (a *AgentSession) reportBackgroundRun(ctx context.Context, run *asyncChild,
 // pending. Reports queued together share one turn.
 func (a *AgentSession) queueReport(source, text string) *subagentReport {
 	report := &subagentReport{childID: source, text: text, delivered: make(chan struct{})}
+	a.enqueueReport(report)
+	return report
+}
+
+func (a *AgentSession) enqueueReport(report *subagentReport) {
 	a.reportMu.Lock()
 	defer a.reportMu.Unlock()
 	if a.lifecycleCtx == nil || a.lifecycleCtx.Err() != nil {
 		// A closing session runs no more turns.
 		close(report.delivered)
-		return report
+		return
 	}
 	a.pendingReports = append(a.pendingReports, report)
 	if a.reportsIdle == nil {
@@ -611,7 +632,6 @@ func (a *AgentSession) queueReport(source, text string) *subagentReport {
 		a.asyncWG.Add(1)
 		go a.drainSubagentReports()
 	}
-	return report
 }
 
 // reportBackgroundJob gives the session a turn to learn that a background
@@ -690,6 +710,15 @@ func (a *AgentSession) runSubagentReportTurn() error {
 	a.reportMu.Lock()
 	reports := a.pendingReports
 	a.pendingReports = nil
+	for i, report := range reports {
+		if report.flow {
+			// A flow result has its own size limit and message origin.
+			n := max(1, i)
+			a.pendingReports = reports[n:]
+			reports = reports[:n]
+			break
+		}
+	}
 	a.reportMu.Unlock()
 	if len(reports) == 0 {
 		return nil
@@ -709,7 +738,13 @@ func (a *AgentSession) runSubagentReportTurn() error {
 	}
 	turnCtx, cancel := context.WithTimeout(a.lifecycleCtx, subagentReportTimeout)
 	defer cancel()
-	if _, err := a.callUntilStopUnlocked(turnCtx, strings.Join(texts, "\n\n---\n\n")+"\n\n"+closing, nil); err != nil {
+	prompt := strings.Join(texts, "\n\n---\n\n") + "\n\n" + closing
+	if reports[0].flow {
+		report := reports[0]
+		turnCtx = sessiontools.WithAsyncRequest(turnCtx, eventing.AsyncRunRequest{Source: eventing.AsyncRunFlow, SourceID: report.childID, Display: report.text})
+		prompt = report.text + flowReportSuffix
+	}
+	if _, err := a.callUntilStopUnlocked(turnCtx, prompt, nil); err != nil {
 		a.logger.Warn("Failed to report background subagents: %v", err)
 	}
 	return nil
@@ -797,6 +832,10 @@ func (a *AgentSession) appendAsyncChildStopped(run *asyncChild, ctx context.Cont
 // abandonAsyncChild ends a prepared child that will never run. Its Started
 // event is already in the log, so it needs a final event too.
 func (a *AgentSession) abandonAsyncChild(run *asyncChild, ctx context.Context, err error) {
+	if run.flow != nil {
+		a.runBackgroundFlow(ctx, run, eventing.AsyncRunRequest{})
+		return
+	}
 	a.appendAsyncChildStopped(run, ctx, err)
 	_ = run.child.Close()
 	a.finishBackgroundRun(run)
@@ -870,17 +909,7 @@ func (a *AgentSession) startBackgroundSubagent(ctx context.Context, opts Subagen
 		_ = run.child.Close()
 		return SubagentRunResult{}, err
 	}
-	a.asyncOwnedMu.Lock()
-	if a.asyncPrepared == nil {
-		a.asyncPrepared = make(map[string]*asyncChild)
-	}
-	a.asyncPrepared[request.RequestID] = run
-	if a.backgroundRuns == nil {
-		a.backgroundRuns = make(map[string]*asyncChild)
-	}
-	a.backgroundRuns[run.child.ChannelID()] = run
-	a.backgroundWG.Add(1)
-	a.asyncOwnedMu.Unlock()
+	a.registerPreparedAsyncChild(request.RequestID, run)
 	if err := a.PublishAsyncEvent(ctx, eventing.NewAsyncRunRequested(a.channelId, request)); err != nil {
 		if prepared := a.takePreparedAsyncChild(request.RequestID); prepared != nil {
 			a.abandonAsyncChild(prepared, ctx, err)
@@ -888,6 +917,20 @@ func (a *AgentSession) startBackgroundSubagent(ctx context.Context, opts Subagen
 		return SubagentRunResult{}, err
 	}
 	return SubagentRunResult{Name: run.definition.Name, Task: task, ChildSessionID: run.child.ChannelID()}, nil
+}
+
+func (a *AgentSession) registerPreparedAsyncChild(requestID string, run *asyncChild) {
+	a.asyncOwnedMu.Lock()
+	defer a.asyncOwnedMu.Unlock()
+	if a.asyncPrepared == nil {
+		a.asyncPrepared = make(map[string]*asyncChild)
+	}
+	a.asyncPrepared[requestID] = run
+	if a.backgroundRuns == nil {
+		a.backgroundRuns = make(map[string]*asyncChild)
+	}
+	a.backgroundRuns[run.child.ChannelID()] = run
+	a.backgroundWG.Add(1)
 }
 
 // announceUnreachableRunModel tells the user, once per session and model,
@@ -1074,7 +1117,9 @@ func (a *AgentSession) Close() error {
 				closeErr = err
 			}
 		}
-		a.lifecycleCancel()
+		a.flowStartMu.Lock()
+		a.lifecycleCancel(flow.ErrInterrupted)
+		a.flowStartMu.Unlock()
 		if a.asyncRequests != nil {
 			a.asyncRequests.Close()
 		}

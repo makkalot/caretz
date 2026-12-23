@@ -182,7 +182,7 @@ func (a *AgentSession) ListedSubagentRuns() ([]SubagentRun, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(runs, func(run SubagentRun) bool {
-		return !a.ownsResumableChild(run.Name, run.ChildSessionID)
+		return !run.Flow && !a.ownsResumableChild(run.Name, run.ChildSessionID)
 	}), nil
 }
 

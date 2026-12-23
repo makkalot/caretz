@@ -2406,6 +2406,9 @@ func (s *acpServer) notifySubagentInvocation(session *acpSession, eventType stri
 }
 
 func acpSubagentInvocationText(eventType string, p eventing.SubagentInvocation) (string, string) {
+	if p.FlowStatus != "" {
+		return "", ""
+	}
 	switch eventType {
 	case eventing.SubagentInvocationStarted:
 		if strings.TrimSpace(p.Task) == "" {

@@ -38,6 +38,7 @@ const (
 // SubagentRun is one child of this session, derived from its audit log so it
 // survives compaction and session restarts.
 type SubagentRun struct {
+	Flow            bool
 	Name            string
 	ChildSessionID  string
 	Task            string
@@ -74,6 +75,20 @@ func (a *AgentSession) SubagentRuns() ([]SubagentRun, error) {
 			return nil, err
 		}
 		i, known := index[payload.ChildSessionID]
+		if payload.FlowStatus != "" {
+			if !known {
+				i = len(runs)
+				index[payload.ChildSessionID] = i
+				runs = append(runs, SubagentRun{Flow: true, Name: payload.Name, ChildSessionID: payload.ChildSessionID})
+			}
+			run := &runs[i]
+			run.Status = SubagentRunStatus(payload.FlowStatus)
+			if payload.FlowStatus == eventing.FlowDone {
+				run.Status = SubagentCompleted
+			}
+			run.Result, run.Error = payload.Result, payload.Error
+			continue
+		}
 		switch event.EventType {
 		case eventing.SubagentInvocationStarted:
 			if !known {

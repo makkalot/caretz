@@ -120,24 +120,58 @@ func (r *Run) start(ctx context.Context, name string, input json.RawMessage, aut
 		return nil, err
 	}
 	defer x.close()
-	if x.state.Revision != 0 {
-		return nil, fmt.Errorf("flow run %s already exists", r.id)
-	}
-	def, ok := r.registry.Lookup(name)
-	if !ok {
-		return nil, fmt.Errorf("unknown flow %q", name)
-	}
-	value, err := saveValue(ctx, r.blobs, input)
+	def, err := x.prepare(name, input, autoApprove)
 	if err != nil {
-		return nil, err
-	}
-	if err := x.emit(eventing.FlowEvent{Type: eventing.FlowRunStarted, Name: name, Input: value, AutoApprove: autoApprove}); err != nil {
 		return nil, err
 	}
 	return x.execute(def, input)
 }
 
+// Prepare persists the input before a background executor accepts the run.
+func (r *Run) Prepare(ctx context.Context, name string, input any, autoApprove bool) error {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return fmt.Errorf("encode flow input: %w", err)
+	}
+	x, err := r.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer x.close()
+	_, err = x.prepare(name, data, autoApprove)
+	return err
+}
+
+func (x *execution) prepare(name string, input json.RawMessage, autoApprove bool) (Definition, error) {
+	r := x.run
+	if x.state.Revision != 0 {
+		return Definition{}, fmt.Errorf("flow run %s already exists", r.id)
+	}
+	def, ok := r.registry.Lookup(name)
+	if !ok {
+		return Definition{}, fmt.Errorf("unknown flow %q", name)
+	}
+	value, err := saveValue(x.ctx, r.blobs, input)
+	if err != nil {
+		return Definition{}, err
+	}
+	if err := x.emit(eventing.FlowEvent{Type: eventing.FlowRunStarted, Name: name, Input: value, AutoApprove: autoApprove}); err != nil {
+		return Definition{}, err
+	}
+	return def, nil
+}
+
+// ExecutePrepared starts work on a newly prepared run.
+func (r *Run) ExecutePrepared(ctx context.Context) (json.RawMessage, error) {
+	return r.executeSaved(ctx, true)
+}
+
 func (r *Run) Resume(ctx context.Context) (json.RawMessage, error) {
+	return r.executeSaved(ctx, false)
+}
+
+func (r *Run) executeSaved(ctx context.Context, prepared bool) (json.RawMessage, error) {
+	// A run cancelled in the queue still records its terminal state.
 	x, err := r.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -147,18 +181,34 @@ func (r *Run) Resume(ctx context.Context) (json.RawMessage, error) {
 	if !ok {
 		return nil, fmt.Errorf("flow definition %q unavailable for run %s", x.state.Name, r.id)
 	}
-	input, err := ReadValue(ctx, r.blobs, x.state.Input)
-	if err != nil {
-		return nil, fmt.Errorf("restore flow input: %w", err)
+	if prepared && x.state.Revision != 1 {
+		return nil, fmt.Errorf("flow run %s is no longer newly prepared", r.id)
 	}
-	if err := x.emit(eventing.FlowEvent{Type: eventing.FlowRunResumed}); err != nil {
-		return nil, err
+	if !prepared {
+		if err := x.emit(eventing.FlowEvent{Type: eventing.FlowRunResumed}); err != nil {
+			return nil, err
+		}
+	}
+	var input json.RawMessage
+	if ctx.Err() == nil {
+		input, err = ReadValue(ctx, r.blobs, x.state.Input)
+		if err != nil && ctx.Err() == nil {
+			return x.end(nil, fmt.Errorf("restore flow input: %w", err))
+		}
 	}
 	return x.execute(def, input)
 }
 
 func (x *execution) execute(def Definition, input json.RawMessage) (json.RawMessage, error) {
-	result, err := def.Run(x.ctx, &Steps{execution: x}, input)
+	var result any
+	err := x.ctx.Err()
+	if err == nil {
+		result, err = def.Run(x.ctx, &Steps{execution: x}, input)
+	}
+	return x.end(result, err)
+}
+
+func (x *execution) end(result any, err error) (json.RawMessage, error) {
 	if x.saveErr != nil {
 		return nil, x.saveErr
 	}
