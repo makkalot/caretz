@@ -36,6 +36,7 @@ If `caretz` isn't found, add `~/bin` to your `PATH`; see
 - [Let a task reach the network](sandboxing/network/)
 - [Continue yesterday's session](sessions/)
 - [Hand over a goal and have it proven done](goals/)
+- [Research a question with checked sources](flows/)
 - [Run a check every few minutes or every morning](schedules/)
 - [Turn on web search](tools/web/)
 - [Give caretz your own tools](tools/custom-cli/)
