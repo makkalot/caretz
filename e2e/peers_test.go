@@ -11,7 +11,7 @@ import (
 var peerBots = story.NewFeature("Running long-lived bots",
 	"As a developer\n"+
 		"I want specialist bots that keep their own conversation in my project\n"+
-		"So that they remember earlier work and can only touch what I allow")
+		"So that they remember earlier work and can only touch what I allow").InTrustedProject()
 
 const reviewerBot = "---\n" +
 	"description: Reviews changes.\n" +

@@ -21,10 +21,13 @@ import (
 	"github.com/makkalot/caretz/lib/llm"
 )
 
+// writePeerWorkspace creates a trusted project with a reviewer agent.
 func writePeerWorkspace(t *testing.T, agentFile string) (workspace, configRoot string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	workspace, configRoot = t.TempDir(), t.TempDir()
+	trustTestWorkspace(t, filepath.Join(home, ".config", "caretz", "config.json"), workspace)
 	agentsDir := filepath.Join(workspace, ".caretz", "agents")
 	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
 		t.Fatal(err)

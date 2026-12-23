@@ -85,7 +85,8 @@ func peerDefinitions(agentsDirs, allowed []string) func() ([]subagents.Definitio
 }
 
 // isPeerBot reports whether the workspace the flags select defines a peer bot
-// called name.
+// called name. It counts a bot in an untrusted project too, so -s with its name
+// says the bot isn't trusted instead of opening an unrelated empty session.
 func isPeerBot(flags *baseFlagValues, name string) bool {
 	cwd, configRoot, err := flagRoots(flags)
 	if err != nil {
@@ -96,7 +97,7 @@ func isPeerBot(flags *baseFlagValues, name string) bool {
 		return false
 	}
 	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
-	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied), name)
+	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, true), name)
 	return err == nil && def.IsPeer()
 }
 

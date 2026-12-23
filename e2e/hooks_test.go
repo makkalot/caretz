@@ -193,6 +193,7 @@ func TestHooksRulesApplyToSubagents(t *testing.T) {
 	s.Describe("A subagent inherits the session's hooks and permission rules.")
 	s.Given().
 		Config(`{"profiles": {"general": {"permissions": {"deny": ["Bash(rm *)"]}}}}`).
+		Trust(".").
 		File(".caretz/agents/cleaner.md", "---\ndescription: Cleans up build output.\nmode: subagent\n---\nDelete what you're asked to.\n").
 		File("build.log", "old output\n").
 		Model(story.Delegates("cleaner", "delete build.log")).
@@ -230,7 +231,7 @@ func TestHooksUntrustedWorkspaceHookDoesNotRun(t *testing.T) {
 		Succeeds().
 		Missing("hook-ran").
 		Stderr(story.Contains("workspace settings are not trusted")).
-		Stderr(story.Contains("--trust-workspace-hooks"))
+		Stderr(story.Contains("run once with --trust-workspace to trust them"))
 }
 
 const hookTextConfig = `{"profiles": {"general": {"hooks": {
@@ -355,7 +356,9 @@ func TestHooksAgentFrontmatterHooksRunOnlyForThatAgent(t *testing.T) {
 
 func TestHooksWorkspaceAgentHooksNeedTrust(t *testing.T) {
 	s := hookStories.Scenario(t, "hooks in a project's agent file don't run until I trust them")
+	s.Describe("I trusted the project before its agent had hooks. The agent loads, but new hooks need trust again.")
 	s.Given().
+		Trust(".").
 		File(".caretz/agents/builder.md", builderAgentWithHook).
 		Model(story.Delegates("builder", "build the project")).
 		Model(story.RunsCommand("true").As("builder")).

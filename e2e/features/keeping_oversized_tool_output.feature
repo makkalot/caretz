@@ -6,7 +6,8 @@ Feature: Keeping oversized tool output
 
   # Test: TestSavedToolOutputInPlanAndSubagent (e2e/tool_output_test.go)
   Scenario: the assistant and a subagent can inspect saved output in plan mode
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Inspect reports
@@ -59,7 +60,8 @@ Feature: Keeping oversized tool output
 
   # Test: TestSavedToolOutputInNormalModeAndSubagent (e2e/tool_output_test.go)
   Scenario: the assistant and a subagent can inspect saved output in normal mode
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Inspect reports

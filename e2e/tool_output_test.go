@@ -40,6 +40,7 @@ func checkSavedReport(t *testing.T, s *story.Story, flags ...string) {
 	grep := story.Calls("Grep", `{"pattern":"needle only in the middle","path":"$SAVED_REPORT"}`)
 	bash := story.RunsCommand(`sed -n '2001p' "$SAVED_REPORT"`)
 	s.Given().
+		Trust(".").
 		File(".caretz/agents/reviewer.md", "---\ndescription: Inspect reports\nmode: subagent\n---\nRead the report and summarize it.\n").
 		Model(story.RunsCommand(longReportCommand).ID("report")).
 		Model(read.ID("page"), grep.ID("search"), bash.ID("shell")).

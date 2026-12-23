@@ -15,6 +15,8 @@ overriding an earlier resource of the same name:
 4. Codex-compatible workspace skills: `<workspace>/.agents/skills/`
 5. Caretz workspace resources: `<workspace>/.caretz/skills/` and `<workspace>/.caretz/agents/`
 
+The workspace layers load only once you [trust the project](trust.md).
+
 The config-root layer is added when `--config-root` or `CARETZ_CONFIG_ROOT` is
 explicitly set. The workspace is the current directory unless `--workspace`
 selects another existing directory.

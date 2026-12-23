@@ -1335,7 +1335,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		s.writeACPDebugLog(id, "openSession start: cwd=%s", cwd)
 	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(cwd)
-	ensureAgentsDirs(agentsDirs, s.rt.Logger)
+	ensureAgentsDirs(protectedAgentDirs(s.resourceRoot(cwd), agentsDirs), s.rt.Logger)
 	if adapter == peerAdapter {
 		s.moveLegacyPeerAttachments(id)
 	}
@@ -1421,6 +1421,11 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	if needsCloudConsent(fileConfig, policy, runtimeSettings.ActiveModelRef, runtimeSettings.BaseURL) {
 		notices = append([]string{cloudWorkspaceWarning(cwd, runtimeSettings.ActiveModelRef, runtimeSettings.BaseURL)}, notices...)
+	}
+	if !s.trustsWorkspace(cwd) {
+		if warning := untrustedWorkspaceWarning(s.resourceRoot(cwd)); warning != "" {
+			notices = append(notices, warning)
+		}
 	}
 
 	provider := s.rt.Provider
@@ -1702,10 +1707,21 @@ func (s *acpServer) resourceRoot(cwd string) string {
 }
 
 func (s *acpServer) resourceDirsForWorkspace(cwd string) ([]string, []string) {
+	trusted := s.trustsWorkspace(cwd)
 	cwd = s.resourceRoot(cwd)
-	skillDirs := skillDirsForRuntime(s.rt.HomeSkillsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied)
-	agentDirs := agentDirsForRuntime(s.rt.HomeAgentsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied)
+	skillDirs := skillDirsForRuntime(s.rt.HomeSkillsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trusted)
+	agentDirs := agentDirsForRuntime(s.rt.HomeAgentsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trusted)
 	return skillDirs, agentDirs
+}
+
+// trustsWorkspace reports whether the user trusted the project a session in
+// cwd belongs to. Editors open sessions in any folder, so each is checked.
+func (s *acpServer) trustsWorkspace(cwd string) bool {
+	trusted, err := trustStore(s.rt.HomeConfigPath).FolderTrusted(s.resourceRoot(cwd))
+	if err != nil {
+		s.rt.Logger.Warn("could not check whether %s is trusted: %v", cwd, err)
+	}
+	return trusted
 }
 
 func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, registry *tools.Registry) (string, error) {
@@ -1734,9 +1750,11 @@ func (s *acpServer) promptForWorkspace(base, cwd string, skillDirs []string, reg
 			s.rt.Logger.Debug("  Skill: %s - %s (%s)", skill.Name, skill.Description, skill.Location)
 		}
 	}
-	agentInstructions, err := skills.LoadAgentInstructions(cwd)
-	if err != nil {
-		s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
+	agentInstructions := ""
+	if s.trustsWorkspace(cwd) {
+		if agentInstructions, err = skills.LoadAgentInstructions(cwd); err != nil {
+			s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
+		}
 	}
 	memoryPrompt := s.rt.memoryPrompt(botMemoryScope(cwd, ""))
 	return skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{

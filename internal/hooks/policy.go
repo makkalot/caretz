@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -151,6 +152,9 @@ type Policy struct {
 	planMode      bool
 	// Warnings describe settings caretz ignored.
 	Warnings []string
+	// Untrusted names the workspace settings left out because the workspace
+	// isn't trusted. A warning lists them too.
+	Untrusted []string
 	// Version is the caretz version hooks see in their input's caretz
 	// field; empty reads as "dev".
 	Version string
@@ -168,8 +172,10 @@ type Policy struct {
 // TrustHash returns a digest of the parts of workspace sources that widen
 // what runs: hooks, allow rules, additional directories, and
 // disableAllHooks. An empty string means there is nothing to trust. Deny and
-// ask rules only narrow, so changing them doesn't need new trust.
-func TrustHash(sources []Source) string {
+// ask rules only narrow, so changing them doesn't need new trust. Paths count
+// relative to workspace, so the same settings in another worktree of the
+// project hash the same.
+func TrustHash(workspace string, sources []Source) string {
 	type widening struct {
 		Path, Profile         string
 		Hooks                 json.RawMessage
@@ -181,9 +187,13 @@ func TrustHash(sources []Source) string {
 		if !source.Scope.InWorkspace() {
 			continue
 		}
+		path := source.Path
+		if rel, err := filepath.Rel(workspace, path); err == nil {
+			path = rel
+		}
 		var permissions Permissions
 		_ = json.Unmarshal(nonNull(source.Permissions), &permissions)
-		part := widening{Path: source.Path, Profile: source.Profile, Allow: permissions.Allow, AdditionalDirs: permissions.AdditionalDirectories, DisableAllHooks: source.DisableAllHooks}
+		part := widening{Path: path, Profile: source.Profile, Allow: permissions.Allow, AdditionalDirs: permissions.AdditionalDirectories, DisableAllHooks: source.DisableAllHooks}
 		if hasContent(source.Hooks) {
 			part.Hooks = compactJSON(source.Hooks)
 		}
@@ -240,7 +250,8 @@ func Build(sources []Source, workspaceTrusted bool) *Policy {
 			skipped = append(skipped, item)
 		}
 		sort.Strings(skipped)
-		policy.Warnings = append(policy.Warnings, fmt.Sprintf("workspace settings are not trusted, ignored: %s; run once with --trust-workspace-hooks to trust them", strings.Join(skipped, ", ")))
+		policy.Untrusted = skipped
+		policy.Warnings = append(policy.Warnings, fmt.Sprintf("workspace settings are not trusted, ignored: %s; run once with --trust-workspace to trust them", strings.Join(skipped, ", ")))
 	}
 	return policy
 }

@@ -79,7 +79,7 @@ func TestBuildAppendsRulesAndGatesWorkspace(t *testing.T) {
 	if policy.HasHooks(PreToolUse) {
 		t.Error("untrusted workspace hook was loaded")
 	}
-	if len(policy.Warnings) == 0 || !strings.Contains(policy.Warnings[0], "--trust-workspace-hooks") {
+	if len(policy.Warnings) == 0 || !strings.Contains(policy.Warnings[0], "--trust-workspace ") {
 		t.Errorf("warnings = %q, want a trust hint", policy.Warnings)
 	}
 	trusted := Build(sources, true)
@@ -149,25 +149,30 @@ func TestUnsupportedSettingsWarn(t *testing.T) {
 
 func TestTrustHash(t *testing.T) {
 	base := []Source{permissionsSource(ScopeWorkspace, `{"deny":["Bash(rm *)"]}`)}
-	if hash := TrustHash(base); hash != "" {
+	if hash := TrustHash("/p", base); hash != "" {
 		t.Errorf("deny-only workspace hash = %q, want empty (nothing to trust)", hash)
 	}
 	withHook := append(base, hooksSource(t, ScopeClaudeProject, `{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}`))
-	first := TrustHash(withHook)
+	first := TrustHash("/p", withHook)
 	if first == "" {
 		t.Fatal("hash of a workspace hook is empty")
 	}
 	moreDeny := []Source{permissionsSource(ScopeWorkspace, `{"deny":["Bash(rm *)","Bash(curl *)"]}`), withHook[1]}
-	if TrustHash(moreDeny) != first {
+	if TrustHash("/p", moreDeny) != first {
 		t.Error("adding a deny rule changed the trust hash")
 	}
 	changed := []Source{base[0], hooksSource(t, ScopeClaudeProject, `{"Stop":[{"hooks":[{"type":"command","command":"b"}]}]}`)}
-	if TrustHash(changed) == first {
+	if TrustHash("/p", changed) == first {
 		t.Error("changing a hook kept the trust hash")
 	}
 	homeOnly := []Source{hooksSource(t, ScopeHome, `{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}`)}
-	if TrustHash(homeOnly) != "" {
+	if TrustHash("/p", homeOnly) != "" {
 		t.Error("home hooks need no workspace trust")
+	}
+	here, there := withHook[1], withHook[1]
+	here.Path, there.Path = "/p/.claude/settings.json", "/worktree/.claude/settings.json"
+	if TrustHash("/p", []Source{here}) != TrustHash("/worktree", []Source{there}) {
+		t.Error("the same settings in another worktree hash differently")
 	}
 }
 
@@ -188,6 +193,35 @@ func TestTrustStore(t *testing.T) {
 	}
 	if ok, _ := store.Trusted(workspace, ""); !ok {
 		t.Error("empty hash needs no trust")
+	}
+}
+
+func TestTrustStoreFolderAndHooksAreSeparate(t *testing.T) {
+	store := TrustStore{Path: filepath.Join(t.TempDir(), "trust.json")}
+	workspace, other := t.TempDir(), t.TempDir()
+	if err := store.Trust(workspace, "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.FolderTrusted(workspace); err != nil || ok {
+		t.Fatalf("FolderTrusted after trusting only hooks = %v, %v", ok, err)
+	}
+	if err := store.TrustFolder(workspace); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := store.Trusted(workspace, "h1"); !ok {
+		t.Error("trusting the folder dropped the trusted hooks")
+	}
+	if err := store.Trust(workspace, "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := store.FolderTrusted(workspace); !ok {
+		t.Error("trusting new hooks dropped the folder's trust")
+	}
+	if ok, _ := store.Trusted(workspace, "h1"); !ok {
+		t.Error("trusting one worktree's hooks dropped another's")
+	}
+	if ok, _ := store.FolderTrusted(other); ok {
+		t.Error("another folder is trusted")
 	}
 }
 

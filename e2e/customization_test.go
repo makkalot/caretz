@@ -13,7 +13,7 @@ import (
 var customization = story.NewFeature("Teaching caretz my project",
 	"As a developer\n"+
 		"I want to give caretz my project's rules, playbooks, and specialist agents\n"+
-		"So that it works the way my team does without me repeating myself")
+		"So that it works the way my team does without me repeating myself").InTrustedProject()
 
 const releaseSkill = "---\n" +
 	"name: release-check\n" +
