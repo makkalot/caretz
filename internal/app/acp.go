@@ -1422,10 +1422,9 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if needsCloudConsent(fileConfig, policy, runtimeSettings.ActiveModelRef, runtimeSettings.BaseURL) {
 		notices = append([]string{cloudWorkspaceWarning(cwd, runtimeSettings.ActiveModelRef, runtimeSettings.BaseURL)}, notices...)
 	}
-	if !s.trustsWorkspace(cwd) {
-		if warning := untrustedWorkspaceWarning(s.resourceRoot(cwd)); warning != "" {
-			notices = append(notices, warning)
-		}
+	root := s.resourceRoot(cwd)
+	if warning := s.workspaceTrust(root, root).warning(root); warning != "" {
+		notices = append(notices, warning)
 	}
 
 	provider := s.rt.Provider
@@ -1707,21 +1706,21 @@ func (s *acpServer) resourceRoot(cwd string) string {
 }
 
 func (s *acpServer) resourceDirsForWorkspace(cwd string) ([]string, []string) {
-	trusted := s.trustsWorkspace(cwd)
 	cwd = s.resourceRoot(cwd)
-	skillDirs := skillDirsForRuntime(s.rt.HomeSkillsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trusted)
-	agentDirs := agentDirsForRuntime(s.rt.HomeAgentsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trusted)
+	trust := s.workspaceTrust(cwd, cwd)
+	skillDirs := skillDirsForRuntime(s.rt.HomeSkillsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trust)
+	agentDirs := agentDirsForRuntime(s.rt.HomeAgentsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trust)
 	return skillDirs, agentDirs
 }
 
-// trustsWorkspace reports whether the user trusted the project a session in
-// cwd belongs to. Editors open sessions in any folder, so each is checked.
-func (s *acpServer) trustsWorkspace(cwd string) bool {
-	trusted, err := trustStore(s.rt.HomeConfigPath).FolderTrusted(s.resourceRoot(cwd))
+// workspaceTrust is readWorkspaceTrust for a session. Editors open sessions in
+// any folder, so each is checked; one that can't be checked isn't trusted.
+func (s *acpServer) workspaceTrust(root, dir string) workspaceTrust {
+	trust, err := readWorkspaceTrust(trustStore(s.rt.HomeConfigPath), root, dir)
 	if err != nil {
-		s.rt.Logger.Warn("could not check whether %s is trusted: %v", cwd, err)
+		s.rt.Logger.Warn("could not check whether %s is trusted: %v", root, err)
 	}
-	return trusted
+	return trust
 }
 
 func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, registry *tools.Registry) (string, error) {
@@ -1751,7 +1750,8 @@ func (s *acpServer) promptForWorkspace(base, cwd string, skillDirs []string, reg
 		}
 	}
 	agentInstructions := ""
-	if s.trustsWorkspace(cwd) {
+	// A bot can have its own folder in the project, with its own AGENTS.md.
+	if s.workspaceTrust(s.resourceRoot(cwd), cwd).allows(projectInstructions) {
 		if agentInstructions, err = skills.LoadAgentInstructions(cwd); err != nil {
 			s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
 		}

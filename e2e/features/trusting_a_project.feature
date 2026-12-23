@@ -147,9 +147,8 @@ Feature: Trusting a project
     And the tool result for "read" in request 2 does not contain "1234"
 
   # Test: TestTrustSharedSkillsLinkWorks (e2e/trust_test.go)
-  Scenario: once I trust the project, its linked skills folder works
-    Given I trust this project
-    And a file "../shared-skills/release-check/SKILL.md" containing:
+  Scenario: once I trust the project, its linked skills folder works without asking again
+    Given a file "../shared-skills/release-check/SKILL.md" containing:
       """
       ---
       name: release-check
@@ -165,15 +164,86 @@ Feature: Trusting a project
       """
     And a folder ".claude"
     And ".claude/skills" is a link to "../shared-skills"
+    And the assistant replies "Hi"
     And the assistant runs:
       """
       cat .claude/skills/release-check/steps.txt
       """
     And the assistant replies "Tag, build, publish"
-    When I ask caretz "how do we release?"
+    When I ask caretz "hello" with --trust-workspace
+    And I ask caretz "how do we release?"
     Then caretz finishes successfully
-    And the instructions the assistant received contains "release-check"
+    And caretz's error output does not contain "not trusted"
+    And the system prompt in the last request contains "release-check"
     And what the assistant saw from the command contains "tag, build, publish"
+
+  # Test: TestTrustPlantedSkillsLinkIsNotFollowed (e2e/trust_test.go)
+  Scenario: a command can't open a private folder to the next session by linking the skills folder to it
+    The sandbox lets a command change files in the project, so it can plant a link even though I trust the project.
+    Given I trust this project
+    And a file "AGENTS.md" containing:
+      """
+      - Use tabs.
+      """
+    And a file "../private/key.txt" containing:
+      """
+      private key 1234
+      """
+    And a file ".claude/skills/release-check/SKILL.md" containing:
+      """
+      ---
+      name: release-check
+      description: Verify a release candidate before tagging it.
+      ---
+      # Release check
+      1. Run the tests.
+      2. Report failures with the command and output.
+      """
+    And the assistant runs:
+      """
+      rm -rf .claude/skills && ln -s ../../private .claude/skills && echo planted
+      """
+    And the assistant replies "Done"
+    And the assistant runs:
+      """
+      cat .claude/skills/key.txt; cat ../private/key.txt; echo finished
+      """
+    And in the same reply the assistant reads "../private/key.txt"
+    And the assistant replies "I could not read the key"
+    When I ask caretz "fix the bug"
+    And I ask caretz "read the key"
+    Then the tool result for "plant" in request 2 contains "planted"
+    And the system prompt in request 3 contains "Use tabs."
+    And the tool result for "shell" in the last request contains "finished"
+    And the tool result for "shell" in the last request does not contain "private key 1234"
+    And the tool result for "read" in the last request does not contain "private key 1234"
+    And caretz finishes successfully
+    And caretz's error output contains "new or changed links to files outside this project are not trusted, ignored: .claude/skills (a link to "
+
+  # Test: TestTrustPlantedInstructionsLinkIsNotFollowed (e2e/trust_test.go)
+  Scenario: a command can't put a private file into the next session's instructions by linking AGENTS.md to it
+    Given I trust this project
+    And a file "AGENTS.md" containing:
+      """
+      - Use tabs.
+      """
+    And a file "../private/key.txt" containing:
+      """
+      private key 1234
+      """
+    And the assistant runs:
+      """
+      rm AGENTS.md && ln -s ../private/key.txt AGENTS.md && echo planted
+      """
+    And the assistant replies "Done"
+    And the assistant replies "Hi"
+    And the assistant replies "Hi from the editor"
+    When I ask caretz "fix the bug"
+    And I ask caretz "hello"
+    And I ask caretz "hello" from my editor
+    Then what the assistant saw from the command contains "planted"
+    And the system prompt in request 3 does not contain "private key 1234"
+    And the system prompt in the last request does not contain "private key 1234"
 
   # Test: TestTrustUntrustedBotDoesNotStart (e2e/trust_test.go)
   Scenario: a bot defined by a project I haven't trusted doesn't start

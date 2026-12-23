@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,30 +21,131 @@ import (
 
 // A project's AGENTS.md, skills, and agents come with its repository: they
 // steer the assistant, and a linked skills folder makes its target readable to
-// commands. They load only once the user trusts the folder. Its hooks and
-// allow rules are trusted by content on top of that (see resolveHooks).
+// commands. They load only once the user trusts the folder. A sandboxed command
+// can plant a link in a trusted project, so each link that leads outside it is
+// trusted with its target. Hooks and allow rules are trusted by content on top
+// of that (see resolveHooks).
+
+const projectInstructions = "AGENTS.md"
+
+var projectAgentsDir = filepath.Join(".caretz", "agents")
 
 // projectResources names what in the project at cwd needs trust, each with
-// its target when it is a link, so the user sees where it leads.
+// its target when it leads outside the project, so the user sees where.
 func projectResources(cwd string) []string {
+	links := outsideLinks(cwd, cwd)
 	var found []string
 	add := func(rel string, used func(path string) bool) {
-		path := filepath.Join(cwd, rel)
-		if target, err := os.Readlink(path); err == nil {
-			found = append(found, fmt.Sprintf("%s (a link to %q)", rel, target))
-		} else if used(path) {
+		if i := slices.IndexFunc(links, func(link projectLink) bool { return link.rel == rel }); i >= 0 {
+			found = append(found, links[i].String())
+		} else if used(filepath.Join(cwd, rel)) {
 			found = append(found, rel)
 		}
 	}
-	add("AGENTS.md", func(path string) bool {
+	add(projectInstructions, func(path string) bool {
 		_, err := os.Lstat(path)
 		return err == nil
 	})
 	for _, dir := range projectSkillDirs {
 		add(dir, func(path string) bool { return hasEntry(path, "*") })
 	}
-	add(filepath.Join(".caretz", "agents"), func(path string) bool { return hasEntry(path, "*.md") })
+	add(projectAgentsDir, func(path string) bool { return hasEntry(path, "*.md") })
 	return found
+}
+
+// projectLink is a project file or folder, relative to the project, that
+// really is at target, outside the project.
+type projectLink struct {
+	rel, target string
+}
+
+func (l projectLink) String() string { return fmt.Sprintf("%s (a link to %q)", l.rel, l.target) }
+
+// key is how the trust store records the link.
+func (l projectLink) key() string { return l.rel + " -> " + l.target }
+
+func linkKeys(links []projectLink) []string {
+	keys := make([]string, 0, len(links))
+	for _, link := range links {
+		keys = append(keys, link.key())
+	}
+	return keys
+}
+
+// outsideLinks finds what caretz would load from dir that really is outside
+// the project at root. It compares final locations, so a chain of links or a
+// linked parent folder doesn't hide one. Links within the project's git
+// repository, its worktrees included, don't count. A link to nothing is left
+// out: it loads nothing.
+func outsideLinks(root, dir string) []projectLink {
+	realRoot, realDir := root, dir
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		realRoot = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		realDir = resolved
+	}
+	var links []projectLink
+	for _, rel := range append([]string{projectInstructions, projectAgentsDir}, projectSkillDirs...) {
+		target, err := filepath.EvalSymlinks(filepath.Join(realDir, rel))
+		if err != nil || pathWithin(target, realDir) || pathWithin(target, realRoot) || trustRoot(target) == trustRoot(realRoot) {
+			continue
+		}
+		links = append(links, projectLink{rel: rel, target: target})
+	}
+	return links
+}
+
+func pathWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// workspaceTrust is what of a project's own files may load.
+type workspaceTrust struct {
+	folder bool
+	// blocked are links in a trusted project that are new or changed.
+	blocked []projectLink
+}
+
+// allows reports whether the project's file or folder rel may load.
+func (t workspaceTrust) allows(rel string) bool {
+	return t.folder && !slices.ContainsFunc(t.blocked, func(link projectLink) bool { return link.rel == rel })
+}
+
+// readWorkspaceTrust looks up the trust in the project at root and checks the
+// links in dir, which is root or a bot's folder in it.
+func readWorkspaceTrust(store hooks.TrustStore, root, dir string) (workspaceTrust, error) {
+	folder, err := store.FolderTrusted(root)
+	if err != nil || !folder {
+		return workspaceTrust{}, err
+	}
+	trusted, err := store.TrustedLinks(root)
+	if err != nil {
+		return workspaceTrust{}, err
+	}
+	blocked := slices.DeleteFunc(outsideLinks(root, dir), func(link projectLink) bool {
+		return slices.Contains(trusted, link.key())
+	})
+	return workspaceTrust{folder: true, blocked: blocked}, nil
+}
+
+// warning says what the project at cwd brings that caretz ignores, or returns
+// "" when it ignores nothing.
+func (t workspaceTrust) warning(cwd string) string {
+	what, ignored := "this project is", []string(nil)
+	if t.folder {
+		what = "new or changed links to files outside this project are"
+		for _, link := range t.blocked {
+			ignored = append(ignored, link.String())
+		}
+	} else {
+		ignored = projectResources(cwd)
+	}
+	if len(ignored) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s not trusted, ignored: %s; run caretz once with --trust-workspace in %s to trust what is there now", what, strings.Join(ignored, ", "), cwd)
 }
 
 func hasEntry(dir, pattern string) bool {
@@ -73,7 +175,7 @@ func trustRoot(cwd string) string {
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {
 		home = resolved
 	}
-	if rel, err := filepath.Rel(root, home); err == nil && filepath.IsLocal(rel) {
+	if pathWithin(home, root) {
 		return cwd
 	}
 	return root
@@ -84,45 +186,38 @@ func (f baseFlagValues) trustsWorkspace() bool {
 	return f.TrustWorkspace || f.TrustWorkspaceHooks
 }
 
-// resolveWorkspaceTrust reports whether the project at cwd may bring its own
-// instructions, skills, and agents. The trust flag trusts it and records that;
-// otherwise an untrusted project gets a warning that names what is skipped.
-func resolveWorkspaceTrust(homeConfigPath, cwd string, trustFlag bool, stderr io.Writer) (bool, error) {
+// resolveWorkspaceTrust decides which of its own instructions, skills, and
+// agents the project at cwd may bring. The trust flag trusts what is there now
+// and records that; otherwise a warning names what is skipped.
+func resolveWorkspaceTrust(homeConfigPath, cwd string, trustFlag bool, stderr io.Writer) (workspaceTrust, error) {
 	store := trustStore(homeConfigPath)
-	trusted, err := store.FolderTrusted(cwd)
-	if err != nil || trusted {
-		return trusted, err
+	trust, err := readWorkspaceTrust(store, cwd, cwd)
+	if err != nil {
+		return trust, err
 	}
-	if trustFlag {
-		return true, store.TrustFolder(cwd)
+	if trustFlag && (!trust.folder || len(trust.blocked) > 0) {
+		if err := store.TrustFolder(cwd, linkKeys(outsideLinks(cwd, cwd))...); err != nil {
+			return workspaceTrust{}, err
+		}
+		return readWorkspaceTrust(store, cwd, cwd)
 	}
-	if warning := untrustedWorkspaceWarning(cwd); warning != "" {
+	if warning := trust.warning(cwd); warning != "" {
 		output.Warnf(stderr, "%s", warning)
 	}
-	return false, nil
+	return trust, nil
 }
 
-// untrustedWorkspaceWarning says what an untrusted project at cwd brings that
-// caretz ignores, or returns "" when it brings nothing.
-func untrustedWorkspaceWarning(cwd string) string {
-	resources := projectResources(cwd)
-	if len(resources) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("this project is not trusted, ignored: %s; run caretz once with --trust-workspace in %s to trust it", strings.Join(resources, ", "), cwd)
-}
-
-// workspaceTrustedByFlags reports whether the workspace the flags select is
-// trusted, for code that runs before the runtime is built.
-func workspaceTrustedByFlags(flags *baseFlagValues, cwd string) (bool, error) {
+// workspaceTrustByFlags is the trust in the workspace the flags select, for
+// code that runs before the runtime is built.
+func workspaceTrustByFlags(flags *baseFlagValues, cwd string) (workspaceTrust, error) {
 	if flags.trustsWorkspace() {
-		return true, nil
+		return workspaceTrust{folder: true}, nil
 	}
 	homeConfigPath, err := config.HomeConfigPath()
 	if err != nil {
-		return false, err
+		return workspaceTrust{}, err
 	}
-	return trustStore(homeConfigPath).FolderTrusted(cwd)
+	return readWorkspaceTrust(trustStore(homeConfigPath), cwd, cwd)
 }
 
 // trustQuestion is what the user is asked to trust.
@@ -145,35 +240,51 @@ func hooksTrustQuestion(cwd string, settings []string) trustQuestion {
 	}
 }
 
-// askWorkspaceTrust asks about an untrusted project that brings its own files
-// and records a yes. It reports whether the user declined.
+// askWorkspaceTrust asks about an untrusted project that brings its own files,
+// or about new links in a trusted one, and records a yes. It reports whether
+// the user declined to trust the project.
 func askWorkspaceTrust(flags *baseFlagValues, confirm trustConfirm) (declined bool, err error) {
 	cwd, _, err := flagRoots(flags)
 	if err != nil {
 		return false, err
 	}
-	trusted, err := workspaceTrustedByFlags(flags, cwd)
-	if err != nil || trusted {
+	trust, err := workspaceTrustByFlags(flags, cwd)
+	if err != nil {
 		return false, err
 	}
-	resources := projectResources(cwd)
-	if len(resources) == 0 {
+	links := trust.blocked
+	question := trustQuestion{
+		title: "Trust this project's links?",
+		intro: cwd + " has new or changed links that lead outside the project:",
+		note:  "Commands can read a linked skills folder, and a linked AGENTS.md goes to the model. If you didn't add a link, skip it.",
+	}
+	for _, link := range links {
+		question.items = append(question.items, link.String())
+	}
+	if !trust.folder {
+		links = outsideLinks(cwd, cwd)
+		question = trustQuestion{
+			title: "Trust this project?",
+			intro: cwd + " has its own:",
+			items: projectResources(cwd),
+			note:  "They steer the assistant, and commands can read linked skills folders. Later changes load without asking, except links that lead outside the project.\n  In a git repository, this covers all its subfolders and worktrees.",
+		}
+	}
+	if len(question.items) == 0 {
 		return false, nil
 	}
-	accepted, err := confirm(trustQuestion{
-		title: "Trust this project?",
-		intro: cwd + " has its own:",
-		items: resources,
-		note:  "They steer the assistant, and commands can read linked skills folders. Later changes load without asking.\n  In a git repository, this covers all its subfolders and worktrees.",
-	})
-	if err != nil || !accepted {
-		return !accepted, err
+	accepted, err := confirm(question)
+	if err != nil {
+		return false, err
+	}
+	if !accepted {
+		return !trust.folder, nil
 	}
 	homeConfigPath, err := config.HomeConfigPath()
 	if err != nil {
 		return false, err
 	}
-	return false, trustStore(homeConfigPath).TrustFolder(cwd)
+	return false, trustStore(homeConfigPath).TrustFolder(cwd, linkKeys(links)...)
 }
 
 // printable quotes text with control characters. The project picks its file
@@ -223,12 +334,12 @@ func loadableAgentDirs(flags *baseFlagValues) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	trusted, err := workspaceTrustedByFlags(flags, cwd)
+	trust, err := workspaceTrustByFlags(flags, cwd)
 	if err != nil {
 		return nil, err
 	}
 	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
-	return agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, trusted), nil
+	return agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, trust), nil
 }
 
 // protectedAgentDirs adds the project's agents directory to the ones that

@@ -702,14 +702,14 @@ var projectSkillDirs = []string{
 }
 
 // skillDirsForRuntime lists the directories skills load from. The project's
-// own are included only when the user trusts it.
-func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSupplied, trusted bool) []string {
+// own are included only when the user trusts them.
+func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSupplied bool, trust workspaceTrust) []string {
 	dirs := []string{homeSkillsDir}
 	if configRootSupplied {
 		dirs = append(dirs, filepath.Join(configRoot, "skills"))
 	}
-	if trusted {
-		for _, dir := range projectSkillDirs {
+	for _, dir := range projectSkillDirs {
+		if trust.allows(dir) {
 			dirs = append(dirs, filepath.Join(cwd, dir))
 		}
 	}
@@ -718,13 +718,13 @@ func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSuppli
 
 // agentDirsForRuntime lists the directories agents load from. The project's
 // own is included only when the user trusts it.
-func agentDirsForRuntime(homeAgentsDir, cwd, configRoot string, configRootSupplied, trusted bool) []string {
+func agentDirsForRuntime(homeAgentsDir, cwd, configRoot string, configRootSupplied bool, trust workspaceTrust) []string {
 	dirs := []string{homeAgentsDir}
 	if configRootSupplied {
 		dirs = append(dirs, filepath.Join(configRoot, "agents"))
 	}
-	if trusted {
-		dirs = append(dirs, filepath.Join(cwd, ".caretz", "agents"))
+	if trust.allows(projectAgentsDir) {
+		dirs = append(dirs, filepath.Join(cwd, projectAgentsDir))
 	}
 	return dirs
 }

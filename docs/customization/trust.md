@@ -26,6 +26,7 @@ leaves those files out and names them in a warning. A
 | The project's | Asks again |
 |---|---|
 | `AGENTS.md`, `.caretz/skills`, `.claude/skills`, `.agents/skills`, `.caretz/agents` | Never; later changes load too |
+| Any of those that is a link leading outside the project | When the link is new or its target changes |
 | [Hooks](hooks.md) and [`allow` rules](permissions.md) | Whenever they change |
 
 `deny` and `ask` rules always apply, because they only restrict caretz. Files
@@ -39,10 +40,14 @@ You can share one skills folder between projects with a symlink:
 ln -s ~/shared-skills .claude/skills
 ```
 
-In a trusted project, sandboxed commands can read the folder the link points
-to. The question shows where each link leads. A later `git pull` can change
-that target without a new question, so trust only repositories whose changes
-you would run.
+Sandboxed commands can then read the folder the link leads to. The question
+shows that folder, and once you agree the link works without asking again.
+
+If the link later leads somewhere else, or a new one appears, caretz asks
+about that link and skips it until you agree. So neither a `git pull` nor a
+command the assistant runs can swap your skills folder for a link to `~/.ssh`
+unnoticed. The same goes for a linked `AGENTS.md`. Links that stay inside the
+repository never ask.
 
 ## How Trust Is Stored
 
