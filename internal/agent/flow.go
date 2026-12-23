@@ -36,8 +36,10 @@ type FlowOptions struct {
 	AutoApprove bool
 }
 
-type flowAnswer struct {
-	key, text string
+type flowChange struct {
+	question, reset string
+	answer          *string
+	revision        uint64
 }
 
 type backgroundFlow struct {
@@ -59,7 +61,7 @@ func (s flowEventStore) Append(_ context.Context, event *types.Event) error {
 // StartBackgroundFlow accepts a registered flow on behalf of the caller.
 // Callers that expose this to a model must enforce the definition's start policy.
 func (a *AgentSession) StartBackgroundFlow(ctx context.Context, registry *flow.Registry, name string, input any, opts FlowOptions) (string, error) {
-	return a.launchFlow(ctx, registry, "", name, input, nil, opts)
+	return a.launchFlow(ctx, registry, "", name, input, flowChange{}, opts)
 }
 
 // ResumeBackgroundFlow resumes a stopped run in its original session.
@@ -67,7 +69,7 @@ func (a *AgentSession) ResumeBackgroundFlow(ctx context.Context, registry *flow.
 	if id == "" {
 		return "", fmt.Errorf("flow run ID is required")
 	}
-	return a.launchFlow(ctx, registry, id, "", nil, nil, FlowOptions{Timeout: timeout})
+	return a.launchFlow(ctx, registry, id, "", nil, flowChange{}, FlowOptions{Timeout: timeout})
 }
 
 // AnswerBackgroundFlow records a user's answer and queues another execution.
@@ -76,12 +78,16 @@ func (a *AgentSession) AnswerBackgroundFlow(ctx context.Context, registry *flow.
 	if id == "" {
 		return "", fmt.Errorf("flow run ID is required")
 	}
-	return a.launchFlow(ctx, registry, id, "", nil, &flowAnswer{key, answer}, FlowOptions{Timeout: timeout})
+	return a.launchFlow(ctx, registry, id, "", nil, flowChange{question: key, answer: &answer}, FlowOptions{Timeout: timeout})
 }
 
-func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, id, name string, input any, answer *flowAnswer, opts FlowOptions) (string, error) {
+func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, id, name string, input any, change flowChange, opts FlowOptions) (string, error) {
 	a.flowStartMu.Lock()
 	defer a.flowStartMu.Unlock()
+	return a.launchFlowLocked(ctx, registry, id, name, input, change, opts)
+}
+
+func (a *AgentSession) launchFlowLocked(ctx context.Context, registry *flow.Registry, id, name string, input any, change flowChange, opts FlowOptions) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -95,12 +101,21 @@ func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, 
 		return "", fmt.Errorf("flow registry is required")
 	}
 	if id == "" {
-		if _, ok := registry.Lookup(name); !ok {
+		def, ok := registry.Lookup(name)
+		if !ok {
 			return "", fmt.Errorf("unknown flow %q", name)
+		}
+		if def.CheckStart != nil {
+			if err := def.CheckStart(); err != nil {
+				return "", err
+			}
 		}
 	} else {
 		if err := a.checkFlowOwner(id); err != nil {
 			return "", err
+		}
+		if a.flowActive(id) {
+			return "", fmt.Errorf("flow %s is already running", id)
 		}
 		if err := checkFlowSessionPath(filepath.Dir(a.SessionDir()), id); err != nil {
 			return "", err
@@ -119,7 +134,7 @@ func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, 
 	if err != nil {
 		return "", fmt.Errorf("open flow session: %w", err)
 	}
-	run, err := a.prepareFlow(ctx, child, registry, name, input, answer, opts)
+	run, err := a.prepareFlow(ctx, child, registry, name, input, change, opts)
 	if err != nil {
 		return "", errors.Join(err, child.Close())
 	}
@@ -142,7 +157,7 @@ func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, 
 	return child.ChannelID(), nil
 }
 
-func (a *AgentSession) prepareFlow(ctx context.Context, child *AgentSession, registry *flow.Registry, name string, input any, answer *flowAnswer, opts FlowOptions) (*asyncChild, error) {
+func (a *AgentSession) prepareFlow(ctx context.Context, child *AgentSession, registry *flow.Registry, name string, input any, change flowChange, opts FlowOptions) (*asyncChild, error) {
 	root, err := os.OpenRoot(child.SessionDir())
 	if err != nil {
 		return nil, fmt.Errorf("open flow session folder: %w", err)
@@ -151,6 +166,9 @@ func (a *AgentSession) prepareFlow(ctx context.Context, child *AgentSession, reg
 	state, err := replayFlow(child, false)
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
+	}
+	if change.revision != 0 && state.Revision != change.revision {
+		return nil, errors.Join(fmt.Errorf("flow %s changed; inspect it again", child.channelId), root.Close())
 	}
 	prepared := name != ""
 	if !prepared {
@@ -168,12 +186,14 @@ func (a *AgentSession) prepareFlow(ctx context.Context, child *AgentSession, reg
 	switch {
 	case prepared:
 		err = run.Prepare(ctx, name, input, opts.AutoApprove)
-	case answer != nil:
-		key := answer.key
+	case change.answer != nil:
+		key := change.question
 		if key == "" && state.Pending != nil {
 			key = state.Pending.Key
 		}
-		err = run.Answer(ctx, key, answer.text)
+		err = run.Answer(ctx, key, *change.answer)
+	case change.reset != "":
+		err = run.Reset(ctx, change.reset)
 	case state.Status == eventing.FlowDone:
 		err = fmt.Errorf("flow %s already finished", child.channelId)
 	case state.Status == eventing.FlowWaiting && state.Pending != nil:
@@ -191,12 +211,6 @@ func (a *AgentSession) checkFlowOwner(id string) error {
 	_, legacyErr := strconv.ParseUint(suffix, 10, 64)
 	if !ok || (!isFlowUUID(suffix) && legacyErr != nil) {
 		return fmt.Errorf("flow %q does not belong to this session", id)
-	}
-	a.asyncOwnedMu.Lock()
-	active := a.backgroundRuns[id] != nil
-	a.asyncOwnedMu.Unlock()
-	if active {
-		return fmt.Errorf("flow %s is already running", id)
 	}
 	runs, err := a.SubagentRuns()
 	if err != nil {
@@ -418,16 +432,18 @@ func (a *AgentSession) flowProgress(run *asyncChild) string {
 	if state.Status != eventing.FlowRunning {
 		return ""
 	}
-	suffix, _ := strings.CutPrefix(state.ID, a.channelId+"-flow-")
-	if isFlowUUID(suffix) {
-		state.ID = suffix[:4]
-	} else {
-		// Older runs have a timestamp suffix. Hash it so clock precision
-		// doesn't determine the short ID.
-		hash := sha256.Sum256([]byte(state.ID))
-		state.ID = fmt.Sprintf("%x", hash[:2])
-	}
+	state.ID = a.BackgroundFlowShortID(state.ID)
 	return state.Progress()
+}
+
+func (a *AgentSession) BackgroundFlowShortID(id string) string {
+	suffix, _ := strings.CutPrefix(id, a.channelId+"-flow-")
+	if isFlowUUID(suffix) {
+		return suffix[:4]
+	}
+	// Older runs have a timestamp suffix.
+	hash := sha256.Sum256([]byte(id))
+	return fmt.Sprintf("%x", hash[:2])
 }
 
 var flowNoticePattern = regexp.MustCompile(`(?s)\n*<caretz-flow-status>.*?</caretz-flow-status>`)

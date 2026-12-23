@@ -99,7 +99,7 @@ func TestResearchChildProcess(t *testing.T) {
 	if fake.kill {
 		args = append(args, "-p", "/research --yes What happened?")
 	} else {
-		args = append(args, "-s", os.Getenv("CARETZ_RESEARCH_TEST_PARENT"), "-p", "/research --resume "+os.Getenv("CARETZ_RESEARCH_TEST_RUN"))
+		args = append(args, "-s", os.Getenv("CARETZ_RESEARCH_TEST_PARENT"), "-p", "/flow:resume "+os.Getenv("CARETZ_RESEARCH_TEST_RUN"))
 	}
 	if code := app.Run(t.Context(), args, os.Stdout, os.Stderr); code != 0 {
 		t.Fatalf("caretz exit code = %d", code)

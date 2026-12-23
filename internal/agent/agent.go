@@ -1004,6 +1004,7 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		var systemPrompt string
 		if !summary {
 			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
+			toolDefs = a.toolRegistry.WithAnnouncedSessionTool(toolDefs, announcedSessionTools(messages))
 			systemPrompt = a.systemPrompt
 			if iteration > 1 && a.contextManager != nil && a.contextManager.IsCompactionRequired(loopGuard.request(messages), toolDefs) {
 				compactTurn := func() (bool, error) {
@@ -1053,11 +1054,14 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 			}
 		}
 
+		requestMessages := loopGuard.request(messages)
 		if loopGuard.wrappingUp() {
 			toolDefs = nil
+		} else if !summary {
+			toolDefs = withAskUser(ctx, a.toolRegistry, a.llmToolDefinitions)
+			toolDefs = a.toolRegistry.WithAnnouncedSessionTool(toolDefs, announcedSessionTools(requestMessages))
 		}
 
-		requestMessages := loopGuard.request(messages)
 		requestEstimate := 0
 		if a.contextManager != nil && !summary {
 			requestEstimate = a.contextManager.EstimateRawTokens(requestMessages, toolDefs)
@@ -1753,6 +1757,9 @@ func (a *AgentSession) convertToContextEvent(ctx context.Context, e *types.Event
 		hookContext, err := a.promptHooks(ctx, logMessage.Content, logMessage.MessageID, logMessage.Origin)
 		if err != nil {
 			return nil, false, err
+		}
+		if logMessage.Origin == nil {
+			a.announcePromptTools(logMessage.Content)
 		}
 		content = a.withToolsNotice(a.withModeNotice(logMessage.Content))
 		content = a.withFlowNotice(content, logMessage.Origin)

@@ -1520,6 +1520,9 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		return nil, err
 	}
 	acp.slashCommands = slashCommandRegistry
+	if err := session.InstallIntegration(slashcmd.NewFlowIntegration()); err != nil {
+		return nil, err
+	}
 	if err := session.InstallIntegration(slashcmd.NewGoalIntegration()); err != nil {
 		acp.debugf("openSession goal tools failed: error=%v", err)
 		return nil, err

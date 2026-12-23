@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/makkalot/caretz/internal/agent"
-	"github.com/makkalot/caretz/internal/flow"
 	"github.com/makkalot/caretz/internal/research"
 	"github.com/makkalot/caretz/internal/tools"
 )
@@ -19,58 +18,30 @@ func (ResearchCommand) Description() string {
 	return "Research a question and report with checked quotes"
 }
 func (ResearchCommand) Usage() string {
-	return "/research [--yes] QUESTION | /research --answer RUN ANSWER | /research --resume RUN"
+	return "/research [--yes] QUESTION"
 }
 
 func (c ResearchCommand) Run(ctx context.Context, session *agent.AgentSession, args string) (Result, error) {
-	if session == nil {
-		return Result{}, fmt.Errorf("agent session is required")
+	controller, err := sessionFlowController(session)
+	if err != nil {
+		return Result{}, err
 	}
 	fields := strings.Fields(args)
 	if len(fields) == 0 {
 		return Result{}, fmt.Errorf("usage: %s", c.Usage())
 	}
-	reg := &flow.Registry{}
-	if err := reg.Register(research.Definition(researchWeb{session})); err != nil {
-		return Result{}, err
+	question := strings.TrimSpace(args)
+	yes := fields[0] == "--yes"
+	if yes || fields[0] == "--" {
+		question = strings.TrimSpace(strings.TrimPrefix(question, fields[0]))
+	} else if strings.HasPrefix(fields[0], "--") {
+		return Result{}, fmt.Errorf("unknown research option %q. Use /flow:answer or /flow:resume for existing runs", fields[0])
 	}
-	var id string
-	var err error
-	switch fields[0] {
-	case "--answer":
-		if len(fields) < 3 {
-			return Result{}, fmt.Errorf("usage: /research --answer RUN ANSWER")
-		}
-		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(args), fields[0]))
-		answer := strings.TrimSpace(strings.TrimPrefix(rest, fields[1]))
-		id, err = session.AnswerBackgroundFlow(ctx, reg, fields[1], "", answer, 0)
-	case "--resume":
-		if len(fields) != 2 {
-			return Result{}, fmt.Errorf("usage: /research --resume RUN")
-		}
-		id, err = session.ResumeBackgroundFlow(ctx, reg, fields[1], 0)
-	default:
-		question := strings.TrimSpace(args)
-		yes := fields[0] == "--yes"
-		if yes || fields[0] == "--" {
-			question = strings.TrimSpace(strings.TrimPrefix(question, fields[0]))
-		} else if strings.HasPrefix(fields[0], "--") {
-			return Result{}, fmt.Errorf("unknown research option %q", fields[0])
-		}
-		if question == "" {
-			return Result{}, fmt.Errorf("a research question is required")
-		}
-		for _, tool := range []string{"WebSearch", "WebFetch"} {
-			if !session.BackgroundWebToolEnabled(tool) {
-				return Result{}, fmt.Errorf("/research requires %s to be enabled and configured", tool)
-			}
-		}
-		id, err = session.StartBackgroundFlow(ctx, reg, research.Name, question, agent.FlowOptions{AutoApprove: yes})
+	if question == "" {
+		return Result{}, fmt.Errorf("a research question is required")
 	}
-	if err != nil {
-		return Result{}, err
-	}
-	return Result{Message: "Research run " + id + " queued."}, nil
+	message, err := controller.start(ctx, research.Name, question, yes)
+	return Result{Message: message}, err
 }
 
 type researchWeb struct{ session *agent.AgentSession }

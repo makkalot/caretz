@@ -19,7 +19,9 @@ type Definition struct {
 	Description     string
 	AllowModelStart bool
 	EditsFiles      bool
-	Run             Func
+	// CheckStart checks runtime prerequisites before a new run is prepared.
+	CheckStart func() error
+	Run        Func
 }
 
 type Registry struct {

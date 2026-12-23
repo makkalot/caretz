@@ -297,7 +297,8 @@ func Each[Item, Out any](s *Steps, key string, items []Item, id func(Item) strin
 	return results, nil
 }
 
-func Human(s *Steps, key string, question eventing.FlowQuestion) (string, error) {
+// Human may accept an equivalent earlier prompt when replaying a saved question.
+func Human(s *Steps, key string, question eventing.FlowQuestion, earlierPrompt ...string) (string, error) {
 	if s.eachDepth.Load() > 0 {
 		return "", fmt.Errorf("Human cannot be called inside Each")
 	}
@@ -318,6 +319,17 @@ func Human(s *Steps, key string, question eventing.FlowQuestion) (string, error)
 		return "", fmt.Errorf("encode saved question %q: %w", path, err)
 	}
 	same := bytes.Equal(previousJSON, currentJSON)
+	for _, prompt := range earlierPrompt {
+		if !same && previous.Question != nil && previous.Question.Prompt == prompt {
+			earlier := question
+			earlier.Prompt = prompt
+			oldJSON, err := json.Marshal(earlier)
+			if err != nil {
+				return "", fmt.Errorf("encode earlier question %q: %w", path, err)
+			}
+			same = bytes.Equal(previousJSON, oldJSON)
+		}
+	}
 	if same && previous.Answer != nil {
 		return previous.Answer.Text, nil
 	}

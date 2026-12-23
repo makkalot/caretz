@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/makkalot/caretz/internal/agent"
 	"github.com/makkalot/caretz/internal/app"
 	"github.com/makkalot/caretz/internal/flow"
+	"github.com/makkalot/caretz/internal/sessiontools"
+	"github.com/makkalot/caretz/internal/slashcmd"
 	libruntime "github.com/makkalot/caretz/lib/runtime"
 )
 
@@ -24,6 +27,65 @@ import (
 type startFixtureFlow struct {
 	registry *flow.Registry
 	parentID string
+}
+
+type fixtureFlowToolModel struct {
+	calls atomic.Int32
+}
+
+func (m *fixtureFlowToolModel) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer func() { _ = req.Body.Close() }()
+	data, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	text := string(data)
+	switch m.calls.Add(1) {
+	case 1:
+		if !strings.Contains(text, "FlowStart") || !strings.Contains(text, "fixture (") ||
+			!strings.Contains(text, `"name":"SessionTool"`) {
+			return nil, fmt.Errorf("flow tools were not announced")
+		}
+		body := "data: " + `{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"flow-start-1","type":"function","function":{"name":"SessionTool","arguments":"{\"name\":\"FlowStart\",\"arguments\":{\"flow\":\"fixture\",\"input\":\"tool input\"}}"}}]},"finish_reason":"tool_calls"}]}` +
+			"\n\ndata: [DONE]\n\n"
+		return researchResponse(req, "text/event-stream", body), nil
+	case 2:
+		if !strings.Contains(text, "queued") {
+			return nil, fmt.Errorf("flow tool did not queue a run")
+		}
+		return researchChat(req, "Started the fixture."), nil
+	case 3:
+		if !strings.Contains(text, "result from tool input") {
+			return nil, fmt.Errorf("flow report missing the result")
+		}
+		return researchChat(req, "Received the fixture report."), nil
+	default:
+		return nil, fmt.Errorf("unexpected extra request")
+	}
+}
+
+func TestFlowStartThroughDeferredModelTool(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	model := &fixtureFlowToolModel{}
+	client := http.DefaultClient
+	http.DefaultClient = &http.Client{Transport: model}
+	t.Cleanup(func() { http.DefaultClient = client })
+	def := flow.Definition{Name: "fixture", Description: "Run the fixture", AllowModelStart: true, Run: func(_ context.Context, _ *flow.Steps, input json.RawMessage) (any, error) {
+		var text string
+		err := json.Unmarshal(input, &text)
+		return "result from " + text, err
+	}}
+	opts := app.Options{SessionIntegrations: []sessiontools.Factory{slashcmd.NewFlowIntegration(def)}}
+	args := []string{"--workspace", t.TempDir(), "--config-root", t.TempDir(), "--no-model-discovery",
+		"--base-url", "http://127.0.0.1:19477/v1", "--model", "fixture", "--api-key", "fake-key", "--llm-max-attempts", "1",
+		"--no-memory", "-p", "Start the fixture flow"}
+	var stdout, stderr bytes.Buffer
+	if code := app.RunWithOptions(t.Context(), args, &stdout, &stderr, opts); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if model.calls.Load() != 3 || strings.Count(stdout.String(), "Received the fixture report.") != 1 {
+		t.Fatalf("model calls = %d, output = %q, stderr = %q", model.calls.Load(), stdout.String(), stderr.String())
+	}
 }
 
 func (*startFixtureFlow) Name() string        { return "fixture-flow" }
@@ -91,15 +153,37 @@ func TestOneShotWaitsForBackgroundFlowAndListsIt(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), append(args, "-s", command.parentID, "-p", "/bg"), &stdout, &stderr); code != 0 {
-		t.Fatalf("/bg exit %d: %s", code, stderr.String())
+	if code := app.Run(t.Context(), append(args, "-s", command.parentID, "-p", "/flow"), &stdout, &stderr); code != 0 {
+		t.Fatalf("/flow exit %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "fixture: completed") {
-		t.Fatalf("/bg did not find the saved flow: %s", stdout.String())
+	if !strings.Contains(stdout.String(), "fixture") || !strings.Contains(stdout.String(), "done") {
+		t.Fatalf("/flow did not find the saved flow: %s", stdout.String())
 	}
 	model.mu.Lock()
 	defer model.mu.Unlock()
 	if len(model.requests) != 1 || !strings.Contains(model.requests[0], "fixture-result-7") {
 		t.Fatalf("expected one report request with the saved result, got %q", model.requests)
+	}
+}
+
+func TestFlowToolsStayUnannouncedForUnrelatedPrompt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	model := &fixtureFlowModel{}
+	client := http.DefaultClient
+	http.DefaultClient = &http.Client{Transport: model}
+	t.Cleanup(func() { http.DefaultClient = client })
+	args := []string{"--workspace", t.TempDir(), "--config-root", t.TempDir(), "--no-model-discovery",
+		"--base-url", "http://127.0.0.1:19477/v1", "--model", "fixture", "--api-key", "fake-key", "--llm-max-attempts", "1",
+		"--no-memory", "-p", "Map the authentication flow"}
+	var stdout, stderr bytes.Buffer
+	if code := app.Run(t.Context(), args, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if len(model.requests) != 1 || strings.Contains(model.requests[0], "FlowStart") ||
+		strings.Contains(model.requests[0], "caretz-tools names") ||
+		strings.Contains(model.requests[0], `"name":"SessionTool"`) {
+		t.Fatalf("unrelated prompt received flow tool metadata: %q", model.requests)
 	}
 }

@@ -53,6 +53,9 @@ func Definition(web Web) flow.Definition {
 			if err := json.Unmarshal(raw, &question); err != nil {
 				return nil, fmt.Errorf("decode research question: %w", err)
 			}
+			if strings.TrimSpace(question) == "" {
+				return nil, fmt.Errorf("a research question is required")
+			}
 			return run(ctx, steps, web, question)
 		},
 	}
@@ -86,8 +89,9 @@ func approve(steps *flow.Steps, question string) ([]string, bool, error) {
 		}
 		input.Previous = limitQuestions(plan.Questions)
 		goAhead := "go"
-		prompt := "Approve these research questions? Reply with go, stop, or feedback for a new draft using /research --answer RUN ANSWER.\n\n- " + strings.Join(input.Previous, "\n- ")
-		answer, err := flow.Human(scope, "approval", eventing.FlowQuestion{Prompt: prompt, Default: &goAhead})
+		prompt := "Approve these research questions? Reply with go, stop, or feedback for a new draft using /flow:answer RUN ANSWER.\n\n- " + strings.Join(input.Previous, "\n- ")
+		earlierPrompt := strings.Replace(prompt, "/flow:answer", "/research --answer", 1)
+		answer, err := flow.Human(scope, "approval", eventing.FlowQuestion{Prompt: prompt, Default: &goAhead}, earlierPrompt)
 		if err != nil {
 			return nil, false, err
 		}
