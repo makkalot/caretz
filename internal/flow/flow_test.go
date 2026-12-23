@@ -140,9 +140,32 @@ func fixture(t *testing.T, store EventStore, id string, c *calls) *Run {
 }
 
 func TestResumeEveryEventPrefix(t *testing.T) {
+	t.Run("memory", func(t *testing.T) {
+		testResumeEveryEventPrefix(t, func(_ *testing.T, id string, prefix []*types.Event) EventStore {
+			return &memoryEvents{logs: map[string][]*types.Event{id: append([]*types.Event(nil), prefix...)}}
+		})
+	})
+	t.Run("file", func(t *testing.T) {
+		testResumeEveryEventPrefix(t, func(t *testing.T, id string, prefix []*types.Event) EventStore {
+			store, path := newFileEvents(t, id)
+			for _, event := range prefix {
+				copy := *event
+				originator := *event.Originator
+				copy.Originator = &originator
+				if err := store.Append(t.Context(), &copy); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return reopenFileEvents(t, id, path)
+		})
+	})
+}
+
+func testResumeEveryEventPrefix(t *testing.T, newStore func(*testing.T, string, []*types.Event) EventStore) {
+	t.Helper()
 	const id = "4f2a-run"
 	const question = "round 1/approval"
-	store := &memoryEvents{}
+	store := newStore(t, id, nil)
 	baseline := fixture(t, store, id, &calls{})
 	if _, err := baseline.Start(t.Context(), "research", "seed", false); !errors.Is(err, ErrWaiting) {
 		t.Fatalf("start: %v", err)
@@ -160,7 +183,7 @@ func TestResumeEveryEventPrefix(t *testing.T) {
 	}
 	for k := 0; k <= len(log); k++ {
 		t.Run(fmt.Sprint(k), func(t *testing.T) {
-			store := &memoryEvents{logs: map[string][]*types.Event{id: append([]*types.Event(nil), log[:k]...)}}
+			store := newStore(t, id, log[:k])
 			c := &calls{}
 			run := fixture(t, store, id, c)
 			before := readState(t, store, id)
@@ -249,7 +272,7 @@ func TestRoleChangeResetAndRestart(t *testing.T) {
 	}
 	revision := readState(t, store, "before").Revision
 	fresh := NewRun("after", registry, store, nil, agent)
-	if _, err := run.Restart(t.Context(), fresh); err != nil {
+	if _, err := run.Restart(t.Context(), fresh, false); err != nil {
 		t.Fatal(err)
 	}
 	for key := range want {
@@ -278,7 +301,7 @@ func TestHumanRestartAndDefault(t *testing.T) {
 		t.Fatalf("reopened: %s, %v", got, err)
 	}
 	fresh := NewRun("second", registry, store, nil, nil)
-	if _, err := reopened.Restart(t.Context(), fresh); !errors.Is(err, ErrWaiting) {
+	if _, err := reopened.Restart(t.Context(), fresh, false); !errors.Is(err, ErrWaiting) {
 		t.Fatalf("restart: %v", err)
 	}
 	reopened = NewRun("second", registry, store, nil, nil)
@@ -311,6 +334,66 @@ func TestHumanRestartAndDefault(t *testing.T) {
 	}
 	if answer := readState(t, prefix, "auto").questions["ask"].Answer; answer == nil || !answer.UsedDefault {
 		t.Fatalf("resumed default answer = %+v", answer)
+	}
+	attended := NewRun("attended", registry, store, nil, nil)
+	if _, err := auto.Restart(t.Context(), attended, false); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("restart with yes disabled: %v", err)
+	}
+	if state := readState(t, store, "attended"); state.AutoApprove || state.Pending == nil {
+		t.Fatalf("attended restart = %+v", state)
+	}
+}
+
+func TestResetQuestion(t *testing.T) {
+	const id = "reset-question"
+	registry := register(t, func(_ context.Context, s *Steps, _ json.RawMessage) (any, error) {
+		return Human(s, "ask", eventing.FlowQuestion{Prompt: "Proceed?"})
+	})
+	store := &memoryEvents{}
+	run := NewRun(id, registry, store, nil, nil)
+	if _, err := run.Start(t.Context(), "research", nil, false); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Answer(t.Context(), "ask", "old answer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Reset(t.Context(), "ask"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Resume(t.Context()); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("resume after reset: %v", err)
+	}
+	if err := run.Reset(t.Context(), "ask"); err != nil {
+		t.Fatal(err)
+	}
+	if state := readState(t, store, id); state.Pending != nil {
+		t.Fatalf("reset kept pending question: %+v", state.Pending)
+	}
+	if _, err := run.Resume(t.Context()); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("resume after resetting a pending question: %v", err)
+	}
+	if err := run.Answer(t.Context(), "ask", "new answer"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := run.Resume(t.Context()); err != nil || string(got) != `"new answer"` {
+		t.Fatalf("resume = %s, %v", got, err)
+	}
+}
+
+func TestCancelWithInterruptedCause(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	registry := register(t, func(ctx context.Context, _ *Steps, _ json.RawMessage) (any, error) {
+		cancel(ErrInterrupted)
+		return nil, ctx.Err()
+	})
+	store := &memoryEvents{}
+	run := NewRun("interrupt", registry, store, nil, nil)
+	if _, err := run.Start(ctx, "research", nil, false); !errors.Is(err, ErrInterrupted) {
+		t.Fatalf("start: %v", err)
+	}
+	if status := readState(t, store, "interrupt").Status; status != eventing.FlowInterrupted {
+		t.Fatalf("status = %s, want interrupted", status)
 	}
 }
 

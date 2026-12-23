@@ -102,6 +102,10 @@ func (s *State) apply(e eventing.FlowEvent) {
 		}
 	case eventing.FlowStepReset:
 		delete(s.Steps, e.Key)
+		delete(s.questions, e.Key)
+		if s.Pending != nil && s.Pending.Key == e.Key {
+			s.Pending = nil
+		}
 	case eventing.FlowQuestionAsked:
 		s.questions[e.Key] = e
 		s.Pending = &e

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -78,6 +79,9 @@ type AgentRunner interface {
 }
 
 func Agent[In, Out any](s *Steps, key string, role Role, input In, validate func(Out) error) (Out, error) {
+	if len(role.AllowedTools) == 0 {
+		role.AllowedTools = nil
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		var zero Out
@@ -119,7 +123,14 @@ func step[Out any](s *Steps, key string, input any, validate func(Out) error, wo
 	if err != nil {
 		return zero, fmt.Errorf("encode step %q input: %w", path, err)
 	}
-	if result, ok := savedStep(s, path, data, validate); ok {
+	result, reused, err := savedStep(s, path, data, validate)
+	if err != nil {
+		return zero, err
+	}
+	if err := s.ctx.Err(); err != nil {
+		return zero, err
+	}
+	if reused {
 		return result, nil
 	}
 	value, err := saveValue(s.ctx, s.run.blobs, data)
@@ -139,17 +150,15 @@ func step[Out any](s *Steps, key string, input any, validate func(Out) error, wo
 	if attempt.Usage != (llm.Usage{}) {
 		event.Usage = &attempt.Usage
 	}
-	var result Out
+	var output json.RawMessage
 	if err == nil {
-		result, err = decodeResult(attempt.Output, validate)
+		output, err = json.Marshal(attempt.Output)
 	}
 	if err == nil {
-		// Compact and escape the JSON exactly as the envelope does.
-		var data json.RawMessage
-		data, err = json.Marshal(attempt.Output)
-		if err == nil {
-			event.Output, err = saveValue(s.ctx, s.run.blobs, data)
-		}
+		result, err = decodeResult(output, validate)
+	}
+	if err == nil {
+		event.Output, err = saveValue(s.ctx, s.run.blobs, output)
 	}
 	if err != nil {
 		event.Type, event.Error = eventing.FlowStepFailed, err.Error()
@@ -163,24 +172,30 @@ func step[Out any](s *Steps, key string, input any, validate func(Out) error, wo
 	return result, nil
 }
 
-func savedStep[Out any](s *Steps, path string, input json.RawMessage, validate func(Out) error) (Out, bool) {
+func savedStep[Out any](s *Steps, path string, input json.RawMessage, validate func(Out) error) (Out, bool, error) {
 	var zero Out
 	s.mu.Lock()
 	old := s.state.Steps[path]
 	s.mu.Unlock()
 	if old.Status != eventing.FlowDone {
-		return zero, false
+		return zero, false, nil
 	}
 	previousInput, err := ReadValue(s.ctx, s.run.blobs, old.Input)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return zero, false, err
+	}
 	if err != nil || !bytes.Equal(previousInput, input) {
-		return zero, false
+		return zero, false, nil
 	}
 	output, err := ReadValue(s.ctx, s.run.blobs, old.Output)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return zero, false, err
+	}
 	if err != nil {
-		return zero, false
+		return zero, false, nil
 	}
 	result, err := decodeResult(output, validate)
-	return result, err == nil
+	return result, err == nil, nil
 }
 
 func decodeResult[Out any](output json.RawMessage, validate func(Out) error) (Out, error) {
@@ -216,6 +231,8 @@ func Each[Item, Out any](s *Steps, key string, items []Item, id func(Item) strin
 		}
 		parallel = limit[0]
 	}
+	s.eachDepth.Add(1)
+	defer s.eachDepth.Add(-1)
 	group.inEach = true
 	scopes := make([]*Steps, len(items))
 	for i, item := range items {
@@ -251,7 +268,7 @@ func Each[Item, Out any](s *Steps, key string, items []Item, id func(Item) strin
 }
 
 func Human(s *Steps, key string, question eventing.FlowQuestion) (string, error) {
-	if s.inEach {
+	if s.inEach || s.eachDepth.Load() > 0 {
 		return "", fmt.Errorf("Human cannot be called inside Each")
 	}
 	path, err := s.reserve(key)

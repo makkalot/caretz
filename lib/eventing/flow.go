@@ -49,8 +49,9 @@ type FlowBlob struct {
 
 // FlowValue holds a JSON value inline or refers to it by content hash.
 type FlowValue struct {
-	Inline json.RawMessage `json:"inline,omitempty"`
-	Blob   *FlowBlob       `json:"blob,omitempty"`
+	// Inline is opaque JSON text. Session stores may re-encode the envelope.
+	Inline string    `json:"inline,omitempty"`
+	Blob   *FlowBlob `json:"blob,omitempty"`
 }
 
 type FlowQuestion struct {

@@ -38,9 +38,10 @@ func NewRun(id string, registry *Registry, events EventStore, blobs BlobStore, a
 }
 
 type execution struct {
-	run    *Run
-	ctx    context.Context
-	cancel context.CancelFunc
+	run       *Run
+	ctx       context.Context
+	cancel    context.CancelFunc
+	eachDepth atomic.Int64
 
 	mu      sync.Mutex
 	state   State
@@ -83,6 +84,11 @@ func (x *execution) emit(event eventing.FlowEvent) error {
 	defer x.mu.Unlock()
 	if x.saveErr != nil {
 		return x.saveErr
+	}
+	if event.Type == eventing.FlowStepStarted {
+		if err := x.ctx.Err(); err != nil {
+			return err
+		}
 	}
 	event.RunID, event.Revision = x.run.id, x.state.Revision+1
 	envelope, err := eventing.NewFlowEvent(event)
@@ -171,7 +177,9 @@ func (x *execution) execute(def Definition, input json.RawMessage) (json.RawMess
 			end.Output, err = saveValue(x.ctx, x.run.blobs, data)
 		}
 	}
-	if end.Status == eventing.FlowDone && x.ctx.Err() != nil {
+	if errors.Is(context.Cause(x.ctx), ErrInterrupted) {
+		end.Status, end.Output, err = eventing.FlowInterrupted, nil, context.Cause(x.ctx)
+	} else if end.Status == eventing.FlowDone && x.ctx.Err() != nil {
 		end.Status, end.Output, err = eventing.FlowCancelled, nil, x.ctx.Err()
 	}
 	if err != nil {
@@ -202,21 +210,23 @@ func (r *Run) Answer(ctx context.Context, key, answer string) error {
 	return x.emit(eventing.FlowEvent{Type: eventing.FlowQuestionAnswered, Key: key, Answer: &eventing.FlowAnswer{Text: answer}})
 }
 
-// Reset invalidates one step. Subsequent steps still compare their own input.
+// Reset invalidates a step or question. Subsequent steps still compare their own input.
 func (r *Run) Reset(ctx context.Context, key string) error {
 	x, err := r.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer x.close()
-	if _, ok := x.state.Steps[key]; !ok {
-		return fmt.Errorf("flow run %s has no step %q", r.id, key)
+	_, step := x.state.Steps[key]
+	_, question := x.state.questions[key]
+	if !step && !question {
+		return fmt.Errorf("flow run %s has no step or question %q", r.id, key)
 	}
 	return x.emit(eventing.FlowEvent{Type: eventing.FlowStepReset, Key: key})
 }
 
 // Restart executes the original input in a fresh run and leaves this log intact.
-func (r *Run) Restart(ctx context.Context, fresh *Run) (json.RawMessage, error) {
+func (r *Run) Restart(ctx context.Context, fresh *Run, yes bool) (json.RawMessage, error) {
 	if fresh == nil || fresh.id == r.id {
 		return nil, fmt.Errorf("restart requires a new run ID")
 	}
@@ -228,5 +238,5 @@ func (r *Run) Restart(ctx context.Context, fresh *Run) (json.RawMessage, error) 
 	if err != nil {
 		return nil, fmt.Errorf("restore input for restart: %w", err)
 	}
-	return fresh.start(ctx, s.Name, input, s.AutoApprove)
+	return fresh.start(ctx, s.Name, input, yes)
 }

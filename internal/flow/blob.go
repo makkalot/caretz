@@ -70,7 +70,7 @@ func blobName(hash string) string { return "flow-" + hash + ".json" }
 
 func saveValue(ctx context.Context, blobs BlobStore, data json.RawMessage) (*eventing.FlowValue, error) {
 	if len(data) <= inlineLimit {
-		return &eventing.FlowValue{Inline: data}, nil
+		return &eventing.FlowValue{Inline: string(data)}, nil
 	}
 	if blobs == nil {
 		return nil, fmt.Errorf("flow has no blob store")
@@ -88,7 +88,7 @@ func ReadValue(ctx context.Context, blobs BlobStore, value *eventing.FlowValue) 
 	if value == nil {
 		return nil, fmt.Errorf("missing flow value")
 	}
-	data := value.Inline
+	data := []byte(value.Inline)
 	if blob := value.Blob; blob != nil {
 		hash, err := hex.DecodeString(blob.Hash)
 		if err != nil || len(hash) != sha256.Size || blob.Name != blobName(blob.Hash) {

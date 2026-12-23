@@ -213,27 +213,32 @@ func TestDuplicateKeysAndHumanInsideEach(t *testing.T) {
 			t.Fatalf("start: %v", err)
 		}
 	})
-	t.Run("Human", func(t *testing.T) {
-		registry := register(t, func(_ context.Context, s *Steps, _ json.RawMessage) (any, error) {
-			results, err := Each(s, "items", []string{"a"}, func(i string) string { return i },
-				func(_ context.Context, s *Steps, _ string) (string, error) {
-					return Human(s, "ask", eventing.FlowQuestion{Prompt: "Wait?"})
-				})
-			if err != nil {
-				return nil, err
+	for _, scope := range []string{"item", "outer"} {
+		t.Run("Human/"+scope, func(t *testing.T) {
+			registry := register(t, func(_ context.Context, s *Steps, _ json.RawMessage) (any, error) {
+				results, err := Each(s, "items", []string{"a"}, func(i string) string { return i },
+					func(_ context.Context, item *Steps, _ string) (string, error) {
+						if scope == "outer" {
+							item = s
+						}
+						return Human(item, "ask", eventing.FlowQuestion{Prompt: "Wait?"})
+					})
+				if err != nil {
+					return nil, err
+				}
+				if results[0].Err == nil {
+					return nil, fmt.Errorf("Human inside Each succeeded")
+				}
+				return results[0].Err.Error(), nil
+			})
+			store := &memoryEvents{}
+			run := NewRun("in-each", registry, store, nil, nil)
+			if got, err := run.Start(t.Context(), "research", nil, false); err != nil || !strings.Contains(string(got), "Human cannot be called inside Each") {
+				t.Fatalf("start: %s, %v", got, err)
 			}
-			if results[0].Err == nil {
-				return nil, fmt.Errorf("Human inside Each succeeded")
+			if readState(t, store, "in-each").Pending != nil {
+				t.Fatal("Human inside Each persisted a question")
 			}
-			return results[0].Err.Error(), nil
 		})
-		store := &memoryEvents{}
-		run := NewRun("in-each", registry, store, nil, nil)
-		if got, err := run.Start(t.Context(), "research", nil, false); err != nil || !strings.Contains(string(got), "Human cannot be called inside Each") {
-			t.Fatalf("start: %s, %v", got, err)
-		}
-		if readState(t, store, "in-each").Pending != nil {
-			t.Fatal("Human inside Each persisted a question")
-		}
-	})
+	}
 }

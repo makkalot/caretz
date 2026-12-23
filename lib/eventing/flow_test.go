@@ -20,7 +20,7 @@ func TestFlowEventRoundTrip(t *testing.T) {
 			want := eventing.FlowEvent{
 				Type: kind, RunID: "run", Revision: 17, Name: "research", AutoApprove: true,
 				Status: eventing.FlowWaiting, Key: "round/step", Error: "error", ChildSessionID: "child",
-				Input:    &eventing.FlowValue{Inline: json.RawMessage(`{"query":"hello"}`)},
+				Input:    &eventing.FlowValue{Inline: `{"query":"hello"}`},
 				Output:   &eventing.FlowValue{Blob: &eventing.FlowBlob{Hash: "hash", Name: "flow-hash.json"}},
 				Usage:    &llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
 				Question: &eventing.FlowQuestion{Prompt: "Continue?", Default: &defaultAnswer, Options: []string{"yes", "no"}, Metadata: map[string]string{"scope": "test"}},
