@@ -61,7 +61,7 @@ func (c ResearchCommand) Run(ctx context.Context, session *agent.AgentSession, a
 			return Result{}, fmt.Errorf("a research question is required")
 		}
 		for _, tool := range []string{"WebSearch", "WebFetch"} {
-			if !session.ToolRegistry().IsToolEnabled(tool) {
+			if !session.BackgroundWebToolEnabled(tool) {
 				return Result{}, fmt.Errorf("/research requires %s to be enabled and configured", tool)
 			}
 		}
@@ -76,11 +76,11 @@ func (c ResearchCommand) Run(ctx context.Context, session *agent.AgentSession, a
 type researchWeb struct{ session *agent.AgentSession }
 
 func (w researchWeb) WithSearchBudget(ctx context.Context, used int) (context.Context, error) {
-	return w.session.ToolRegistry().WithWebSearchBudget(ctx, used)
+	return w.session.WithBackgroundWebSearchBudget(ctx, used)
 }
 
 func (w researchWeb) Search(ctx context.Context, query string, limit int) ([]string, error) {
-	result, err := w.session.ToolRegistry().SearchWeb(ctx, tools.WebSearchToolArguments{Query: query, MaxResults: limit})
+	result, err := w.session.SearchBackgroundWeb(ctx, tools.WebSearchToolArguments{Query: query, MaxResults: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +91,7 @@ func (w researchWeb) Search(ctx context.Context, query string, limit int) ([]str
 	return urls, nil
 }
 
-func (w researchWeb) Fetch(ctx context.Context, address string) (string, error) {
-	return w.session.ToolRegistry().FetchWeb(ctx, tools.WebFetchToolArguments{URL: address})
+func (w researchWeb) Fetch(ctx context.Context, address string) (research.Page, error) {
+	url, text, err := w.session.FetchBackgroundWeb(ctx, tools.WebFetchToolArguments{URL: address, MaxBytes: tools.MaxToolOutputBytes})
+	return research.Page{URL: url, Text: text}, err
 }

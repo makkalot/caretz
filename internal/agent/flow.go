@@ -106,11 +106,7 @@ func (a *AgentSession) launchFlow(ctx context.Context, registry *flow.Registry, 
 			return "", err
 		}
 	}
-	parentTools := a.ToolRegistry()
-	registryTools := parentTools.ForSubagent().WithoutBackgroundJobs().WithLivePermissionsFrom(parentTools)
-	if parentTools.WorkspaceReadOnly() {
-		registryTools = registryTools.WithReadOnlyWorkspace()
-	}
+	registryTools := a.backgroundToolRegistry()
 	var freshID string
 	if id == "" {
 		freshID = a.channelId + "-flow-" + uuid.NewV4().String()
@@ -282,6 +278,9 @@ func (a *AgentSession) runBackgroundFlow(ctx context.Context, run *asyncChild, r
 	}
 	stopProgress := a.watchFlowProgress(ctx, run)
 	defer stopProgress()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	ctx = context.WithValue(ctx, backgroundWebKey{}, backgroundWebSession{owner: a, run: run.child, stop: stop})
 	var output json.RawMessage
 	var err error
 	if run.flow.prepared {

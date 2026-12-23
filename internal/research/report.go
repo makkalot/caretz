@@ -13,7 +13,8 @@ import (
 
 var quoteCharacters = strings.NewReplacer(
 	"‘", "\"", "’", "\"", "“", "\"", "”", "\"", "'", "\"",
-	"‐", "-", "‑", "-", "–", "-", "—", "-", "−", "-",
+	"„", "\"", "‚", "\"", "«", "\"", "»", "\"", "′", "\"", "″", "\"",
+	"‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "―", "-", "−", "-",
 )
 
 func normalizeQuote(text string) string {
@@ -53,7 +54,7 @@ func writeReport(s *flow.Steps, question string, result researchResults) (string
 		Question string         `json:"question"`
 		Facts    []numberedFact `json:"facts"`
 		Failures []string       `json:"failed_questions,omitempty"`
-	}{question, facts, result.Failures}
+	}{question, facts, result.failedQuestions()}
 	draft, err := flow.Agent(s, "writer", flow.Role{Prompt: writerPrompt}, input, func(out draftReport) error {
 		_, err := citationNumbers(out.Report, len(facts))
 		return err
@@ -70,13 +71,18 @@ func writeReport(s *flow.Steps, question string, result researchResults) (string
 	})
 }
 
-var citationPattern = regexp.MustCompile(`\[(-?[0-9][0-9 ,;-]*)\](\()?`)
+var citationPattern = regexp.MustCompile(`[\[【［][\s\p{Zs}\^]*-?[0-9][0-9\s\p{Zs},;-]*[\]】］]\(?`)
 
 func citationNumbers(report string, total int) ([]int, error) {
+	if strings.Contains(report, "://") {
+		return nil, fmt.Errorf("leave URLs to the application; cite facts as [1]")
+	}
 	var seen []int
-	for _, match := range citationPattern.FindAllStringSubmatch(report, -1) {
-		number, err := strconv.Atoi(match[1])
-		if err != nil || match[2] != "" {
+	for _, match := range citationPattern.FindAllString(report, -1) {
+		raw, open := strings.CutPrefix(match, "[")
+		raw, closed := strings.CutSuffix(raw, "]")
+		number, err := strconv.Atoi(raw)
+		if err != nil || !open || !closed {
 			return nil, fmt.Errorf("use individual unlinked citations such as [1]")
 		}
 		if number < 1 || number > total {
@@ -106,7 +112,18 @@ func formatReport(report string, result researchResults) (string, error) {
 		fmt.Fprintf(&b, "\n- [%d] <%s> — %q", number, fact.URL, strings.Join(strings.Fields(fact.Quote), " "))
 	}
 	if len(result.Failures) > 0 {
-		b.WriteString("\n\n## Failed questions\n\n- " + strings.Join(result.Failures, "\n- "))
+		b.WriteString("\n\n## Failed questions or pages\n\n- " + strings.Join(failureLines(result.Failures), "\n- "))
+	}
+	if result.GapCheckFailed {
+		b.WriteString("\n\nThe gap check failed. This report uses the verified facts already collected.")
 	}
 	return b.String() + "\n", nil
+}
+
+func failureLines(failures []questionFailure) []string {
+	lines := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		lines = append(lines, failure.Question+": "+failure.Reason)
+	}
+	return lines
 }

@@ -30,7 +30,7 @@ func TestVerifiedFacts(t *testing.T) {
 }
 
 func TestCitationValidationAndSources(t *testing.T) {
-	for _, report := range []string{"No sources.", "Unknown [7].", "[0]", "[1] and [-1]", "[1, 2]", "[1](https://other.example)", "[999999999999999999999999999]"} {
+	for _, report := range []string{"No sources.", "Unknown [7].", "[0]", "[1] and [-1]", "[1, 2]", "[1](https://other.example)", "[999999999999999999999999999]", "[1] [^9]", "[1] [ 9]", "[1] 【9】", "[1] https://invented.example"} {
 		if _, err := citationNumbers(report, 2); err == nil {
 			t.Errorf("accepted %q", report)
 		}
@@ -41,7 +41,7 @@ func TestCitationValidationAndSources(t *testing.T) {
 	}
 	report, err := formatReport("Answer [2].", researchResults{
 		Facts:    []fact{{URL: "https://unused.example"}, {Quote: "verified", URL: "https://used.example"}},
-		Failures: []string{"what failed: no pages"},
+		Failures: []questionFailure{{"what failed", "no pages"}},
 	})
 	if err != nil || !strings.Contains(report, "[2] <https://used.example>") || !strings.Contains(report, "what failed: no pages") || strings.Contains(report, "unused.example") {
 		t.Fatalf("report = %s, %v", report, err)
@@ -108,11 +108,11 @@ func (w *fakeWeb) Search(_ context.Context, question string, limit int) ([]strin
 	return []string{"https://source.example"}, nil
 }
 
-func (w *fakeWeb) Fetch(_ context.Context, address string) (string, error) {
+func (w *fakeWeb) Fetch(_ context.Context, address string) (Page, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.fetches = append(w.fetches, address)
-	return "The water rose.", nil
+	return Page{URL: address, Text: "The water rose."}, nil
 }
 
 func openResearch(t *testing.T, web Web, agent scriptedAgent) (*flow.Run, testEvents, *os.Root) {
@@ -196,7 +196,7 @@ func TestResearchLimitsAndSearchResultProvenance(t *testing.T) {
 }
 
 func TestResearchApprovals(t *testing.T) {
-	for _, answer := range []string{"go", "stop", "use a narrower question", "--yes"} {
+	for _, answer := range []string{"go", "yes", "approve", "stop", "use a narrower question", "--yes"} {
 		t.Run(answer, func(t *testing.T) {
 			web := &fakeWeb{}
 			run, store, _ := openResearch(t, web, func(req flow.AgentRequest) (any, error) {
@@ -216,7 +216,7 @@ func TestResearchApprovals(t *testing.T) {
 				case extractorPrompt:
 					return pageFacts{[]fact{{Claim: "Rise", Quote: "water rose"}}}, nil
 				case gapPrompt:
-					return questions{}, nil
+					return questions{[]string{}}, nil
 				case writerPrompt:
 					return draftReport{"Rise [1]."}, nil
 				default:
@@ -285,12 +285,74 @@ func TestResearchFailsWhenAllQuotesAreInvented(t *testing.T) {
 		case extractorPrompt:
 			return pageFacts{[]fact{{Claim: "Invented", Quote: "water fell"}}}, nil
 		case gapPrompt:
-			return questions{}, nil
+			return questions{[]string{}}, nil
 		default:
 			return nil, fmt.Errorf("unexpected writer call")
 		}
 	})
 	if _, err := run.Start(t.Context(), Name, "question", true); err == nil || !strings.Contains(err.Error(), "research collected no verified facts") {
 		t.Fatalf("run error = %v", err)
+	}
+}
+
+func TestResearchReplayIgnoresVolatileFailureDetails(t *testing.T) {
+	attempts, gapCalls, writerCalls := 0, 0, 0
+	web := &fakeWeb{search: func(question string) ([]string, error) {
+		if question == "unstable" {
+			attempts++
+			return nil, fmt.Errorf("dial port %d: connection refused\n[%d web searches left this turn]", 1234+attempts, attempts)
+		}
+		return []string{"https://source.example"}, nil
+	}}
+	run, _, _ := openResearch(t, web, func(req flow.AgentRequest) (any, error) {
+		switch req.Role.Prompt {
+		case plannerPrompt:
+			return questions{[]string{"stable", "unstable"}}, nil
+		case extractorPrompt:
+			return pageFacts{[]fact{{Claim: "Rise", Quote: "water rose"}}}, nil
+		case gapPrompt:
+			gapCalls++
+		case writerPrompt:
+			writerCalls++
+		default:
+			return nil, fmt.Errorf("unexpected role %s", req.Key)
+		}
+		if !strings.Contains(string(req.Input), `"failed_questions":["unstable"]`) ||
+			strings.Contains(string(req.Input), "connection refused") {
+			return nil, fmt.Errorf("unexpected model input: %s", req.Input)
+		}
+		if req.Role.Prompt == gapPrompt {
+			return questions{[]string{}}, nil
+		}
+		return draftReport{"Rise [1]."}, nil
+	})
+	first, err := run.Start(t.Context(), Name, "question", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := run.Resume(t.Context())
+	if err != nil || string(first) != string(second) || attempts != 2 || gapCalls != 1 || writerCalls != 1 {
+		t.Fatalf("resume = %s, %v; search attempts %d, gap calls %d, writer calls %d", second, err, attempts, gapCalls, writerCalls)
+	}
+}
+
+func TestResearchReportsWithFactsWhenGapCheckFails(t *testing.T) {
+	run, _, _ := openResearch(t, &fakeWeb{}, func(req flow.AgentRequest) (any, error) {
+		switch req.Role.Prompt {
+		case plannerPrompt:
+			return questions{[]string{"find evidence"}}, nil
+		case extractorPrompt:
+			return pageFacts{[]fact{{Claim: "Rise", Quote: "water rose"}}}, nil
+		case gapPrompt:
+			return map[string][]string{"results": {}}, nil
+		case writerPrompt:
+			return draftReport{"Rise [1]."}, nil
+		default:
+			return nil, fmt.Errorf("unexpected role %s", req.Key)
+		}
+	})
+	out, err := run.Start(t.Context(), Name, "question", true)
+	if err != nil || !strings.Contains(string(out), "gap check failed") || !strings.Contains(string(out), "Rise [1]") {
+		t.Fatalf("report = %s, %v", out, err)
 	}
 }

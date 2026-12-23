@@ -77,6 +77,12 @@ func (a *AgentSession) runStructured(ctx context.Context, prompt string, target 
 
 func decodeStructuredObject(response *llm.Response, target any) error {
 	content := strings.TrimSpace(responseText(response))
+	if opening, body, ok := strings.Cut(content, "\n"); ok &&
+		(strings.TrimSpace(opening) == "```" || strings.EqualFold(strings.TrimSpace(opening), "```json")) {
+		if jsonBody, ok := strings.CutSuffix(body, "\n```"); ok {
+			content = strings.TrimSpace(jsonBody)
+		}
+	}
 	if !strings.HasPrefix(content, "{") {
 		return fmt.Errorf("expected a JSON object")
 	}

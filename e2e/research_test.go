@@ -25,7 +25,7 @@ const researchSource = "https://93.184.216.34/evidence"
 
 func TestResearchResumesAfterKilledProcess(t *testing.T) {
 	workspace, config, home := t.TempDir(), t.TempDir(), t.TempDir()
-	settings := `{"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":1}}}}}`
+	settings := `{"profiles":{"general":{"toolConfig":{"webSearch":{"maxPerTurn":1}},"permissions":{"deny":["WebFetch(domain:8.8.8.8)"]}}}}`
 	if err := os.WriteFile(filepath.Join(config, "config.json"), []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,8 @@ func TestResearchResumesAfterKilledProcess(t *testing.T) {
 	report, err := os.ReadFile(filepath.Join(base, parent.AdapterType, runID, "report.md"))
 	if err != nil || !strings.Contains(string(report), "Source supports the answer [1]") ||
 		!strings.Contains(string(report), researchSource) || strings.Contains(string(report), "invented quote") ||
-		!strings.Contains(string(report), "web search limit reached") {
+		!strings.Contains(string(report), "web search limit reached") ||
+		!strings.Contains(string(report), "8.8.8.8: web access denied by permission policy") {
 		t.Fatalf("saved report = %s, %v", report, err)
 	}
 }
@@ -109,12 +110,13 @@ func TestResearchChildProcess(t *testing.T) {
 }
 
 type researchTransport struct {
-	t           *testing.T
-	kill        bool
-	workspace   string
-	writerCalls atomic.Int32
-	reports     atomic.Int32
-	searches    atomic.Int32
+	t            *testing.T
+	kill         bool
+	workspace    string
+	writerCalls  atomic.Int32
+	extractCalls atomic.Int32
+	reports      atomic.Int32
+	searches     atomic.Int32
 }
 
 func (f *researchTransport) unexpected(format string, args ...any) (*http.Response, error) {
@@ -129,7 +131,7 @@ func (f *researchTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		if f.searches.Add(1) != 1 {
 			return f.unexpected("search after the shared research budget was exhausted")
 		}
-		return researchResponse(req, "application/json", `{"web":{"results":[{"title":"Evidence","url":"`+researchSource+`"},{"title":"Private","url":"http://127.0.0.1:7777/private"},{"title":"Redirect","url":"https://93.184.216.34/redirect"}]}}`), nil
+		return researchResponse(req, "application/json", `{"web":{"results":[{"title":"Evidence","url":"`+researchSource+`"},{"title":"Denied","url":"https://8.8.8.8/denied"},{"title":"Redirect","url":"https://93.184.216.34/redirect"}]}}`), nil
 	case req.URL.String() == researchSource && f.kill:
 		return researchResponse(req, "text/html", "<p>Observed water rose.</p>"), nil
 	case req.URL.String() == "https://93.184.216.34/redirect":
@@ -178,7 +180,13 @@ func (f *researchTransport) chat(req *http.Request) (*http.Response, error) {
 	case f.kill && strings.Contains(system, "Plan research"):
 		return researchChat(req, `{"questions":["find the source"]}`), nil
 	case f.kill && strings.Contains(system, "Extract evidence"):
-		return researchChat(req, `{"facts":[{"claim":"Supported","quote":"water rose"},{"claim":"Unsupported","quote":"invented quote"}]}`), nil
+		if f.extractCalls.Add(1) == 1 {
+			return researchChat(req, `{"results":[]}`), nil
+		}
+		if !strings.Contains(last, "facts must be an array") {
+			return f.unexpected("extractor correction prompt: %s", last)
+		}
+		return researchChat(req, "```json\n"+`{"facts":[{"claim":"Supported","quote":"water rose"},{"claim":"Unsupported","quote":"invented quote"}]}`+"\n```"), nil
 	case f.kill && strings.Contains(system, "Review the research"):
 		return researchChat(req, `{"questions":["look for one more source"]}`), nil
 	case strings.Contains(system, "Answer the question using the numbered verified facts"):

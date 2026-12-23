@@ -27,7 +27,21 @@ const (
 type Web interface {
 	WithSearchBudget(context.Context, int) (context.Context, error)
 	Search(context.Context, string, int) ([]string, error)
-	Fetch(context.Context, string) (string, error)
+	Fetch(context.Context, string) (Page, error)
+}
+
+type Page struct {
+	URL  string `json:"url"`
+	Text string `json:"text"`
+}
+
+func (p *Page) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		// Older runs checkpointed the text alone, before hooks could change a URL.
+		return json.Unmarshal(data, &p.Text)
+	}
+	type page Page
+	return json.Unmarshal(data, (*page)(p))
 }
 
 func Definition(web Web) flow.Definition {
@@ -78,7 +92,7 @@ func approve(steps *flow.Steps, question string) ([]string, bool, error) {
 			return nil, false, err
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "go":
+		case "go", "yes", "approve":
 			return input.Previous, true, nil
 		case "stop":
 			return nil, false, nil
@@ -99,8 +113,22 @@ type pageFacts struct {
 }
 
 type researchResults struct {
-	Facts    []fact   `json:"facts"`
-	Failures []string `json:"failed_questions"`
+	Facts          []fact
+	Failures       []questionFailure
+	GapCheckFailed bool
+}
+
+type questionFailure struct {
+	Question string
+	Reason   string
+}
+
+func (r researchResults) failedQuestions() []string {
+	var out []string
+	for _, failure := range r.Failures {
+		out = append(out, failure.Question)
+	}
+	return out
 }
 
 func run(ctx context.Context, s *flow.Steps, web Web, question string) (string, error) {
@@ -129,12 +157,16 @@ func run(ctx context.Context, s *flow.Steps, web Web, question string) (string, 
 		if round < maxRounds {
 			pending, err = findGaps(scope, question, attempted, result)
 			if err != nil {
-				return "", err
+				if len(result.Facts) == 0 || ctx.Err() != nil {
+					return "", err
+				}
+				result.GapCheckFailed = true
+				break
 			}
 		}
 	}
 	if len(result.Facts) == 0 {
-		return "", fmt.Errorf("research collected no verified facts; failed questions: %s", strings.Join(result.Failures, "; "))
+		return "", fmt.Errorf("research collected no verified facts; failed questions: %s", strings.Join(failureLines(result.Failures), "; "))
 	}
 	return writeReport(s, question, result)
 }
@@ -149,7 +181,7 @@ func researchRound(scope *flow.Steps, searchCtx context.Context, web Web, pendin
 	for i, item := range results {
 		result.Facts = append(result.Facts, item.Value...)
 		if item.Err != nil {
-			result.Failures = append(result.Failures, pending[i]+": "+strings.ReplaceAll(item.Err.Error(), "\n", "; "))
+			result.Failures = append(result.Failures, questionFailure{Question: pending[i], Reason: item.Err.Error()})
 		}
 	}
 	return nil
@@ -160,7 +192,7 @@ func investigate(s *flow.Steps, searchCtx context.Context, web Web, question str
 		return web.Search(searchCtx, query, maxPages)
 	})
 	if err != nil {
-		return nil, err
+		return nil, cleanWebFailure(err, "search unavailable")
 	}
 	if len(urls) == 0 {
 		return nil, fmt.Errorf("search returned no pages")
@@ -174,18 +206,34 @@ func investigate(s *flow.Steps, searchCtx context.Context, web Web, question str
 		}
 		found, err := extractPage(page, web, question, address)
 		if err != nil {
-			failures = append(failures, err)
+			source, _ := url.Parse(address) // selectPages already validated it.
+			failures = append(failures, fmt.Errorf("%s: %w", source.Hostname(), err))
 			continue
 		}
 		facts = append(facts, found...)
 	}
+	if err := errors.Join(failures...); err != nil {
+		return facts, errors.New(strings.ReplaceAll(err.Error(), "\n", "; "))
+	}
 	if len(facts) > 0 {
 		return facts, nil
 	}
-	if err := errors.Join(failures...); err != nil {
-		return nil, fmt.Errorf("no verified quotes found in the selected pages: %w", err)
-	}
 	return nil, fmt.Errorf("no verified quotes found in the selected pages")
+}
+
+func cleanWebFailure(err error, fallback string) error {
+	text := err.Error()
+	switch {
+	case strings.Contains(text, "denied by permission rule"), strings.Contains(text, "matches ask rule"),
+		strings.Contains(text, "no one can approve"), strings.Contains(text, "denied by a PreToolUse hook"):
+		return errors.New("web access denied by permission policy")
+	case strings.Contains(text, "web search limit reached"):
+		return errors.New("web search limit reached")
+	case strings.Contains(text, "blocked private or local address"):
+		return errors.New("fetch blocked a private or local address")
+	default:
+		return errors.New(fallback)
+	}
 }
 
 type extractInput struct {
@@ -196,25 +244,39 @@ type extractInput struct {
 func extractPage(s *flow.Steps, web Web, question, address string) ([]fact, error) {
 	content, err := flow.Do(s, "fetch", address, web.Fetch)
 	if err != nil {
-		return nil, err
+		return nil, cleanWebFailure(err, "page fetch failed")
 	}
-	input := extractInput{question, content}
-	extracted, err := flow.Agent[extractInput, pageFacts](s, "extract", flow.Role{Prompt: extractorPrompt}, input, nil)
+	if content.URL == "" {
+		content.URL = address
+	}
+	input := extractInput{question, content.Text}
+	extracted, err := flow.Agent(s, "extract", flow.Role{Prompt: extractorPrompt}, input, func(out pageFacts) error {
+		if out.Facts == nil {
+			return fmt.Errorf("facts must be an array, even if empty")
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
+		return nil, errors.New("page extraction failed")
 	}
-	return verifiedFacts(extracted.Facts, content, address), nil
+	return verifiedFacts(extracted.Facts, content.Text, content.URL), nil
 }
 
 type gapInput struct {
 	Question string   `json:"question"`
 	Asked    []string `json:"asked"`
-	researchResults
+	Facts    []fact   `json:"facts"`
+	Failures []string `json:"failed_questions,omitempty"`
 }
 
 func findGaps(s *flow.Steps, question string, attempted []string, result researchResults) ([]string, error) {
-	input := gapInput{question, attempted, result}
-	gaps, err := flow.Agent[gapInput, questions](s, "gaps", flow.Role{Prompt: gapPrompt}, input, nil)
+	input := gapInput{question, attempted, result.Facts, result.failedQuestions()}
+	gaps, err := flow.Agent(s, "gaps", flow.Role{Prompt: gapPrompt}, input, func(out questions) error {
+		if out.Questions == nil {
+			return fmt.Errorf("questions must be an array, even if empty")
+		}
+		return nil
+	})
 	if err != nil {
 		if len(result.Facts) == 0 {
 			return nil, fmt.Errorf("research collected no verified facts; gap analysis failed: %w", err)
