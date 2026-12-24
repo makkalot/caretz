@@ -158,12 +158,18 @@ func TestTrustRoot(t *testing.T) {
 	forged := mkdir("forged")
 	mkdir("repo", ".git", "worktrees", "real")
 	writeTestFile(t, filepath.Join(forged, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", "real"))
+	// This one brings its own worktree data, which agrees with its .git file.
+	selfMade := mkdir("self-made")
+	writeTestFile(t, filepath.Join(selfMade, ".git"), "gitdir: fake")
+	writeTestFile(t, filepath.Join(selfMade, "fake", "gitdir"), filepath.Join(selfMade, ".git"))
+	writeTestFile(t, filepath.Join(selfMade, "fake", "commondir"), filepath.Join(repo, ".git"))
 	download := mkdir("Downloads", "thing")
 	for cwd, want := range map[string]string{
 		repo:                  repo,
 		mkdir("repo", "docs"): repo,
 		nested:                nested,
 		forged:                forged,
+		selfMade:              selfMade,
 		download:              download,
 	} {
 		if got := trustRoot(cwd); got != want {

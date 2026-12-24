@@ -85,6 +85,23 @@ func TestProjectKeyIgnoresForgedWorktree(t *testing.T) {
 	}
 }
 
+func TestProjectKeyIgnoresWorktreeDataOutsideTheRepository(t *testing.T) {
+	root := realDir(t)
+	victim := filepath.Join(root, "private")
+	if err := os.MkdirAll(filepath.Join(victim, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The folder ships both sides of the link, so they agree with each other.
+	download := filepath.Join(root, "download")
+	writeFile(t, filepath.Join(download, ".git"), "gitdir: fake\n")
+	writeFile(t, filepath.Join(download, "fake", "gitdir"), filepath.Join(download, ".git")+"\n")
+	writeFile(t, filepath.Join(download, "fake", "commondir"), filepath.Join(victim, ".git")+"\n")
+
+	if ProjectKey(download) == ProjectKey(victim) {
+		t.Fatal("a folder that brings its own worktree data must not share another repository's memory")
+	}
+}
+
 func TestProjectKeyWithoutGitUsesWorkspace(t *testing.T) {
 	root := realDir(t)
 	a, b := filepath.Join(root, "a-b", "c"), filepath.Join(root, "a", "b-c")

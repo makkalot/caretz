@@ -86,9 +86,10 @@ func ProjectRoot(workspace string) string {
 }
 
 // linkedWorktreeMain returns the main checkout of the linked worktree whose
-// .git file is marker, or "" when marker isn't one. The repository must point
-// back at marker, so a .git file a cloned repository ships can't claim
-// another project's memory or the trust the user gave it.
+// .git file is marker, or "" when marker isn't one. The repository itself must
+// hold the worktree's data and point back at marker, so a .git file that a
+// downloaded folder ships can't claim another project's memory or the trust
+// the user gave it.
 func linkedWorktreeMain(marker string) string {
 	data, err := os.ReadFile(marker)
 	if err != nil {
@@ -120,6 +121,11 @@ func linkedWorktreeMain(marker string) string {
 	}
 	commonDir, err = filepath.EvalSymlinks(filepath.Clean(commonDir))
 	if err != nil {
+		return ""
+	}
+	// Git keeps a linked worktree's data in the repository's own worktrees
+	// folder. Data anywhere else may come from the folder making the claim.
+	if filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
 		return ""
 	}
 	if filepath.Base(commonDir) == ".git" {
