@@ -157,6 +157,15 @@ func (e Entry) String() string {
 	return "## " + e.Section + "\n" + e.Text
 }
 
+// Format labels unsectioned project notes so they stay distinct from any
+// preceding heading when displayed alongside other entries.
+func (e Entry) Format(target Target) string {
+	if target == TargetProject && e.Section == "" {
+		e.Section = "(no section)"
+	}
+	return e.String()
+}
+
 // Searcher is implemented by stores that support case-insensitive substring
 // search of current entry text. Search returns only entries in target.
 type Searcher interface {

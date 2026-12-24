@@ -255,7 +255,7 @@ func (i *integration) search(ctx context.Context, target libmemory.Target, query
 	}
 	var result []string
 	for _, entry := range entries {
-		result = append(result, entry.String())
+		result = append(result, entry.Format(target))
 	}
 	return strings.Join(result, "\n"), nil
 }

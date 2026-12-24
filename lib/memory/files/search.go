@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -14,12 +15,15 @@ import (
 
 // Search reads the selected file on each call.
 func (s *Store) Search(ctx context.Context, scope memory.Scope, target memory.Target, query string) ([]memory.Entry, error) {
-	query = strings.ToLower(strings.Join(strings.Fields(query), " "))
-	if query == "" {
+	if strings.TrimSpace(query) == "" {
 		return nil, fmt.Errorf("memory search needs a non-empty query in text")
 	}
+	query = normalize(query)
 	if len(matchWords(query)) == 0 {
 		return nil, fmt.Errorf("memory search query must contain a letter or number")
+	}
+	if _, err := time.Parse(time.DateOnly, query); err == nil {
+		return nil, fmt.Errorf("memory search needs entry text beyond a date")
 	}
 	var name string
 	switch target {
@@ -64,9 +68,10 @@ func matchWords(text string) []string {
 
 func hintWordWeight(word string) int {
 	switch word {
-	case "a", "an", "and", "are", "as", "at", "be", "been", "by", "can", "for", "from",
-		"had", "has", "have", "in", "is", "it", "of", "on", "or", "that", "the", "this",
-		"to", "was", "were", "will", "with":
+	case "a", "after", "also", "an", "and", "are", "as", "at", "be", "been", "before",
+		"but", "by", "can", "did", "do", "does", "for", "from", "had", "has", "have", "if", "in", "is", "it",
+		"no", "not", "of", "on", "or", "so", "than", "that", "the", "then", "this", "to",
+		"use", "was", "were", "when", "while", "will", "with":
 		return 0
 	default:
 		return utf8.RuneCountInString(word)
@@ -125,7 +130,7 @@ func (f *file) matchHints(target memory.Target, entries []entry) string {
 	var hints strings.Builder
 	hints.WriteString("\nClosest current entries:")
 	for _, e := range entries[:min(len(entries), maxMatchHints)] {
-		text := e.note(f.lines, target).String()
+		text := e.note(f.lines, target).Format(target)
 		if runes := []rune(text); len(runes) > maxMatchHintRunes {
 			text = string(runes[:maxMatchHintRunes]) + "…"
 		}

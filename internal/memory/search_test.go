@@ -53,6 +53,10 @@ func TestToolSearchReadsCurrentMemory(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, "## Gotchas\n- CUDA now\n  works.") {
 		t.Fatalf("wrapped search = %q, %v", out, err)
 	}
+	out, err = call(`{"action":"search","target":"project","text":"- CUDA now\n  works. (2026-12-24)"}`)
+	if err != nil || out != "## Gotchas\n- CUDA now\n  works. (2026-12-24)" {
+		t.Fatalf("search for copied entry = %q, %v", out, err)
+	}
 	out, err = call(`{"action":"search","target":"user","text":"cuda"}`)
 	if err != nil || !strings.HasPrefix(out, "- Prefers CUDA examples.") || strings.Contains(out, "\n") {
 		t.Fatalf("user search = %q, %v", out, err)
@@ -70,6 +74,9 @@ func TestToolSearchReadsCurrentMemory(t *testing.T) {
 	}{
 		{`{"action":"search","target":"project","text":" "}`, "memory search needs a non-empty query in text"},
 		{`{"action":"search","target":"project","text":"-"}`, "letter or number"},
+		{`{"action":"search","target":"project","text":"(2026-12-24)"}`, "letter or number"},
+		{`{"action":"search","target":"project","text":"- (2026-12-24)"}`, "letter or number"},
+		{`{"action":"search","target":"project","text":"2026-12-24"}`, "entry text beyond a date"},
 		{`{"action":"search","target":"all","text":"cuda"}`, "memory search target"},
 		{`{"action":"list","target":"project"}`, "valid actions are add, replace, remove, search"},
 	} {
@@ -85,6 +92,7 @@ func TestMatchHintsCountTechnicalTermsAndIgnoreCommonWords(t *testing.T) {
 		`{"action":"add","target":"project","section":"Facts","text":"The CI box has a GPU."}`,
 		`{"action":"add","target":"project","section":"Decisions","text":"Update go.mod by hand."}`,
 		`{"action":"add","target":"project","section":"Gotchas","text":"Sign in with a badge."}`,
+		`{"action":"add","target":"project","section":"Gotchas","text":"Do not use the badge after midnight."}`,
 	} {
 		if _, err := call(args); err != nil {
 			t.Fatal(err)
@@ -96,10 +104,33 @@ func TestMatchHintsCountTechnicalTermsAndIgnoreCommonWords(t *testing.T) {
 		{`{"action":"remove","target":"project","match":"CI has GPU"}`, "## Facts\n- The CI box has a GPU."},
 		{`{"action":"remove","target":"project","match":"edit go.mod"}`, "## Decisions\n- Update go.mod by hand."},
 		{`{"action":"remove","target":"project","match":"deploy with containers"}`, "no close entries found"},
+		{`{"action":"remove","target":"project","match":"Do not use Kubernetes after deployment"}`, "no close entries found"},
 	} {
 		if _, err := call(tt.args); !errors.Is(err, libmemory.ErrRejected) || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("call %s = %v, want rejection with %q", tt.args, err, tt.want)
 		}
+	}
+}
+
+func TestMatchHintsLabelUnsectionedNotesAfterHeadings(t *testing.T) {
+	call := memoryTool(t, files.New(files.Options{Root: t.TempDir()}), libmemory.Scope{})
+	for _, args := range []string{
+		`{"action":"add","target":"project","text":"GPU benchmarks run nightly."}`,
+		`{"action":"add","target":"project","section":"Facts","text":"The CI box has a GPU."}`,
+	} {
+		if _, err := call(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := call(`{"action":"remove","target":"project","match":"CI has GPU"}`)
+	if !errors.Is(err, libmemory.ErrRejected) {
+		t.Fatalf("remove = %v, want rejection", err)
+	}
+	hints := err.Error()
+	fact := strings.Index(hints, "## Facts\n- The CI box has a GPU.")
+	unsectioned := strings.Index(hints, "## (no section)\n- GPU benchmarks run nightly.")
+	if fact < 0 || unsectioned <= fact {
+		t.Fatalf("expected ranked hints with separate headings, got %q", hints)
 	}
 }
 
