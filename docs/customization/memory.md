@@ -80,8 +80,9 @@ Remember that sandbox changes need the Linux tests too.
 
 The assistant can search current `user` or `project` memory with the
 `Memory` tool. The `search` action takes a case-insensitive substring in
-`text` and returns matching entries with their sections, including changes
-saved during the current session.
+`text` and returns matching entries under their section headings. It
+searches the note text across wrapped lines, skipping bullet markers and
+stored dates, and sees changes saved during the current session.
 
 To replace or remove a note, the assistant copies an exact, case-sensitive
 phrase that occurs in exactly one entry into `match`. If the phrase matches

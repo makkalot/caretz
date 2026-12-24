@@ -154,11 +154,11 @@ func (e Entry) String() string {
 	if e.Section == "" {
 		return e.Text
 	}
-	return "[" + e.Section + "] " + e.Text
+	return "## " + e.Section + "\n" + e.Text
 }
 
 // Searcher is implemented by stores that support case-insensitive substring
-// search of current entries. Search returns only entries in target.
+// search of current entry text. Search returns only entries in target.
 type Searcher interface {
 	Search(ctx context.Context, scope Scope, target Target, query string) ([]Entry, error)
 }

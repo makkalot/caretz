@@ -132,6 +132,34 @@ func TestMemoryToolOnlyWhenMemoryIsOn(t *testing.T) {
 		CannotUse("Memory")
 }
 
+func TestMemorySearchFindsAnEntrySavedInTheSameSession(t *testing.T) {
+	s := memoryFeature.Scenario(t, "the assistant finds a note it just saved")
+	s.Given().
+		Config(noReview).
+		Model(story.Calls("Memory", `{"action":"add","target":"project","section":"Facts","text":"The CI box has a GPU."}`)).
+		Model(story.Calls("Memory", `{"action":"search","target":"project","text":"gpu"}`)).
+		Model(story.Replies("The CI box has a GPU."))
+	s.When().Ask("remember that the CI box has a GPU, then find the note", "--memory")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("## Facts\n- The CI box has a GPU."))
+}
+
+func TestMemoryRejectedEditShowsTheClosestEntry(t *testing.T) {
+	s := memoryFeature.Scenario(t, "a rejected edit shows the current note so the assistant can retry")
+	s.Given().
+		Config(noReview).
+		ProjectMemoryFile("memory.md", "# Project memory\n\n## Facts\n\n- The CI box has a GPU. (2026-12-03)\n").
+		Model(story.Calls("Memory", `{"action":"remove","target":"project","match":"CI has GPU"}`)).
+		Model(story.Replies("I found the note and can retry the removal."))
+	s.When().Ask("forget the note about CI having a GPU", "--memory")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("no entry in project memory contains")).
+		Saw(story.Contains("Closest current entries:\n## Facts\n- The CI box has a GPU.")).
+		ProjectMemoryFile("memory.md", story.Contains("- The CI box has a GPU."))
+}
+
 func TestMemoryToolNotInIncognito(t *testing.T) {
 	s := memoryFeature.Scenario(t, "an incognito session reads memory but never writes it")
 	s.Given().
@@ -157,6 +185,19 @@ func TestMemoryReadOnlyInPlanMode(t *testing.T) {
 		Saw(story.Contains("memory is read-only in plan mode")).
 		Instructions(story.Contains("Run `make test` before saying a change is done.")).
 		ProjectMemoryFile("memory.md", story.Not(story.Contains("make release")))
+}
+
+func TestMemorySearchWorksInPlanMode(t *testing.T) {
+	s := memoryFeature.Scenario(t, "the assistant can search current notes while planning")
+	s.Given().
+		ProjectMemoryFile("memory.md", projectMemory).
+		Config(noReview).
+		Model(story.Calls("Memory", `{"action":"search","target":"project","text":"MAKE TEST"}`)).
+		Model(story.Replies("Plan to run make test."))
+	s.When().Ask("find the project note about which tests to run", "--memory", "--plan")
+	s.Then().
+		Succeeds().
+		Saw(story.Contains("- Run `make test` before saying a change is done."))
 }
 
 func TestMemoryToolRefusesSecrets(t *testing.T) {

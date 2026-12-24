@@ -14,9 +14,12 @@ import (
 
 // Search reads the selected file on each call.
 func (s *Store) Search(ctx context.Context, scope memory.Scope, target memory.Target, query string) ([]memory.Entry, error) {
-	query = strings.ToLower(strings.TrimSpace(query))
+	query = strings.ToLower(strings.Join(strings.Fields(query), " "))
 	if query == "" {
-		return nil, fmt.Errorf("%w: search needs a non-empty query in text", memory.ErrRejected)
+		return nil, fmt.Errorf("memory search needs a non-empty query in text")
+	}
+	if len(matchWords(query)) == 0 {
+		return nil, fmt.Errorf("memory search query must contain a letter or number")
 	}
 	var name string
 	switch target {
@@ -25,7 +28,7 @@ func (s *Store) Search(ctx context.Context, scope memory.Scope, target memory.Ta
 	case memory.TargetProject:
 		name = ProjectFile
 	default:
-		return nil, fmt.Errorf("%w: target must be %q or %q, not %q", memory.ErrRejected, memory.TargetUser, memory.TargetProject, target)
+		return nil, fmt.Errorf("memory search target must be %q or %q, got %q", memory.TargetUser, memory.TargetProject, target)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -41,7 +44,7 @@ func (s *Store) Search(ctx context.Context, scope memory.Scope, target memory.Ta
 	f := file{lines: splitLines(content)}
 	var matches []memory.Entry
 	for _, e := range f.entries() {
-		if strings.Contains(strings.ToLower(e.text(f.lines)), query) {
+		if strings.Contains(normalize(e.text(f.lines)), query) {
 			matches = append(matches, e.note(f.lines, target))
 		}
 	}
@@ -59,15 +62,30 @@ func matchWords(text string) []string {
 	})
 }
 
-// closest prefers a case-insensitive substring, then ranks by the total
-// length of distinct shared words of at least four characters.
+func hintWordWeight(word string) int {
+	switch word {
+	case "a", "an", "and", "are", "as", "at", "be", "been", "by", "can", "for", "from",
+		"had", "has", "have", "in", "is", "it", "of", "on", "or", "that", "the", "this",
+		"to", "was", "were", "will", "with":
+		return 0
+	default:
+		return utf8.RuneCountInString(word)
+	}
+}
+
+// closest prefers a normalized substring, then ranks by the total length
+// of distinct shared words after filtering common words. Overlap needs at
+// least two characters so a shared initial alone does not suggest a note.
 func (f *file) closest(entries []entry, match string) []entry {
 	query := normalize(match)
 	weights := map[string]int{}
 	for _, word := range matchWords(query) {
-		if n := utf8.RuneCountInString(word); n >= 4 {
+		if n := hintWordWeight(word); n > 0 {
 			weights[word] = n
 		}
+	}
+	if len(weights) == 0 {
+		return nil
 	}
 	type candidate struct {
 		entry
@@ -76,7 +94,7 @@ func (f *file) closest(entries []entry, match string) []entry {
 	var candidates []candidate
 	for _, e := range entries {
 		text := normalize(e.text(f.lines))
-		if query != "" && strings.Contains(text, query) {
+		if strings.Contains(text, query) {
 			candidates = append(candidates, candidate{e, len(query) + 1})
 			continue
 		}
@@ -88,7 +106,7 @@ func (f *file) closest(entries []entry, match string) []entry {
 				seen[word] = true
 			}
 		}
-		if score > 0 {
+		if score >= 2 {
 			candidates = append(candidates, candidate{e, score})
 		}
 	}
