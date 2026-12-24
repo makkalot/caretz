@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -21,9 +20,6 @@ func (s *Store) Search(ctx context.Context, scope memory.Scope, target memory.Ta
 	query = normalize(query)
 	if len(matchWords(query)) == 0 {
 		return nil, fmt.Errorf("memory search query must contain a letter or number")
-	}
-	if _, err := time.Parse(time.DateOnly, query); err == nil {
-		return nil, fmt.Errorf("memory search needs entry text beyond a date")
 	}
 	var name string
 	switch target {

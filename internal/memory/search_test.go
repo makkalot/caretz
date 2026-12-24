@@ -37,6 +37,7 @@ func TestToolSearchReadsCurrentMemory(t *testing.T) {
 	for _, args := range []string{
 		`{"action":"add","target":"project","section":"Gotchas","text":"CUDA needs a driver update."}`,
 		`{"action":"add","target":"project","section":"Facts","text":"Run make test."}`,
+		`{"action":"add","target":"project","section":"Decisions","text":"Use 2026-12-24 as the fixture date."}`,
 		`{"action":"add","target":"user","text":"Prefers CUDA examples."}`,
 		`{"action":"replace","target":"project","match":"needs a driver update","text":"CUDA now\nworks."}`,
 	} {
@@ -65,18 +66,18 @@ func TestToolSearchReadsCurrentMemory(t *testing.T) {
 	if err != nil || out != "No matching entries in project memory." {
 		t.Fatalf("search for replaced text = %q, %v", out, err)
 	}
-	out, err = call(`{"action":"search","target":"project","text":"2026"}`)
-	if err != nil || out != "No matching entries in project memory." {
-		t.Fatalf("search for stored date = %q, %v", out, err)
+	out, err = call(`{"action":"search","target":"project","text":"2026-12-24"}`)
+	if err != nil || out != "## Decisions\n- Use 2026-12-24 as the fixture date. (2026-12-24)" {
+		t.Fatalf("search for date in entry text only = %q, %v", out, err)
 	}
 	for _, tt := range []struct {
 		args, want string
 	}{
 		{`{"action":"search","target":"project","text":" "}`, "memory search needs a non-empty query in text"},
 		{`{"action":"search","target":"project","text":"-"}`, "letter or number"},
+		{`{"action":"search","target":"project","text":"()"}`, "letter or number"},
 		{`{"action":"search","target":"project","text":"(2026-12-24)"}`, "letter or number"},
 		{`{"action":"search","target":"project","text":"- (2026-12-24)"}`, "letter or number"},
-		{`{"action":"search","target":"project","text":"2026-12-24"}`, "entry text beyond a date"},
 		{`{"action":"search","target":"all","text":"cuda"}`, "memory search target"},
 		{`{"action":"list","target":"project"}`, "valid actions are add, replace, remove, search"},
 	} {
