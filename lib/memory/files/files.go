@@ -56,9 +56,10 @@ type Options struct {
 type Store struct{ opts Options }
 
 var (
-	_ memory.Store  = (*Store)(nil)
-	_ memory.Files  = (*Store)(nil)
-	_ memory.Limits = (*Store)(nil)
+	_ memory.Store    = (*Store)(nil)
+	_ memory.Files    = (*Store)(nil)
+	_ memory.Limits   = (*Store)(nil)
+	_ memory.Searcher = (*Store)(nil)
 )
 
 // Limits implements memory.Limits.
@@ -270,9 +271,20 @@ func (f *file) apply(op memory.Op, date string) error {
 }
 
 // entry is a bullet and its continuation lines, f.lines[start:end].
-type entry struct{ start, end int }
+type entry struct {
+	start, end int
+	section    string
+}
 
 func (e entry) text(lines []string) string { return strings.Join(lines[e.start:e.end], "\n") }
+
+func (e entry) note(lines []string, target memory.Target) memory.Entry {
+	note := memory.Entry{Text: e.text(lines)}
+	if target == memory.TargetProject {
+		note.Section = e.section
+	}
+	return note
+}
 
 func isBullet(line string) bool {
 	return strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ")
@@ -280,7 +292,13 @@ func isBullet(line string) bool {
 
 func (f *file) entries() []entry {
 	var out []entry
+	var section string
 	for i := 0; i < len(f.lines); i++ {
+		if heading, ok := strings.CutPrefix(f.lines[i], "## "); ok {
+			section = strings.TrimSpace(heading)
+		} else if strings.HasPrefix(f.lines[i], "# ") {
+			section = ""
+		}
 		if !isBullet(f.lines[i]) {
 			continue
 		}
@@ -288,7 +306,7 @@ func (f *file) entries() []entry {
 		for end < len(f.lines) && strings.TrimSpace(f.lines[end]) != "" && (f.lines[end][0] == ' ' || f.lines[end][0] == '\t') {
 			end++
 		}
-		out = append(out, entry{i, end})
+		out = append(out, entry{start: i, end: end, section: section})
 		i = end - 1
 	}
 	return out
@@ -300,7 +318,8 @@ func (f *file) find(op memory.Op) (entry, error) {
 		return entry{}, fmt.Errorf("%w: %s needs match: a piece of the entry's text", memory.ErrRejected, op.Action)
 	}
 	var found []entry
-	for _, e := range f.entries() {
+	entries := f.entries()
+	for _, e := range entries {
 		if strings.Contains(e.text(f.lines), match) {
 			found = append(found, e)
 		}
@@ -309,9 +328,9 @@ func (f *file) find(op memory.Op) (entry, error) {
 	case 1:
 		return found[0], nil
 	case 0:
-		return entry{}, fmt.Errorf("%w: no entry in %s memory contains %q", memory.ErrRejected, op.Target, match)
+		return entry{}, fmt.Errorf("%w: no entry in %s memory contains %q%s", memory.ErrRejected, op.Target, match, f.matchHints(op.Target, f.closest(entries, match)))
 	default:
-		return entry{}, fmt.Errorf("%w: %d entries in %s memory contain %q; quote more of the one you mean", memory.ErrRejected, len(found), op.Target, match)
+		return entry{}, fmt.Errorf("%w: %d entries in %s memory contain %q; quote more of the one you mean%s", memory.ErrRejected, len(found), op.Target, match, f.matchHints(op.Target, found))
 	}
 }
 

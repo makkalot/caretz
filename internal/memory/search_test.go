@@ -1,0 +1,122 @@
+package memory
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/makkalot/caretz/lib/llm"
+	libmemory "github.com/makkalot/caretz/lib/memory"
+	"github.com/makkalot/caretz/lib/memory/files"
+)
+
+func TestToolSearchReadsCurrentMemory(t *testing.T) {
+	ctx := context.Background()
+	store := files.New(files.Options{Root: t.TempDir(), PerProject: true})
+	session := &planSession{}
+	integration, err := NewIntegration(store, libmemory.Scope{Project: "p"}, IntegrationOptions{})(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := integration.Tools()[0]
+	properties := tool.Definition.Parameters["properties"].(map[string]any)
+	actions := properties["action"].(map[string]any)["enum"].([]string)
+	if want := []string{"add", "replace", "remove", "search"}; !slices.Equal(actions, want) {
+		t.Fatalf("actions = %v, want %v", actions, want)
+	}
+	call := func(args string) (string, error) {
+		return tool.Handler(ctx, llm.ToolCall{Name: ToolName, Arguments: args})
+	}
+	for _, args := range []string{
+		`{"action":"add","target":"project","section":"Gotchas","text":"CUDA needs a driver update."}`,
+		`{"action":"add","target":"project","section":"Facts","text":"Run make test."}`,
+		`{"action":"add","target":"user","text":"Prefers CUDA examples."}`,
+		`{"action":"replace","target":"project","match":"needs a driver update","text":"CUDA now works."}`,
+	} {
+		if _, err := call(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session.plan = true
+	out, err := call(`{"action":"search","target":"project","text":"cUdA"}`)
+	if err != nil || !strings.HasPrefix(out, "[Gotchas] - CUDA now works.") || strings.Contains(out, "\n") {
+		t.Fatalf("project search = %q, %v", out, err)
+	}
+	out, err = call(`{"action":"search","target":"user","text":"cuda"}`)
+	if err != nil || !strings.HasPrefix(out, "- Prefers CUDA examples.") || strings.Contains(out, "\n") {
+		t.Fatalf("user search = %q, %v", out, err)
+	}
+	out, err = call(`{"action":"search","target":"project","text":"driver update"}`)
+	if err != nil || out != "No matching entries in project memory." {
+		t.Fatalf("search for replaced text = %q, %v", out, err)
+	}
+	session.plan = false
+	for _, args := range []string{
+		`{"action":"search","target":"project","text":" "}`,
+		`{"action":"search","target":"all","text":"cuda"}`,
+		`{"action":"list","target":"project"}`,
+	} {
+		if _, err := call(args); !errors.Is(err, libmemory.ErrRejected) {
+			t.Fatalf("call %s = %v, want rejection", args, err)
+		}
+	}
+}
+
+func TestMatchRejectionsSuggestCurrentEntries(t *testing.T) {
+	store := files.New(files.Options{Root: t.TempDir()})
+	scope := libmemory.Scope{}
+	call := memoryTool(t, store, scope)
+	for _, args := range []string{
+		`{"action":"add","target":"project","section":"Facts","text":"CUDA is available."}`,
+		`{"action":"add","target":"project","section":"Gotchas","text":"CUDA driver needs a restart."}`,
+		`{"action":"add","target":"project","section":"Decisions","text":"CUDA is the default backend."}`,
+		`{"action":"add","target":"project","section":"In progress","text":"CUDA benchmarks are pending."}`,
+	} {
+		if _, err := call(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		args string
+		want []string
+	}{
+		{
+			`{"action":"replace","target":"project","match":"cuda driver needs updating","text":"New note."}`,
+			[]string{"no entry", "Closest current entries:\n[Gotchas] - CUDA driver needs a restart."},
+		},
+		{
+			`{"action":"remove","target":"project","match":"CUDA"}`,
+			[]string{"4 entries", "[Facts] - CUDA is available.", "[Gotchas] - CUDA driver needs a restart.", "[Decisions] - CUDA is the default backend."},
+		},
+		{
+			`{"action":"remove","target":"project","match":"unrelated"}`,
+			[]string{"no close entries found"},
+		},
+	} {
+		_, err := call(tt.args)
+		if !errors.Is(err, libmemory.ErrRejected) {
+			t.Fatalf("call %s = %v, want rejection", tt.args, err)
+		}
+		for _, want := range tt.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q lacks %q", err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "[In progress]") {
+			t.Errorf("error exceeds the hint cap: %v", err)
+		}
+	}
+
+	r := reviewer{store: store, scope: scope}
+	record := Reviewed{}
+	rejected, err := r.applyReply(context.Background(), `{"ops":[{"action":"remove","target":"project","match":"cuda driver needs updating"}]}`, &record)
+	if err != nil || len(rejected) != 1 || !strings.Contains(rejected[0], "[Gotchas] - CUDA driver needs a restart.") {
+		t.Fatalf("review rejections = %v, err = %v", rejected, err)
+	}
+	out, err := call(`{"action":"search","target":"project","text":"CUDA"}`)
+	if err != nil || strings.Count(out, "CUDA") != 4 {
+		t.Fatalf("search after rejected edits = %q, %v", out, err)
+	}
+}
