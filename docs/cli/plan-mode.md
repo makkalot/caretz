@@ -26,9 +26,10 @@ model, context usage, and prompt-cache hit rate:
   ⏸ plan · gpt-5.6 · ctx 42.0k/400.0k (10%) · cache 87% · (shift+tab to toggle)
 ```
 
-In plan mode, Edit, Write, SendFile, and Memory stay listed but their calls fail, and
-each Bash command runs in a one-off sandbox with the workspace mounted
-read-only. Your own `!` commands follow the same rule, so `cd` and `export`
+In plan mode, Edit, Write, and SendFile stay listed and reject calls.
+The Memory tool allows search and rejects changes. Each Bash command runs
+in a one-off sandbox with the workspace mounted read-only. Your own `!`
+commands follow the same rule, so `cd` and `export`
 don't carry over between them.
 
 ## What a Switch Affects
