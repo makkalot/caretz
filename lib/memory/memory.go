@@ -150,20 +150,17 @@ type Entry struct {
 	Text    string
 }
 
-func (e Entry) String() string {
-	if e.Section == "" {
-		return e.Text
-	}
-	return "## " + e.Section + "\n" + e.Text
-}
-
 // Format labels unsectioned project notes so they stay distinct from any
 // preceding heading when displayed alongside other entries.
 func (e Entry) Format(target Target) string {
-	if target == TargetProject && e.Section == "" {
-		e.Section = "(no section)"
+	section := e.Section
+	if section == "" {
+		if target != TargetProject {
+			return e.Text
+		}
+		section = "(no section)"
 	}
-	return e.String()
+	return "## " + section + "\n" + e.Text
 }
 
 // Searcher is implemented by stores that support case-insensitive substring
