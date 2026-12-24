@@ -152,6 +152,50 @@ Feature: Remembering earlier sessions
     Then caretz finishes successfully
     And the assistant cannot use the "Memory" tool
 
+  # Test: TestMemorySearchFindsAnEntrySavedInTheSameSession (e2e/memory_test.go)
+  Scenario: the assistant finds a note it just saved
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","section":"Facts","text":"The CI box has a GPU."}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"search","target":"project","text":"gpu"}
+      """
+    And the assistant replies "The CI box has a GPU."
+    When I ask caretz "remember that the CI box has a GPU, then find the note" with --memory
+    Then caretz finishes successfully
+    And what the assistant saw from the "Memory" tool contains "## Facts\n- The CI box has a GPU."
+
+  # Test: TestMemoryRejectedEditShowsTheClosestEntry (e2e/memory_test.go)
+  Scenario: a rejected edit shows the current note so the assistant can retry
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the project's memory file "memory.md" contains:
+      """
+      # Project memory
+
+      ## Facts
+
+      - The CI box has a GPU. (2026-12-03)
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"remove","target":"project","match":"CI has GPU"}
+      """
+    And the assistant replies "I found the note and can retry the removal."
+    When I ask caretz "forget the note about CI having a GPU" with --memory
+    Then caretz finishes successfully
+    And what the assistant saw from the "Memory" tool contains "no entry in project memory contains"
+    And what the assistant saw from the "Memory" tool contains "Closest current entries:\n## Facts\n- The CI box has a GPU."
+    And the project's memory file "memory.md" contains "- The CI box has a GPU."
+
   # Test: TestMemoryToolNotInIncognito (e2e/memory_test.go)
   Scenario: an incognito session reads memory but never writes it
     Given the project's memory file "memory.md" contains:
@@ -188,6 +232,27 @@ Feature: Remembering earlier sessions
     And what the assistant saw from the "Memory" tool contains "memory is read-only in plan mode"
     And the instructions the assistant received contains "Run `make test` before saying a change is done."
     And the project's memory file "memory.md" does not contain "make release"
+
+  # Test: TestMemorySearchWorksInPlanMode (e2e/memory_test.go)
+  Scenario: the assistant can search current notes while planning
+    Given the project's memory file "memory.md" contains:
+      """
+      # Project memory
+
+      - Run `make test` before saying a change is done. (2026-12-03)
+      """
+    And my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"search","target":"project","text":"MAKE TEST"}
+      """
+    And the assistant replies "Plan to run make test."
+    When I ask caretz "find the project note about which tests to run" with --memory --plan
+    Then caretz finishes successfully
+    And what the assistant saw from the "Memory" tool contains "- Run `make test` before saying a change is done."
 
   # Test: TestMemoryToolRefusesSecrets (e2e/memory_test.go)
   Scenario: caretz refuses to save a secret to memory

@@ -73,3 +73,8 @@ safe.
 - Implement `memory.Limits` if your store caps memory size. The background
   review then sees how full memory is and merges entries before an add is
   refused.
+- Implement `memory.Searcher` to enable the Memory tool's `search` action.
+  Search the current entries in the requested scope and target for a
+  case-insensitive substring. Return the matching entry text and its section
+  when it has one. Preserve the stored text so the model can copy a phrase
+  into `match` for an edit.
