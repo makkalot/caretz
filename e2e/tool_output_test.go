@@ -169,6 +169,20 @@ func TestSavedToolOutputSaysWhenItIsIncomplete(t *testing.T) {
 		ToolResult("huge", story.Contains("The saved file is incomplete (sandbox 1 MiB capture limit)."))
 }
 
+func TestSavedToolOutputQuotingTheNoticeIsComplete(t *testing.T) {
+	s := toolOutput.Scenario(t, "saved output that only quotes the cut-off notice is not called incomplete")
+	s.Describe("Source code or a log may mention the notice; only one at the start of a line counts.")
+	s.Given().
+		Model(story.RunsCommand(`awk 'BEGIN { print "const notice = \"[output truncated - exceeded 1MB limit]\""; for (i=0; i<5000; i++) print "ordinary output row" }'`).ID("quote")).
+		Model(story.Replies("The saved output is complete."))
+	s.When().Ask("Inspect the source listing.")
+	s.Then().Succeeds().
+		Request(2).
+		ToolResult("quote", story.Contains("Full output: ")).
+		ToolResult("quote", story.Contains("[output truncated - exceeded 1MB limit]")).
+		ToolResult("quote", story.Not(story.Contains("The saved file is incomplete")))
+}
+
 func TestWebFetchReadsSVGAsText(t *testing.T) {
 	s := toolOutput.Scenario(t, "WebFetch shows an SVG image as text")
 	s.Given().

@@ -266,13 +266,13 @@ func (s toolOutputStore) write(name, content string) (_ string, err error) {
 	}
 	defer func() { err = errors.Join(err, dir.Close()) }()
 	if err := dir.Chmod(0o700); err != nil {
-		return "", err
+		return "", fmt.Errorf("restrict tool output folder %s: %w", dir.Name(), err)
 	}
 	if err := writeOutputFile(dir, name, content); err != nil {
-		return "", err
+		return "", fmt.Errorf("write tool output %s: %w", filepath.Join(dir.Name(), name), err)
 	}
 	if err := pruneOutputFiles(dir, time.Time{}, name); err != nil {
-		return "", err
+		return "", fmt.Errorf("remove old tool output in %s: %w", dir.Name(), err)
 	}
 	return filepath.Join(dir.Name(), name), nil
 }

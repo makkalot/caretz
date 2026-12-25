@@ -97,6 +97,70 @@ func TestProjectSettingsNamesEveryProfileField(t *testing.T) {
 	}
 }
 
+// An empty block replaces the user's own when the configs merge, so it must be
+// listed like any other setting: otherwise it is neither asked about nor
+// hashed, and it applies without trust.
+func TestProjectSettingsNamesEveryEmptyBlock(t *testing.T) {
+	var walk func(path []int, name string, typ reflect.Type)
+	walk = func(path []int, name string, typ reflect.Type) {
+		for i := range typ.NumField() {
+			field := typ.Field(i)
+			key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if !field.IsExported() || key == "-" || key == "hooks" || key == "permissions" || key == "disableAllHooks" {
+				continue
+			}
+			fieldPath, fieldName := append(slices.Clone(path), i), name+"."+key
+			elem := field.Type
+			if elem.Kind() == reflect.Pointer {
+				elem = elem.Elem()
+			}
+			if elem.Kind() != reflect.Struct || elem == reflect.TypeFor[Duration]() {
+				continue
+			}
+			if field.Type.Kind() == reflect.Pointer {
+				var profile Profile
+				v := reflect.ValueOf(&profile).Elem()
+				for _, index := range fieldPath {
+					if v.Kind() == reflect.Pointer {
+						if v.IsNil() {
+							v.Set(reflect.New(v.Type().Elem()))
+						}
+						v = v.Elem()
+					}
+					v = v.Field(index)
+				}
+				v.Set(reflect.New(elem))
+				settings := projectSettings(Config{Profiles: map[string]Profile{"general": profile}})
+				if want := fieldName + ": {}"; !slices.Contains(settings, want) {
+					t.Errorf("%q is missing from %q", want, settings)
+				}
+			}
+			walk(fieldPath, fieldName, elem)
+		}
+	}
+	walk(nil, "profiles.general", reflect.TypeFor[Profile]())
+}
+
+func TestUntrustedEmptyBlockKeepsUsersSetting(t *testing.T) {
+	homePath, projectPath := writeLayers(t,
+		`{"profiles":{"general":{"memory":{"enabled":true,"review":{"enabled":false}}}}}`,
+		`{"profiles":{"general":{"memory":{"review":{}}}}}`)
+	cfg, err := Load(homePath, projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "profiles.general.memory.review: {}"; !slices.Contains(cfg.ProjectSettings, want) {
+		t.Errorf("ProjectSettings = %q, want %q", cfg.ProjectSettings, want)
+	}
+	untrusted, err := cfg.ApplyTrust(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review := untrusted.Runtime.Memory.Review; review == nil || review.Enabled == nil || *review.Enabled {
+		t.Fatal("an untrusted project's empty block turned the memory review back on")
+	}
+}
+
 // An untrusted project changes nothing, whether a setting loosens or narrows.
 func TestUntrustedProjectConfigDoesNotApply(t *testing.T) {
 	const home = `{"profiles":{"general":{"plan":true,"tools":["Read"],"sandbox":{"env":["GH_TOKEN=restricted"],"allowDocker":true}}}}`

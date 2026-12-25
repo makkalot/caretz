@@ -361,6 +361,32 @@ type sandboxRuntimeSettings struct {
 	Environment         []string
 }
 
+// sandboxConfig is the sandbox for these settings with sessions under
+// sessionsDir. Terminal and editor sessions both build theirs here, so a
+// setting can't reach one and not the other; each sets ReadOnly itself.
+func (s sandboxRuntimeSettings) sandboxConfig(sessionsDir string) sandbox.Config {
+	cfg := sandbox.Config{
+		UnrestrictedNetwork: s.UnrestrictedNetwork,
+		AllowLoopback:       s.AllowLoopback,
+		NetworkAllowlist:    s.NetworkAllowlist,
+		ReadableRoots:       s.ReadableRoots,
+		WritableRoots:       s.WritableRoots,
+		AllowDocker:         s.AllowDocker,
+		AllowSystemBus:      s.AllowSystemBus,
+		AllowGPU:            s.AllowGPU,
+		HiddenPaths:         s.HiddenPaths,
+		ReadOnlyPaths:       s.ReadOnlyPaths,
+		SessionPaths:        []string{sessionsDir},
+		Environment:         s.Environment,
+	}
+	if rgPath, err := exec.LookPath("rg"); err == nil {
+		if resolved, err := filepath.EvalSymlinks(rgPath); err == nil {
+			cfg.ExtraBinaries = append(cfg.ExtraBinaries, resolved)
+		}
+	}
+	return cfg
+}
+
 const disableSandboxEnv = "CARETZ_DISABLE_SANDBOX"
 
 type configRootFlagState struct {

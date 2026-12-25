@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -555,26 +554,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 	discoveredSkills = filterSkills(discoveredSkills, profile.Skills)
 
-	sandboxConfig := sandbox.Config{
-		UnrestrictedNetwork: sandboxSettings.UnrestrictedNetwork,
-		AllowLoopback:       sandboxSettings.AllowLoopback,
-		NetworkAllowlist:    sandboxSettings.NetworkAllowlist,
-		ReadableRoots:       sandboxSettings.ReadableRoots,
-		WritableRoots:       sandboxSettings.WritableRoots,
-		AllowDocker:         sandboxSettings.AllowDocker,
-		AllowSystemBus:      sandboxSettings.AllowSystemBus,
-		AllowGPU:            sandboxSettings.AllowGPU,
-		HiddenPaths:         sandboxSettings.HiddenPaths,
-		ReadOnlyPaths:       sandboxSettings.ReadOnlyPaths,
-		SessionPaths:        []string{filepath.Join(configRoot, "sessions")},
-		Environment:         sandboxSettings.Environment,
-	}
-	if rgPath, err := exec.LookPath("rg"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(rgPath); err == nil {
-			sandboxConfig.ExtraBinaries = append(sandboxConfig.ExtraBinaries, resolved)
-			logger.Debug("Found rg at: %s (resolved: %s)", rgPath, resolved)
-		}
-	}
+	sandboxConfig := sandboxSettings.sandboxConfig(filepath.Join(configRoot, "sessions"))
+	logger.Debug("Sandbox extra binaries: %v", sandboxConfig.ExtraBinaries)
 
 	customSystemPrompt := skills.GeneralSystemPrompt
 	switch fileConfig.Profile {

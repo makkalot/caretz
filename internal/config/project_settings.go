@@ -32,12 +32,11 @@ func (c Config) ApplyTrust(trusted bool) (Config, error) {
 // without the settings that need trust. resolve builds a config from the
 // user's own layers and the workspace config it is given.
 func (c Config) withholdProject(home, project Config, homePath, projectPath string, resolve func(Config) Config) Config {
+	// Always rebuild from the user's own layers: c has the project merged in,
+	// and a merge can change what no listed setting shows.
 	settings := projectSettings(project)
 	names := slices.Sorted(maps.Keys(project.Profiles))
 	policies := policySources(project, projectPath, false, names)
-	if len(settings) == 0 && len(policies) == 0 {
-		return c
-	}
 	own := resolve(Config{ActiveModel: project.ActiveModel})
 	own.ProjectSettings, own.ProjectPolicies = settings, policies
 	// The project's sources stay in for their deny and ask rules, also those of
@@ -70,14 +69,18 @@ func projectSettings(project Config) []string {
 	return settings
 }
 
-// describeSettings lists the fields set in v, one line each. An explicit false
-// or empty list is set; a missing one isn't.
+// describeSettings lists the fields set in v, one line each. An explicit false,
+// empty list or empty block is set; a missing one isn't. An empty block counts
+// because it replaces the user's own block when the configs merge.
 func describeSettings(name string, v reflect.Value) []string {
 	if v.IsZero() {
 		return nil
 	}
 	if v.Kind() == reflect.Pointer && v.Elem().Kind() == reflect.Struct {
-		v = v.Elem()
+		if settings := describeSettings(name, v.Elem()); len(settings) > 0 {
+			return settings
+		}
+		return []string{name + ": {}"}
 	}
 	if duration, ok := v.Interface().(Duration); ok {
 		return []string{name + ": " + duration.String()}

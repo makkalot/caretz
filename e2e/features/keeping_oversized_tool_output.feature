@@ -178,6 +178,20 @@ Feature: Keeping oversized tool output
     And the tool result for "huge" in request 2 contains "Full output: "
     And the tool result for "huge" in request 2 contains "The saved file is incomplete (sandbox 1 MiB capture limit)."
 
+  # Test: TestSavedToolOutputQuotingTheNoticeIsComplete (e2e/tool_output_test.go)
+  Scenario: saved output that only quotes the cut-off notice is not called incomplete
+    Source code or a log may mention the notice; only one at the start of a line counts.
+    Given the assistant runs:
+      """
+      awk 'BEGIN { print "const notice = \"[output truncated - exceeded 1MB limit]\""; for (i=0; i<5000; i++) print "ordinary output row" }'
+      """
+    And the assistant replies "The saved output is complete."
+    When I ask caretz "Inspect the source listing."
+    Then caretz finishes successfully
+    And the tool result for "quote" in request 2 contains "Full output: "
+    And the tool result for "quote" in request 2 contains "[output truncated - exceeded 1MB limit]"
+    And the tool result for "quote" in request 2 does not contain "The saved file is incomplete"
+
   # Test: TestWebFetchReadsSVGAsText (e2e/tool_output_test.go)
   Scenario: WebFetch shows an SVG image as text
     Given a website "files.test" serving "image/svg+xml" content:

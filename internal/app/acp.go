@@ -11,7 +11,6 @@ import (
 	"io"
 	"mime"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,7 +26,6 @@ import (
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/peers"
 	"github.com/makkalot/caretz/internal/safefile"
-	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/schedules"
 	"github.com/makkalot/caretz/internal/sessions"
 	"github.com/makkalot/caretz/internal/sessiontools"
@@ -1785,29 +1783,10 @@ func (s *acpServer) currentACPMode() string {
 
 func (s *acpServer) acpToolRegistryForMode(cwd, mode string, readableRoots ...string) *tools.Registry {
 	registry := s.rt.ToolRegistry.WithWorkspaceDir(cwd).WithReadableRoots(readableRoots...).WithPlanMode(mode == acpModePlan)
-	settings := s.rt.SandboxSettings
+	sandboxConfig := s.rt.SandboxSettings.sandboxConfig(s.rt.SessionsDir)
 	// Subagents share this sandbox, so it stays writable when only the
 	// session is read-only; the registry makes each of its commands so.
-	readOnly := mode == acpModePlan && !registry.PlanModeLocked()
-	sandboxConfig := sandbox.Config{
-		UnrestrictedNetwork: settings.UnrestrictedNetwork,
-		AllowLoopback:       settings.AllowLoopback,
-		NetworkAllowlist:    settings.NetworkAllowlist,
-		ReadOnly:            readOnly,
-		ReadableRoots:       settings.ReadableRoots,
-		WritableRoots:       settings.WritableRoots,
-		AllowDocker:         settings.AllowDocker,
-		AllowSystemBus:      settings.AllowSystemBus,
-		AllowGPU:            settings.AllowGPU,
-		HiddenPaths:         settings.HiddenPaths,
-		SessionPaths:        []string{s.rt.SessionsDir},
-		Environment:         settings.Environment,
-	}
-	if rgPath, err := exec.LookPath("rg"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(rgPath); err == nil {
-			sandboxConfig.ExtraBinaries = append(sandboxConfig.ExtraBinaries, resolved)
-		}
-	}
+	sandboxConfig.ReadOnly = mode == acpModePlan && !registry.PlanModeLocked()
 	return registry.WithSandboxConfig(sandboxConfig)
 }
 
