@@ -80,6 +80,31 @@ func TestPathReadsWritesAndLists(t *testing.T) {
 	}
 }
 
+func TestMkdirAll(t *testing.T) {
+	dir := tree(t, map[string]string{"file": "x"})
+	outside := tree(t, nil)
+	for range 2 { // an existing directory is fine
+		if err := at(t, dir, "a/b/c").MkdirAll(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(dir, "a/b/c")); err != nil || !info.IsDir() {
+		t.Fatalf("a/b/c = %v, error %v", info, err)
+	}
+	if err := at(t, dir, "file").MkdirAll(); err == nil {
+		t.Error("a file passed as a directory")
+	}
+	symlink(t, outside, filepath.Join(dir, "link"))
+	for _, rel := range []string{"link", "link/new"} {
+		if err := at(t, dir, rel).MkdirAll(); !errors.Is(err, ErrSymlink) {
+			t.Errorf("MkdirAll(%s) = %v, want ErrSymlink", rel, err)
+		}
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Errorf("created %v through a link, error %v", entries, err)
+	}
+}
+
 func TestUpdateUsesOneFile(t *testing.T) {
 	dir := tree(t, map[string]string{"file": "original text"})
 	path := at(t, dir, "file")

@@ -103,9 +103,10 @@ func isPeerBot(flags *baseFlagValues, name string) bool {
 
 // configuredMainPeer reads peers.main from the config the flags select. It
 // runs before the runtime is built, because the bot's profile shapes the
-// runtime; load errors are left for buildRuntimeFromFlags to report.
+// runtime; load errors are left for buildRuntimeFromFlags to report. So is the
+// trust question: a workspace config counts here once it is trusted.
 func configuredMainPeer(flags *baseFlagValues) string {
-	_, configRoot, err := flagRoots(flags)
+	cwd, configRoot, err := flagRoots(flags)
 	if err != nil {
 		return ""
 	}
@@ -119,7 +120,22 @@ func configuredMainPeer(flags *baseFlagValues) string {
 	}
 	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
 	cfg, err := config.LoadProfileWithTrust(homeConfigPath, filepath.Join(configRoot, "config.json"), selected, configRootSupplied)
-	if err != nil || cfg.Runtime.Peers == nil {
+	if err != nil {
+		return ""
+	}
+	agentsDirs, err := loadableAgentDirs(flags)
+	if err != nil {
+		return ""
+	}
+	settings, err := collectWorkspaceSettings(cfg, cwd, homeConfigPath, agentsDirs)
+	if err != nil {
+		return ""
+	}
+	trusted, err := trustStore(homeConfigPath).Trusted(cwd, settings.hash(cwd))
+	if err != nil {
+		return ""
+	}
+	if cfg, err = cfg.ApplyTrust(trusted || flags.trustsWorkspace()); err != nil || cfg.Runtime.Peers == nil {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Runtime.Peers.Main)

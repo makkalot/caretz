@@ -30,6 +30,20 @@ Feature: Working with files
     And what the assistant saw from reading "notes.txt" contains "1: 日本"
     And what the assistant saw from reading "notes.txt" does not contain "Binary file contents are not shown"
 
+  # Test: TestFilesSearchCutsLongLinesBetweenCharacters (e2e/files_test.go)
+  Scenario: searching a very long line of non-English text shows whole characters
+    Grep shows 500 characters of a line. Cutting this one after 500 bytes would split a character.
+    Given a large file "notes.txt" repeating "日本 " 800 times
+    And the assistant uses the "Grep" tool with:
+      """
+      {"pattern":"日本","path":"notes.txt"}
+      """
+    And the assistant replies "The notes repeat the word for Japan"
+    When I ask caretz "where do my notes mention Japan?"
+    Then caretz finishes successfully
+    And the tool result for "search" in request 2 contains "日本 ... [truncated]"
+    And the tool result for "search" in request 2 does not contain "�"
+
   # Test: TestFilesWrites (e2e/files_test.go)
   Scenario: caretz creates a new file
     Given the assistant writes "docs/notes.md":

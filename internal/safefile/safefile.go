@@ -131,6 +131,17 @@ func (p Path) WriteFile(data []byte, perm fs.FileMode) error {
 	return errors.Join(replaceContent(file, data), file.Close())
 }
 
+// MkdirAll creates the directory and its missing parents.
+func (p Path) MkdirAll() error {
+	// Opening "." inside the directory makes the directory itself a parent.
+	p.parts = append(slices.Clone(p.parts), ".")
+	dir, err := p.open(searchDirectory, 0, true)
+	if err != nil {
+		return err
+	}
+	return dir.Close()
+}
+
 // Update replaces an existing file's content with change's result, reading and
 // writing the same open file. An error from change leaves the file as it was.
 func (p Path) Update(change func([]byte) ([]byte, error)) error {

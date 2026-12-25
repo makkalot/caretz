@@ -165,13 +165,21 @@ func (b *synchronizedOutput) snapshot() (string, bool) {
 	if b.truncated {
 		// Avoid expanding a clipped rune into replacement bytes when the
 		// supervisor encodes an already full buffer as JSON.
-		for len(data) > 0 {
-			r, size := utf8.DecodeLastRune(data)
-			if r != utf8.RuneError || size != 1 {
-				break
-			}
-			data = data[:len(data)-1]
-		}
+		data = trimClippedRune(data)
 	}
 	return string(data), b.truncated
+}
+
+// trimClippedRune drops a rune cut off at the end of data. Other invalid bytes
+// stay, so clipped binary output isn't lost.
+func trimClippedRune(data []byte) []byte {
+	for start := len(data) - 1; start >= 0 && start > len(data)-utf8.UTFMax; start-- {
+		if utf8.RuneStart(data[start]) {
+			if !utf8.FullRune(data[start:]) {
+				return data[:start]
+			}
+			break
+		}
+	}
+	return data
 }

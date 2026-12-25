@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -34,7 +35,16 @@ type Config struct {
 	// profile, from every layer, in merge order. Unlike other profile
 	// lists they append: a later layer can't drop an earlier deny rule.
 	PolicySources []PolicySource `json:"-"`
-	credentials   Credentials
+	// ProjectSettings and ProjectPolicies are what the workspace config sets,
+	// in any profile, that needs the user's trust. This config leaves them out,
+	// apart from deny and ask rules, until ApplyTrust.
+	ProjectSettings []string       `json:"-"`
+	ProjectPolicies []PolicySource `json:"-"`
+	// withProject is the config to use once those are trusted, and
+	// withoutProjectErr is what is wrong with this one while they aren't.
+	withProject       *Config
+	withoutProjectErr error
+	credentials       Credentials
 }
 
 // ClaudeCompat turns on reading Claude Code settings files.
@@ -110,7 +120,7 @@ type MainSession struct {
 var mainSessionFields = []string{"plan", "tools", "disabledTools", "systemPrompt"}
 
 // Memory turns on the notes caretz keeps between sessions. It is off unless
-// enabled; a workspace .caretz/config.json may turn it off but not on.
+// enabled; a trusted workspace .caretz/config.json may turn it off but not on.
 type Memory struct {
 	Enabled *bool `json:"enabled"`
 	// Review has a background model read the conversation and save what the
@@ -432,6 +442,9 @@ func LoadProfile(homePath, projectPath, selected string) (Config, error) {
 	return LoadProfileWithTrust(homePath, projectPath, selected, false)
 }
 
+// LoadProfileWithTrust is LoadProfile for a project config that is the user's
+// own when trustedProject is set, as in a --config-root. Otherwise it comes
+// with the repository: the result leaves its settings out until ApplyTrust.
 func LoadProfileWithTrust(homePath, projectPath, selected string, trustedProject bool) (Config, error) {
 	var home, project Config
 	if homePath != "" {
@@ -480,53 +493,26 @@ func LoadProfileWithTrust(homePath, projectPath, selected string, trustedProject
 	} else {
 		warnings = append(warnings, project.Warnings...)
 	}
-	merged := merge(home, project)
-	merged.ModelRules, merged.Warnings = rules, warnings
-	merged.credentials = credentials
-	if strings.TrimSpace(selected) == "" {
-		selected = merged.Profile
-	}
-	if strings.TrimSpace(selected) == "" {
-		selected = "general"
-	}
-	merged.Profile = selected
-	merged.Runtime = builtinGeneralProfile()
-	if selected != "general" {
-		merged.Runtime = mergeProfile(merged.Runtime, builtinProfile(selected))
-	}
-	for _, layer := range []Config{home, project} {
-		merged.Runtime = mergeProfile(merged.Runtime, layer.Profiles["general"])
-		if selected != "general" {
-			merged.Runtime = mergeProfile(merged.Runtime, layer.Profiles[selected])
+	resolve := func(project Config) Config {
+		merged := merge(home, project)
+		merged.ModelRules, merged.Warnings = rules, warnings
+		merged.credentials = credentials
+		merged.Profile = cmp.Or(strings.TrimSpace(selected), strings.TrimSpace(merged.Profile), "general")
+		merged.Runtime = layeredProfile(merged.Profile, home, project)
+		names := profileNames(merged.Profile)
+		merged.PolicySources = append(policySources(home, homePath, true, names), policySources(project, projectPath, trustedProject, names)...)
+		merged.ClaudeCompat = home.ClaudeCompat
+		if trustedProject && project.ClaudeCompat != nil {
+			merged.ClaudeCompat = project.ClaudeCompat
 		}
+		return merged
 	}
-	merged.PolicySources = nil
-	for _, layer := range []struct {
-		cfg     Config
-		path    string
-		trusted bool
-	}{{home, homePath, true}, {project, projectPath, trustedProject}} {
-		names := []string{"general"}
-		if selected != "general" {
-			names = append(names, selected)
-		}
-		for _, name := range names {
-			profile, ok := layer.cfg.Profiles[name]
-			if !ok || (profile.Hooks == nil && profile.Permissions == nil && profile.DisableAllHooks == nil) {
-				continue
-			}
-			merged.PolicySources = append(merged.PolicySources, PolicySource{
-				Path: layer.path, Profile: name, Trusted: layer.trusted,
-				Hooks: profile.Hooks, Permissions: profile.Permissions, DisableAllHooks: profile.DisableAllHooks,
-			})
-		}
-	}
-	merged.ClaudeCompat = home.ClaudeCompat
-	if trustedProject && project.ClaudeCompat != nil {
-		merged.ClaudeCompat = project.ClaudeCompat
-	}
+	merged := resolve(project)
 	if err := validate(merged); err != nil {
 		return Config{}, err
+	}
+	if !trustedProject {
+		merged = merged.withholdProject(home, project, homePath, projectPath, resolve)
 	}
 	return merged, nil
 }
@@ -949,6 +935,12 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Config{}, false, fmt.Errorf("parse config %s: %w", path, err)
 	}
+	isUntrusted := len(untrusted) > 0 && untrusted[0]
+	if isUntrusted {
+		if err := checkSpelling(path, "", raw, "provider", "claudeCompat", "modelRules", "profiles"); err != nil {
+			return Config{}, false, err
+		}
+	}
 	if _, ok := raw["localImage"]; ok {
 		return Config{}, false, fmt.Errorf("parse config %s: config localImage moved to profiles.general.toolConfig.localImage", path)
 	}
@@ -970,6 +962,11 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 			return Config{}, false, fmt.Errorf("parse config %s profiles: %w", path, err)
 		}
 		for name, profile := range profiles {
+			if isUntrusted {
+				if err := checkSpelling(path, "profiles."+name+".", profile, "main"); err != nil {
+					return Config{}, false, err
+				}
+			}
 			if _, ok := profile["extends"]; ok {
 				return Config{}, false, fmt.Errorf("parse config %s: profiles.%s.extends is not supported; profiles inherit only general", path, name)
 			}
@@ -981,7 +978,7 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 			if mainRaw, ok := profile["main"]; ok {
 				// A main block can give the top-level session more access
 				// than its subagents, so a cloned repository may not set one.
-				if len(untrusted) > 0 && untrusted[0] {
+				if isUntrusted {
 					return Config{}, false, fmt.Errorf("config %s: profiles.%s.main is not allowed in workspace config; set it in ~/.config/caretz/config.json or a --config-root config", path, name)
 				}
 				if err := checkMainSessionFields(mainRaw); err != nil {
@@ -991,7 +988,7 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 		}
 	}
 	ignoredRules := false
-	if len(untrusted) > 0 && untrusted[0] {
+	if isUntrusted {
 		if _, present := raw["provider"]; present {
 			return Config{}, false, fmt.Errorf("config %s: provider is not allowed in workspace config; define providers in ~/.config/caretz/config.json or a --config-root config", path)
 		}
@@ -1011,9 +1008,10 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, false, fmt.Errorf("parse config %s: %w", path, err)
 	}
-	if len(untrusted) > 0 && untrusted[0] {
+	if isUntrusted {
 		for name, profile := range cfg.Profiles {
-			if _, present := profile.ToolConfig["localImage"]["endpoint"]; present {
+			// The tool decodes its settings without regard to case.
+			if slices.ContainsFunc(slices.Collect(maps.Keys(profile.ToolConfig["localImage"])), func(key string) bool { return strings.EqualFold(key, "endpoint") }) {
 				return Config{}, false, fmt.Errorf("config %s: profiles.%s.toolConfig.localImage.endpoint is not allowed in workspace config; set it in ~/.config/caretz/config.json or a --config-root config", path, name)
 			}
 			// Memory loads notes from the user's home into the prompt, so a
@@ -1076,6 +1074,8 @@ func merge(base, override Config) Config {
 	if override.Profile != "" {
 		base.Profile = override.Profile
 	}
+	// Copied, so merging doesn't change the layer it starts from.
+	base.Profiles, base.Provider = maps.Clone(base.Profiles), maps.Clone(base.Provider)
 	if base.Profiles == nil {
 		base.Profiles = map[string]Profile{}
 	}

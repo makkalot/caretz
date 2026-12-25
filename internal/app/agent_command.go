@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	caretz "github.com/makkalot/caretz"
@@ -655,8 +656,9 @@ func waitForBackgroundSubagents(ctx context.Context, session *agent.AgentSession
 // restoreSessionProfile applies the profile and sandbox flags saved with the
 // session. runtime.json usually lives in the workspace, where a cloned repo
 // can plant one, so the saved sandbox flags are applied only when confirm
-// approves them; a nil confirm means nobody can be asked. It returns the
-// sandbox flags it restored and the ones it skipped, as arguments.
+// approves them; a nil confirm means nobody can be asked. A profile brings its
+// own sandbox settings, so in an untrusted project it needs approval too. It
+// returns the flags it restored and the ones it skipped, as arguments.
 func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string, confirm func(saved []string) (bool, error)) (restored, skipped []string, err error) {
 	if flags == nil || strings.TrimSpace(sessionID) == "" || flags.Incognito {
 		return nil, nil, nil
@@ -666,33 +668,64 @@ func restoreSessionProfile(flags *baseFlagValues, adapterType, sessionID string,
 		return nil, nil, err
 	}
 	state, found, err := loadSessionRuntime(sessionRuntimePath(filepath.Join(configRoot, "sessions"), adapterType, sessionID))
-	if err != nil {
+	if err != nil || !found {
 		return nil, nil, err
 	}
-	if found {
-		// Preview on scratch flags, so nothing changes until the user agrees.
-		saved := applySessionSandboxGrants(&baseFlagValues{Changed: maps.Clone(flags.Changed)}, state.Sandbox)
-		approved := false
-		if len(saved) > 0 && confirm != nil {
-			if approved, err = confirm(saved); err != nil {
-				return nil, nil, err
-			}
+	restoresProfile := state.Profile != "" && !flags.Changed["profile"] && strings.TrimSpace(os.Getenv("CARETZ_PROFILE")) == ""
+	var asked []string
+	if restoresProfile {
+		trusted, err := savedProfileTrusted(flags, state.Profile)
+		if err != nil {
+			return nil, nil, err
 		}
-		if approved {
-			restored = applySessionSandboxGrants(flags, state.Sandbox)
-		} else {
-			skipped = saved
-		}
-		flags.resumeModel = state.ModelRef
-		if flags.resumeModel == "" {
-			flags.resumeModel = state.Model
+		if !trusted {
+			asked = []string{"--profile=" + state.Profile}
 		}
 	}
-	if found && state.Profile != "" && !flags.Changed["profile"] && strings.TrimSpace(os.Getenv("CARETZ_PROFILE")) == "" {
+	// Preview on scratch flags, so nothing changes until the user agrees.
+	saved := slices.Concat(asked, applySessionSandboxGrants(&baseFlagValues{Changed: maps.Clone(flags.Changed)}, state.Sandbox))
+	approved := false
+	if len(saved) > 0 && confirm != nil {
+		if approved, err = confirm(saved); err != nil {
+			return nil, nil, err
+		}
+	}
+	if approved {
+		restored = slices.Concat(asked, applySessionSandboxGrants(flags, state.Sandbox))
+	} else {
+		skipped = saved
+	}
+	flags.resumeModel = state.ModelRef
+	if flags.resumeModel == "" {
+		flags.resumeModel = state.Model
+	}
+	if restoresProfile && (approved || len(asked) == 0) {
 		flags.Profile = state.Profile
 		flags.Changed["profile"] = true
 	}
 	return restored, skipped, nil
+}
+
+// savedProfileTrusted reports whether the profile saved with a session applies
+// without asking: the user trusts the project or keeps sessions in a config
+// root of their own, or it is the profile they get anyway.
+func savedProfileTrusted(flags *baseFlagValues, profile string) (bool, error) {
+	if flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != "" {
+		return true, nil
+	}
+	homeConfigPath, err := config.HomeConfigPath()
+	if err != nil {
+		return false, err
+	}
+	if home, err := config.Load(homeConfigPath, ""); err == nil && home.Profile == profile {
+		return true, nil
+	}
+	cwd, _, err := flagRoots(flags)
+	if err != nil {
+		return false, err
+	}
+	trust, err := workspaceTrustByFlags(flags, cwd)
+	return trust.folder, err
 }
 
 // applyPeerProfile selects the bot definition's profile unless --profile was

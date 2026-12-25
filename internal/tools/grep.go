@@ -208,7 +208,13 @@ func ripgrepCommand(args GrepToolArguments, searchPath string, limit int) string
 }
 
 func grepFallbackCommand(args GrepToolArguments, searchPath string, limit int) string {
-	grepArgs := []string{"-R", "-n", "--exclude-dir=tool-output"}
+	grepArgs := []string{"-R", "-n"}
+	// Saved tool output would match again and again. grep can only leave out
+	// folders by name, so skip all of .caretz, as ripgrep does with hidden
+	// folders, unless the search is for that folder itself.
+	if filepath.Base(searchPath) != ".caretz" {
+		grepArgs = append(grepArgs, "--exclude-dir=.caretz")
+	}
 	if args.IgnoreCase {
 		grepArgs = append(grepArgs, "-i")
 	}

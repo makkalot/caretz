@@ -1,16 +1,18 @@
 ---
 title: "Trusting a project"
 weight: 28
-description: "Decide which projects may bring their own instructions, skills, agents, and hooks."
+description: "Decide which projects may bring their own instructions, skills, agents, hooks, and config."
 ---
 
 # Trusting a Project
 
-A repository you just cloned can't steer caretz. Its `AGENTS.md`, skills,
-agents, and hooks load only after you trust the project.
+A repository you just cloned can't steer caretz or open its sandbox. Its
+`AGENTS.md`, skills, agents, hooks, and `.caretz/config.json` count only after
+you trust the project.
 
-Start `caretz` in the project and it lists what the project brings and asks.
-Answer yes once and caretz remembers it. To skip the question, for example
+Start `caretz` in the project and it lists what the project brings, including
+every hook command and config setting, and asks. Answer yes once and caretz
+remembers it. To skip the question, for example
 before using `-p`, an editor, or a script, pass the flag once:
 
 ```sh
@@ -18,7 +20,7 @@ caretz --trust-workspace
 ```
 
 If you skip the question, or nobody can answer it, caretz still runs. It
-leaves those files out and names them in a warning. A
+leaves those files and settings out and names them in a warning. A
 [bot](../peers.md) defined by the project doesn't start until you trust it.
 
 ## What Trust Covers
@@ -27,10 +29,17 @@ leaves those files out and names them in a warning. A
 |---|---|
 | `AGENTS.md`, `.caretz/skills`, `.claude/skills`, `.agents/skills`, `.caretz/agents` | Never; later changes load too |
 | Any of those that is a link leading outside the project | When the link is new or its target changes |
-| [Hooks](hooks.md) and [`allow` rules](permissions.md) | Whenever they change |
+| [Hooks](hooks.md), [`allow` rules](permissions.md), and everything else in `.caretz/config.json`, such as [sandbox settings](../sandboxing/permanent-config.md) and the [profile](../profiles/_index.md) | When they change to a version you haven't trusted before |
 
-`deny` and `ask` rules always apply, because they only restrict caretz. Files
-in `~/.config/caretz` and in a `--config-root` are your own and need no trust.
+Until then your own config applies as if the project had none, so its stricter
+settings wait too. Two things don't need trust: `deny` and `ask` rules, which
+only restrict caretz, and `activeModel`, which caretz saves there when you
+switch models. Files in `~/.config/caretz` and in a `--config-root` are your
+own and need no trust.
+
+Trust a project only if you also trust its later commits: a changed agent or
+bot file loads without asking, including the `profile:` a [bot](../peers.md)
+picks and the sandbox access that comes with it.
 
 ## Linked Skills Folders
 

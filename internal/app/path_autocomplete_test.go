@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -38,6 +39,42 @@ func TestProjectFilesDoNotRunProgramsFromGitConfig(t *testing.T) {
 	if err != nil || !slices.Equal(files, []string{"main.go"}) {
 		t.Fatalf("files %q, error %v", files, err)
 	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("listing files ran the configured program (stat error %v)", err)
+	}
+}
+
+// A repository that claims to miss objects makes git fetch them, with a program
+// that its config names.
+func TestProjectFilesDoNotFetchMissingObjects(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, marker := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	writeTestFile(t, filepath.Join(root, "kept", "a.txt"), "a")
+	writeTestFile(t, filepath.Join(root, "sparse", "b.txt"), "b")
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-qm", "init")
+	git("sparse-checkout", "set", "--cone", "--sparse-index", "kept")
+	tree := git("rev-parse", "HEAD:sparse")
+	if err := os.Remove(filepath.Join(root, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	git("config", "core.repositoryformatversion", "1")
+	git("config", "extensions.partialClone", "origin")
+	git("config", "remote.origin.url", root)
+	git("config", "remote.origin.promisor", "true")
+	git("config", "remote.origin.uploadpack", "touch '"+marker+"'; false")
+
+	// Listing may fail or leave out the missing folder; it must not run anything.
+	_, _ = gitProjectFiles(root)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("listing files ran the configured program (stat error %v)", err)
 	}

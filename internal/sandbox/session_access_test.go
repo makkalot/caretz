@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestTrimClippedRune(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                 "",
+		"abc":              "abc",
+		"ab日":              "ab日",
+		"ab\xe6\x97":       "ab", // 日 without its last byte
+		"ab\xf0\x9f\x99":   "ab", // 🙂 without its last byte
+		"\xff\xfe\xfd\xfc": "\xff\xfe\xfd\xfc",
+		"\x80\x80\x80\x80": "\x80\x80\x80\x80",
+	} {
+		if got := string(trimClippedRune([]byte(in))); got != want {
+			t.Errorf("trimClippedRune(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestSessionAccessFollowsResolvedLocation(t *testing.T) {
 	workspace, external := t.TempDir(), t.TempDir()
 	local := filepath.Join(workspace, "state", "sessions")
