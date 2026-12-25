@@ -10,6 +10,12 @@ into a file the PR deletes is read on the base side automatically. For each refe
 output gets the whole unit around that line under "snippets", keyed "path:line" (or
 "path:line:old" for an explicit old-side reference).
 
+"framework" groups the changed files of the framework that runs and judges every change
+(scenarios, sandbox, hooks, review_rules, permissions, code_guards; see FRAMEWORK) and lists
+what the PR adds or drops there: scenarios per .feature file, test functions, sandbox parity
+tags, code-guard exceptions, Markdown rule sections, and .claude/settings.json permission and
+hook entries. Lines are head lines ("line") or base lines ("old_line") for removed entries.
+
 Run it with `python3 -I`, so nothing in the reviewed repo can be imported.
 """
 import argparse
@@ -212,6 +218,166 @@ def snippet(repo, mb, head, path, line, side="new", max_rows=400):
             "rows": [list(r) for r in window]}
 
 
+# The framework that runs and judges every change: the behaviour specs, the sandbox, hooks,
+# review rules, permissions and the code guards. First match wins, so e2e/hooks_test.go is a
+# scenario and internal/hooks/trust.go is a hook.
+FRAMEWORK = [
+    ("review_rules", r"^(REVIEW\.md$|\.claude/agents/[^/]*review|\.claude/skills/review[^/]*/)"),
+    ("scenarios", r"(\.feature$|^e2e/)"),
+    ("sandbox", r"^(internal/sandbox/|docs/sandboxing/)"),
+    ("hooks", r"(^internal/hooks/|^\.claude/hooks/|(^|/)hooks?[^/]*\.(go|md|sh)$)"),
+    ("permissions", r"((^|/)(permissions?|trust|approvals?)[^/]*$|^\.claude/settings\.json$)"),
+    ("code_guards", r"^(internal/codecheck/|\.golangci\.ya?ml$|\.doccheck/|\.github/workflows/|Makefile$"
+                    r"|\.claude/skills/verify/)"),
+]
+TEST_FUNC = re.compile(r"^func (Test\w+)\(")
+PARITY = re.compile(r"^\s*// parity:\s*(.+?)\s*$")
+EXCEPTION = re.compile(r'^\s*"([^"]+)":\s*"([^"]+)",?\s*$')
+SCENARIO = re.compile(r"^\s*(?:Scenario|Scenario Outline):\s*(.+?)\s*$")
+TEST_NOTE = re.compile(r"^\s*# Test:\s*(\w+)")
+
+
+def framework_area(path):
+    return next((name for name, rx in FRAMEWORK if re.search(rx, path)), "")
+
+
+def show(repo, ref, path):
+    """The file's text at ref, or "" when it does not exist there."""
+    try:
+        return git(repo, "show", f"{ref}:{path}")
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def diff_lines(repo, mb, head, path):
+    """Lines the PR adds as [(new_no, text)] and removes as [(old_no, text)]."""
+    rows = file_rows(repo, mb, head, path)
+    return ([(r[2], r[3]) for r in rows if r[0] == "+"],
+            [(r[1], r[3]) for r in rows if r[0] == "-"])
+
+
+def scenarios(text):
+    """{title: (line, test, body)} for each Scenario in a .feature file, and the Feature name."""
+    out, feature, test, cur = {}, "", "", None
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("Feature:"):
+            feature = line[len("Feature:"):].strip()
+        m = TEST_NOTE.match(line)
+        if m:
+            test, cur = m.group(1), None
+            continue
+        m = SCENARIO.match(line)
+        if m:
+            cur = m.group(1)
+            out[cur] = [n, test, []]
+            test = ""
+        elif cur is not None:
+            out[cur][2].append(line.rstrip())
+    return {k: (v[0], v[1], "\n".join(v[2]).strip()) for k, v in out.items()}, feature
+
+
+def md_sections(text):
+    """{heading: (line, body)} for each heading of a Markdown file."""
+    lines = text.splitlines()
+    heads = markdown_headings(lines)
+    out = {}
+    for j, s in enumerate(heads):
+        e = heads[j + 1] if j + 1 < len(heads) else len(lines)
+        out[lines[s].strip()] = (s + 1, "\n".join(lines[s + 1:e]).strip())
+    return out
+
+
+def keyed_diff(old, new):
+    """Added, removed and changed keys of two {key: (line, ..., body)} maps, with their lines."""
+    return {
+        "added": [{"title": k, "line": new[k][0], **({"test": new[k][1]} if len(new[k]) > 2 else {})}
+                  for k in new if k not in old],
+        "removed": [{"title": k, "old_line": old[k][0], **({"test": old[k][1]} if len(old[k]) > 2 else {})}
+                    for k in old if k not in new],
+        "changed": [{"title": k, "line": new[k][0]} for k in new if k in old and new[k][-1] != old[k][-1]],
+    }
+
+
+def settings_diff(old_text, new_text):
+    """What a Claude Code settings.json change adds or removes in permissions and hooks."""
+    def load(t):
+        try:
+            v = json.loads(t) if t.strip() else {}
+            return v if isinstance(v, dict) else {}
+        except ValueError:
+            return {}
+
+    def hooks(s):
+        out = set()
+        for event, groups in (s.get("hooks") or {}).items():
+            for g in groups or []:
+                for h in g.get("hooks") or []:
+                    out.add((event, g.get("matcher", ""), h.get("command", "")))
+        return out
+
+    old, new = load(old_text), load(new_text)
+    op, np_ = old.get("permissions") or {}, new.get("permissions") or {}
+    perms = {}
+    for key in sorted(set(op) | set(np_)):
+        a, b = op.get(key), np_.get(key)
+        if isinstance(a, list) or isinstance(b, list):
+            a, b = set(a or []), set(b or [])
+            if a != b:
+                perms[key] = {"added": sorted(b - a), "removed": sorted(a - b)}
+        elif a != b:
+            perms[key] = {"before": a, "after": b}
+    ho, hn = hooks(old), hooks(new)
+    as_dict = lambda t: {"event": t[0], "matcher": t[1], "command": t[2]}
+    return {"permissions": perms,
+            "hooks": {"added": [as_dict(t) for t in sorted(hn - ho)],
+                      "removed": [as_dict(t) for t in sorted(ho - hn)]}}
+
+
+def framework(repo, mb, head, files):
+    """Per framework area: its files, and the rules, scenarios and entries the PR adds or drops."""
+    areas = {name: {"files": [], "add": 0, "del": 0} for name, _ in FRAMEWORK}
+    for f in files:
+        area = framework_area(f["path"])
+        if not area:
+            continue
+        a = areas[area]
+        a["files"].append(f["path"]); a["add"] += f["add"]; a["del"] += f["del"]
+        path = f["path"]
+        added, removed = diff_lines(repo, mb, head, path)
+        if path.endswith(".feature"):
+            new, feature = scenarios(show(repo, head, path))
+            old, old_feature = scenarios(show(repo, mb, path))
+            a.setdefault("features", []).append({"path": path, "feature": feature or old_feature,
+                                                 **keyed_diff(old, new)})
+        if path.endswith("_test.go"):
+            for key, lines in (("tests_added", added), ("tests_removed", removed)):
+                side = "line" if key == "tests_added" else "old_line"
+                for n, text in lines:
+                    m = TEST_FUNC.match(text)
+                    if m:
+                        a.setdefault(key, []).append({"path": path, side: n, "name": m.group(1)})
+        if area == "sandbox":
+            for key, lines, side in (("parity_added", added, "line"), ("parity_removed", removed, "old_line")):
+                for n, text in lines:
+                    m = PARITY.match(text)
+                    if m:
+                        a.setdefault(key, []).append({"path": path, side: n, "tags": m.group(1).split()})
+        if area == "code_guards" and path.endswith(".go"):
+            for key, lines, side in (("exceptions_added", added, "line"),
+                                     ("exceptions_removed", removed, "old_line")):
+                for n, text in lines:
+                    m = EXCEPTION.match(text)
+                    if m:
+                        a.setdefault(key, []).append({"path": path, side: n, "name": m.group(1),
+                                                      "reason": m.group(2)})
+        if area in ("review_rules", "code_guards", "hooks", "permissions", "sandbox") and path.endswith(".md"):
+            a.setdefault("sections", []).append(
+                {"path": path, **keyed_diff(md_sections(show(repo, mb, path)), md_sections(show(repo, head, path)))})
+        if path == ".claude/settings.json":
+            a["settings"] = settings_diff(show(repo, mb, path), show(repo, head, path))
+    return areas
+
+
 def github_repo_url(repo, pr_url):
     """https://github.com/<owner>/<repo> from the PR URL, else from the origin remote, else ""."""
     if pr_url:
@@ -316,6 +482,7 @@ def main(argv=None):
         "files": sorted(files, key=lambda f: -(f["add"] + f["del"])),
         "commits": commits,
         "merges_skipped": merges,
+        "framework": framework(repo, mb, head_full, files),
         "snippets": snippets,
     }, indent=1))
     return 0
