@@ -113,6 +113,61 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(s["keep.go:4:old"]["kind"], "removed")
         self.assertEqual(s["dír/ünï.md:3"]["title"], "# Hi")
 
+    def test_framework(self):
+        r = self.repo
+        sh(r, "checkout", "-q", "main")
+        self.write("e2e/features/a.feature", "Feature: Asking\n\n  # Test: TestKeep (e2e/a_test.go)\n"
+                   "  Scenario: kept\n    Given x\n\n  # Test: TestGone (e2e/a_test.go)\n"
+                   "  Scenario: dropped\n    Given y\n")
+        self.write("REVIEW.md", "# Rules\n\n## Severity\nold\n\n## Gone\nz\n")
+        self.write(".claude/settings.json", json.dumps({"permissions": {"allow": ["Bash(ls)"]}}))
+        self.write("internal/codecheck/rule_test.go", 'package c\n\nvar ex = map[string]string{\n'
+                   '\t"a.F": "old reason",\n}\n')
+        sh(r, "add", "-A"); sh(r, "commit", "-qm", "framework base")
+        sh(r, "checkout", "-q", "feat"); sh(r, "merge", "-q", "--no-edit", "main")
+        self.write("e2e/features/a.feature", "Feature: Asking\n\n  # Test: TestKeep (e2e/a_test.go)\n"
+                   "  Scenario: kept\n    Given x changed\n\n  # Test: TestNew (e2e/a_test.go)\n"
+                   "  Scenario: added\n    Given z\n")
+        self.write("REVIEW.md", "# Rules\n\n## Severity\nnew\n\n## Added\nw\n")
+        self.write(".claude/settings.json", json.dumps({
+            "permissions": {"allow": ["Bash(ls)", "Bash(python3 *)"], "defaultMode": "auto"},
+            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "bash stop.sh"}]}]}}))
+        self.write("internal/codecheck/rule_test.go", 'package c\n\nvar ex = map[string]string{\n'
+                   '\t"b.G": "new reason",\n}\n\nfunc TestRule(t *testing.T) {}\n')
+        self.write("internal/sandbox/x_darwin_test.go", "package s\n\n// parity: policy.read-only\n"
+                   "func TestRO(t *testing.T) {}\n")
+        sh(r, "add", "-A"); sh(r, "commit", "-qm", "framework change")
+        code, out, _ = self.run_facts()
+        self.assertEqual(code, 0)
+        fw = json.loads(out)["framework"]
+        self.assertEqual(fw["hooks"]["files"], [])
+        feat = fw["scenarios"]["features"][0]
+        self.assertEqual(feat["feature"], "Asking")
+        self.assertEqual(feat["added"], [{"title": "added", "line": 8, "test": "TestNew"}])
+        self.assertEqual(feat["removed"], [{"title": "dropped", "old_line": 8, "test": "TestGone"}])
+        self.assertEqual(feat["changed"], [{"title": "kept", "line": 4}])
+        sec = fw["review_rules"]["sections"][0]
+        self.assertEqual(([s["title"] for s in sec["added"]], [s["title"] for s in sec["removed"]],
+                          [s["title"] for s in sec["changed"]]), (["## Added"], ["## Gone"], ["## Severity"]))
+        st = fw["permissions"]["settings"]
+        self.assertEqual(st["permissions"]["allow"], {"added": ["Bash(python3 *)"], "removed": []})
+        self.assertEqual(st["permissions"]["defaultMode"], {"before": None, "after": "auto"})
+        self.assertEqual(st["hooks"]["added"], [{"event": "Stop", "matcher": "", "command": "bash stop.sh"}])
+        g = fw["code_guards"]
+        self.assertEqual([(e["name"], e["reason"]) for e in g["exceptions_added"]], [("b.G", "new reason")])
+        self.assertEqual([e["name"] for e in g["exceptions_removed"]], ["a.F"])
+        self.assertEqual([t["name"] for t in g["tests_added"]], ["TestRule"])
+        self.assertEqual(fw["sandbox"]["parity_added"],
+                         [{"path": "internal/sandbox/x_darwin_test.go", "line": 3, "tags": ["policy.read-only"]}])
+
+    def test_framework_area(self):
+        for path, area in [("e2e/hooks_test.go", "scenarios"), ("internal/hooks/trust.go", "hooks"),
+                           ("internal/app/hooks.go", "hooks"), ("internal/tools/permissions.go", "permissions"),
+                           ("internal/app/trust.go", "permissions"), (".claude/hooks/guard-bash.sh", "hooks"),
+                           (".claude/skills/review-e2e/SKILL.md", "review_rules"), ("Makefile", "code_guards"),
+                           (".github/workflows/ci.yml", "code_guards"), ("internal/agent/loop.go", "")]:
+            self.assertEqual(pf.framework_area(path), area, path)
+
     def test_bad_refs_are_reported_together(self):
         code, out, err = self.run_facts([["keep.go", 99], ["nope.go", 1]])
         self.assertEqual((code, out), (2, ""))
