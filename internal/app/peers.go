@@ -131,7 +131,7 @@ func configuredMainPeer(flags *baseFlagValues) string {
 	if err != nil {
 		return ""
 	}
-	trusted, err := trustStore(homeConfigPath).Trusted(cwd, settings.hash(cwd))
+	trusted, err := storedSettingsTrust(settings, cwd, homeConfigPath)
 	if err != nil {
 		return ""
 	}

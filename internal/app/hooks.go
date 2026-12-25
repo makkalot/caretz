@@ -138,14 +138,19 @@ func collectWorkspaceSettings(fileConfig config.Config, cwd, homeConfigPath stri
 	return settings, nil
 }
 
+// storedSettingsTrust reports whether the user trusted the workspace settings
+// as they are now. It asks nothing and records nothing, so code that runs
+// before the trust question can use it.
+func storedSettingsTrust(settings workspaceSettings, cwd, homeConfigPath string) (bool, error) {
+	return trustStore(homeConfigPath).Trusted(cwd, settings.hash(cwd))
+}
+
 // decideSettingsTrust reports whether the workspace settings apply. trustFlag
 // trusts their current content and records it, so later runs trust it until it
 // changes. Without the flag, confirm asks the user instead; it is nil when
 // nobody can answer.
 func decideSettingsTrust(settings workspaceSettings, cwd, homeConfigPath string, trustFlag bool, confirm trustConfirm, stderr io.Writer) (bool, error) {
-	hash := settings.hash(cwd)
-	store := trustStore(homeConfigPath)
-	trusted, err := store.Trusted(cwd, hash)
+	trusted, err := storedSettingsTrust(settings, cwd, homeConfigPath)
 	if err != nil || trusted {
 		return trusted, err
 	}
@@ -162,7 +167,7 @@ func decideSettingsTrust(settings workspaceSettings, cwd, homeConfigPath string,
 	if !accepted {
 		return false, nil
 	}
-	if err := store.Trust(cwd, hash); err != nil {
+	if err := trustStore(homeConfigPath).Trust(cwd, settings.hash(cwd)); err != nil {
 		return false, err
 	}
 	if trustFlag {

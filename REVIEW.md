@@ -153,6 +153,24 @@ change.
   experimental and changing fast; unit tests in `internal/goal` and
   `internal/slashcmd` cover it. Raise it again when /goal stops being
   experimental. (makkalot, 2026-12-14, from R1-E2E-1)
+- **Saved profile in a trusted project's session**: resuming with `-s`
+  restores the profile saved in `.caretz/sessions/<adapter>/<id>/runtime.json`
+  without asking once the user trusts the project's files, even if they
+  skipped its settings question; a looser profile such as `ops` included.
+  Not a problem because a project the user trusts is most probably their
+  own, and a saved session's profile is the one they chose for it. Still a
+  finding if an untrusted project's session can restore a non-default
+  profile without asking, or if the saved sandbox flags apply without
+  their prompt. (makkalot, 2026-12-25, from R4-SEC-2)
+- **Instruction files linking to caretz's own files in a trusted home
+  folder**: when the trusted workspace contains caretz's config folder (for
+  example caretz runs in `~`), AGENTS.md or another instructions file may
+  be a link to `~/.config/caretz/config.json` or `credentials.json`, and
+  its contents load into the system prompt. Not a problem because trusting
+  the home folder is the user's own choice, and anything there is theirs
+  to share with the model. Still a finding if such a link loads from an
+  untrusted workspace, or if a link to a target outside the workspace is
+  followed. (makkalot, 2026-12-25, from R1-SEC-4)
 - **No e2e scenarios for the Git tool**: the built-in `Git` tool
   (`internal/tools/git.go`) has no e2e scenario. Not a problem because the
   tool may be removed once hooks land. Raise it again if the Git tool is
