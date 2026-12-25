@@ -31,6 +31,10 @@ workspace config:
 one run; other flags override them. [Runtime profiles](../profiles/_index.md)
 let you keep separate policies for coding, ops, and CI.
 
+Settings in a workspace `.caretz/config.json` come with the repository, so
+caretz asks before it applies them, and asks again when they change. See
+[trusting a project](../customization/trust.md).
+
 ## Turn the Sandbox Off
 
 For a trusted run or last-resort diagnosis:

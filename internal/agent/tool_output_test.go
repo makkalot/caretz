@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/internal/tools"
 	"github.com/makkalot/caretz/lib/eventing"
@@ -157,7 +158,31 @@ func TestToolOutputStorageCapsAndRetention(t *testing.T) {
 		if path == "" || !strings.Contains(preview, "saved file is incomplete ("+tc.notice) {
 			t.Errorf("%s preview missing its capture limit note", tc.tool)
 		}
+		quoted := "const notice = \"" + tc.marker + "\"\n" + strings.Repeat("o", tools.MaxToolOutputBytes)
+		if preview, _ := loop.previewToolOutput(llm.ToolCall{Name: tc.tool}, quoted); strings.Contains(preview, "saved file is incomplete") {
+			t.Errorf("%s output that quotes the capture limit notice is called incomplete", tc.tool)
+		}
 	}
+}
+
+func TestSavingNamesTheFolderItCouldNotOpen(t *testing.T) {
+	workspace := mustRealPath(t, t.TempDir())
+	if err := os.Symlink(t.TempDir(), filepath.Join(workspace, ".caretz")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := toolOutputStore{workspace: workspace, session: "session"}.save("Bash", "output")
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(workspace, ".caretz")) {
+		t.Fatalf("error %v doesn't name the linked folder", err)
+	}
+}
+
+func mustRealPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 // A sandboxed command can hold the storage lock through a read-only handle.
@@ -176,7 +201,10 @@ func TestSavingGivesUpOnAHeldLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: store}
+	logger := log.New()
+	logged := make(chan string, 1)
+	logger.SetSender(func(_, content string) { logged <- content })
+	loop := &AgentLoop{toolRegistry: &tools.Registry{}, toolOutput: store, logger: logger}
 	done := make(chan string, 1)
 	go func() {
 		preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, strings.Repeat("x", tools.MaxToolOutputBytes+1))
@@ -186,6 +214,14 @@ func TestSavingGivesUpOnAHeldLock(t *testing.T) {
 	case got := <-done:
 		if !strings.Contains(got, "Full output was not saved.") {
 			t.Fatalf("preview with a held lock: %.200q", got)
+		}
+		select {
+		case line := <-logged:
+			if !strings.Contains(line, errToolOutputLocked.Error()) {
+				t.Fatalf("log line %q doesn't say why saving failed", line)
+			}
+		default:
+			t.Fatal("the failed save wasn't logged")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("saving a tool result waited for a held lock")
@@ -286,7 +322,7 @@ func TestToolOutputRefusesSymlinks(t *testing.T) {
 				t.Fatal(err)
 			}
 			registry := &tools.Registry{WorkspaceDir: workspace}
-			loop := &AgentLoop{toolRegistry: registry, toolOutput: toolOutputStore{workspace: workspace, session: "session"}}
+			loop := &AgentLoop{toolRegistry: registry, toolOutput: toolOutputStore{workspace: workspace, session: "session"}, logger: log.New()}
 			preview, path := loop.previewToolOutput(llm.ToolCall{Name: "Bash"}, content)
 			if path != "" || !strings.Contains(preview, "Full output was not saved") {
 				t.Fatal("did not report refused storage")

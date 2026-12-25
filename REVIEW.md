@@ -135,10 +135,11 @@ change.
 - **Saved sandbox flags in a workspace session**: resuming with `-s`
   restores sandbox flags from `.caretz/sessions/<adapter>/<id>/runtime.json`,
   which lives in the workspace and could come from a cloned repo. caretz asks
-  before applying them in a terminal and skips them without one. Not a
-  problem for now because workspace trust is being designed on another
-  branch; raise this again once that branch merges. Still a finding if the
-  flags are applied without the prompt. (makkalot, 2026-12-14, from R1-SEC-1)
+  before applying them in a terminal and skips them without one, also in a
+  trusted project. Not a problem because a planted session can't loosen
+  anything unless the user agrees to the flags it lists. Still a finding if
+  the flags are applied without the prompt. (makkalot, 2026-12-14, from
+  R1-SEC-1; made final 2026-12-25, from R1-HUM-1)
 - **Writable Investigate delegate in /goal planning**: the planner's
   `Investigate` delegate (`internal/slashcmd/goal_investigate.go`) runs
   Bash, WebFetch and Git in the real, writable workspace before the plan is

@@ -3,6 +3,7 @@ package tools
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,10 +34,34 @@ func TestTruncateLine(t *testing.T) {
 	}
 }
 
-func TestGrepFallbackSkipsSavedOutputInRecursiveSearch(t *testing.T) {
-	command := grepFallbackCommand(GrepToolArguments{Pattern: "needle"}, "/workspace", DefaultGrepLimit)
-	if !strings.Contains(command, "'--exclude-dir=tool-output'") {
-		t.Fatalf("grep command includes saved output: %s", command)
+// Only caretz's own saved output is left out, not a project folder that happens
+// to be called tool-output.
+func TestGrepFallbackSkipsOnlyCaretzsSavedOutput(t *testing.T) {
+	workspace := t.TempDir()
+	for _, rel := range []string{"src/tool-output/a.txt", ".caretz/tool-output/cli/b.txt"} {
+		path := filepath.Join(workspace, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("needle\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func(path string) string {
+		t.Helper()
+		out, err := exec.Command("sh", "-c", grepFallbackCommand(GrepToolArguments{Pattern: "needle"}, path, DefaultGrepLimit)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("grep: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	if out := search(workspace); !strings.Contains(out, "a.txt") || strings.Contains(out, "b.txt") {
+		t.Fatalf("searching the project found:\n%s\nwant only a.txt", out)
+	}
+	for _, path := range []string{".caretz", ".caretz/tool-output"} {
+		if out := search(filepath.Join(workspace, path)); !strings.Contains(out, "b.txt") {
+			t.Fatalf("searching %s found:\n%s\nwant b.txt", path, out)
+		}
 	}
 }
 

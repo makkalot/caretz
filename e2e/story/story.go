@@ -386,6 +386,15 @@ func (g *Given) WebsiteOfType(host, contentType, body string) *Given {
 	return g
 }
 
+// LargeWebsite is WebsiteOfType with a body that repeats phrase count times.
+// The .feature file names the phrase instead of printing the content.
+func (g *Given) LargeWebsite(host, contentType, phrase string, count int) *Given {
+	g.s.t.Helper()
+	g.s.record(phaseGiven, fmt.Sprintf("a website %q serving %q content that repeats %q %d times", host, contentType, phrase, count), nil)
+	g.s.serve(host, contentType, strings.Repeat(phrase, count))
+	return g
+}
+
 // serve starts the web server for host. An empty contentType is detected from
 // body.
 func (s *Story) serve(host, contentType, body string) {

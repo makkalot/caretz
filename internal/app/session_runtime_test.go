@@ -263,6 +263,49 @@ func TestRestoreSessionProfileAsksBeforeRestoringSandboxFlags(t *testing.T) {
 	}
 }
 
+// A saved profile brings its own sandbox settings, so an untrusted project
+// can't hand one over in a planted session.
+func TestRestoreSessionProfileAsksInUntrustedProject(t *testing.T) {
+	yes := func([]string) (bool, error) { return true, nil }
+	tests := []struct {
+		name, saved, home string
+		trusted           bool
+		confirm           func([]string) (bool, error)
+		want              string // the profile the flags select
+		wantSkipped       []string
+	}{
+		{name: "nobody to ask", saved: "ops", wantSkipped: []string{"--profile=ops"}},
+		{name: "approved", saved: "ops", confirm: yes, want: "ops"},
+		{name: "trusted project", saved: "ops", trusted: true, want: "ops"},
+		{name: "the profile I use anyway", saved: "coding", home: `{"profile":"coding"}`, want: "coding"},
+		{name: "default profile", saved: "general", want: "general"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home, workspace := t.TempDir(), mustEvalSymlinks(t, t.TempDir())
+			t.Setenv("HOME", home)
+			t.Setenv("CARETZ_CONFIG_ROOT", "")
+			t.Setenv("CARETZ_PROFILE", "")
+			homeConfig := filepath.Join(home, ".config", "caretz", "config.json")
+			if tt.home != "" {
+				writeTestFile(t, homeConfig, tt.home)
+			}
+			if tt.trusted {
+				trustTestWorkspace(t, homeConfig, workspace)
+			}
+			writeTestFile(t, sessionRuntimePath(filepath.Join(workspace, ".caretz", "sessions"), "cli", "work"), `{"model":"m","profile":"`+tt.saved+`"}`)
+			flags := &baseFlagValues{Workspace: workspace, Changed: map[string]bool{}}
+			_, skipped, err := restoreSessionProfile(flags, "cli", "work", tt.confirm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flags.Profile != tt.want || flags.Changed["profile"] != (tt.want != "") || fmt.Sprint(skipped) != fmt.Sprint(tt.wantSkipped) {
+				t.Fatalf("profile %q (changed %v), skipped %v; want %q, skipped %v", flags.Profile, flags.Changed["profile"], skipped, tt.want, tt.wantSkipped)
+			}
+		})
+	}
+}
+
 func TestStartupResourcesListRestoredSandboxFlags(t *testing.T) {
 	var out byteWriter
 	previous := stderr

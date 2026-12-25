@@ -71,10 +71,14 @@ func ProjectRoot(workspace string) string {
 				return current
 			}
 			if info.Mode().IsRegular() {
-				if main := linkedWorktreeMain(marker); main != "" {
-					return main
+				gitDir := WorktreeGitDir(marker)
+				switch {
+				case gitDir == "":
+					return current
+				case filepath.Base(gitDir) == ".git":
+					return filepath.Dir(gitDir)
 				}
-				return current
+				return gitDir
 			}
 		}
 		parent := filepath.Dir(current)
@@ -85,12 +89,16 @@ func ProjectRoot(workspace string) string {
 	}
 }
 
-// linkedWorktreeMain returns the main checkout of the linked worktree whose
-// .git file is marker, or "" when marker isn't one. The repository itself must
-// hold the worktree's data and point back at marker, so a .git file that a
-// downloaded folder ships can't claim another project's memory or the trust
-// the user gave it.
-func linkedWorktreeMain(marker string) string {
+// WorktreeGitDir returns the git directory of the repository that the linked
+// worktree with the .git file marker belongs to, or "" when marker isn't one.
+// The repository itself must hold the worktree's data and point back at marker,
+// so a .git file that a downloaded folder ships can't claim another project's
+// memory, the trust the user gave it, or write access to it. Use this for
+// every decision that depends on such a file.
+func WorktreeGitDir(marker string) string {
+	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
 	data, err := os.ReadFile(marker)
 	if err != nil {
 		return ""
@@ -127,9 +135,6 @@ func linkedWorktreeMain(marker string) string {
 	// folder. Data anywhere else may come from the folder making the claim.
 	if filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
 		return ""
-	}
-	if filepath.Base(commonDir) == ".git" {
-		return filepath.Dir(commonDir)
 	}
 	return commonDir
 }

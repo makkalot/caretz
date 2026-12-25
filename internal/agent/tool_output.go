@@ -56,19 +56,24 @@ func (a *AgentLoop) previewToolOutput(call llm.ToolCall, content string) (string
 	path, saveNotice := "", "Full output was not saved."
 	if a.toolOutput.incognito {
 		saveNotice = "Full output was not saved in incognito mode."
-	} else if saved, err := a.toolOutput.save(call.Name, content); err == nil {
+	} else if saved, err := a.toolOutput.save(call.Name, content); err != nil {
+		a.logger.Warn("Failed to save the full output of tool %s: %v", call.Name, err)
+	} else {
 		path = saved
 		saveNotice = "Full output: " + path + "\nSearch it with Grep, or page through it with Read and offset/limit."
 		if len(content) > maxToolOutputFile {
 			saveNotice += "\nThe saved file is incomplete (10 MiB file limit)."
 		}
-		if strings.Contains(content, sandbox.OutputLimitNotice) {
+		// Producers put a notice at the start of a line. Text that quotes one,
+		// such as source code, rarely does.
+		hasNotice := func(notice string) bool { return strings.Contains(content, "\n"+notice) }
+		if hasNotice(sandbox.OutputLimitNotice) {
 			saveNotice += "\nThe saved file is incomplete (sandbox 1 MiB capture limit)."
 		}
-		if strings.Contains(content, tools.HTTPOutputLimitNotice) {
+		if hasNotice(tools.HTTPOutputLimitNotice) {
 			saveNotice += "\nThe saved file is incomplete (HTTP 1 MiB capture limit)."
 		}
-		if strings.Contains(content, tools.CommandInterruptedNotice) {
+		if hasNotice(tools.CommandInterruptedNotice) {
 			saveNotice += "\nThe command was interrupted and the saved output may be incomplete."
 		}
 	}
@@ -113,7 +118,11 @@ func formatToolPreview(content, saveNotice string, limit int) string {
 // directory. Keeping the handles open prevents a path swap from redirecting
 // creation or cleanup through a symlink.
 func openOutputDir(parent *os.File, name string, create bool) (*os.File, error) {
-	return safefile.OpenDirAt(parent, name, create, 0o700)
+	dir, err := safefile.OpenDirAt(parent, name, create, 0o700)
+	if err != nil {
+		return nil, fmt.Errorf("open tool output folder %s: %w", filepath.Join(parent.Name(), name), err)
+	}
+	return dir, nil
 }
 
 // lockOutputRoot never waits longer than wait. Sandboxed commands can read the
@@ -149,28 +158,32 @@ func (s toolOutputStore) openRoot(lockWait time.Duration) (root *os.File, err er
 		return nil, err
 	}
 	workspacePath := filepath.Join(parent, filepath.Base(absWorkspace))
-	fd, err := unix.Open(workspacePath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	// The sandbox protects this same folder from commands.
+	rel, err := filepath.Rel(workspacePath, sandbox.ToolOutputDir(workspacePath))
 	if err != nil {
 		return nil, err
 	}
-	workspace := os.NewFile(uintptr(fd), workspacePath)
-	caretz, err := openOutputDir(workspace, ".caretz", true)
+	fd, err := unix.Open(workspacePath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open workspace %s: %w", workspacePath, err)
+	}
+	root = os.NewFile(uintptr(fd), workspacePath)
 	defer func() {
-		if caretz != nil {
-			err = errors.Join(err, caretz.Close())
-		}
-		err = errors.Join(err, workspace.Close())
 		if err != nil && root != nil {
 			err = errors.Join(err, root.Close())
 			root = nil
 		}
 	}()
-	if err != nil {
-		return nil, err
-	}
-	root, err = openOutputDir(caretz, "tool-output", true)
-	if err != nil {
-		return nil, err
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		dir, err := openOutputDir(root, name, true)
+		if err != nil {
+			return root, err
+		}
+		if err := root.Close(); err != nil {
+			root = dir
+			return root, err
+		}
+		root = dir
 	}
 	if err := lockOutputRoot(root, lockWait); err != nil {
 		return root, err

@@ -630,6 +630,26 @@ func TestRuntimeReadableResourceRootsSkipsProjectAgentsLink(t *testing.T) {
 	}
 }
 
+// A command can replace a skills folder inside the project with a link, so only
+// a folder that already is outside gets its own grant.
+func TestRuntimeReadableResourceRootsSkipsSkillsInsideProject(t *testing.T) {
+	shared, project := t.TempDir(), t.TempDir()
+	inside := filepath.Join(project, ".claude", "skills")
+	if err := os.MkdirAll(inside, 0755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(project, ".claude", "linked")
+	if err := os.Symlink(shared, linked); err != nil {
+		t.Fatal(err)
+	}
+
+	got := runtimeReadableResourceRoots(project, []string{inside, linked}, nil)
+	want := []string{mustEvalSymlinks(t, shared)}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("runtimeReadableResourceRoots() = %#v, want %#v", got, want)
+	}
+}
+
 func TestSystemPromptWithWorkspaceReplacesWorkingDirectory(t *testing.T) {
 	base := "system\n\nWorking directory: /old\n\nPlan mode is active."
 	got := systemPromptWithWorkspace(base, "/new/workspace")
@@ -1013,6 +1033,7 @@ func TestCodingWorktreeGitRootGrantsSharedMetadata(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(gitDir, "gitdir"), filepath.Join(workspace, ".git")+"\n")
 	resolvedCommonDir, err := filepath.EvalSymlinks(commonDir)
 	if err != nil {
 		t.Fatal(err)
@@ -1025,6 +1046,17 @@ func TestCodingWorktreeGitRootGrantsSharedMetadata(t *testing.T) {
 		if got := codingWorktreeGitRoot(profile, workspace); got != "" {
 			t.Fatalf("%s profile Git root = %q, want none", profile, got)
 		}
+	}
+}
+
+// A downloaded folder can ship a .git file that names any directory.
+func TestCodingWorktreeGitRootIgnoresForgedMarker(t *testing.T) {
+	victim, workspace := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(workspace, ".git"), "gitdir: fake\n")
+	writeTestFile(t, filepath.Join(workspace, "fake", "commondir"), victim+"\n")
+	writeTestFile(t, filepath.Join(workspace, "fake", "gitdir"), filepath.Join(workspace, ".git")+"\n")
+	if got := codingWorktreeGitRoot("coding", workspace); got != "" {
+		t.Fatalf("a forged .git file made %s writable", got)
 	}
 }
 

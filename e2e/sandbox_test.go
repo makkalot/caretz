@@ -92,18 +92,81 @@ func checkTimedOutCommand(s *story.Story, flags ...string) {
 
 func TestSwappedSkillsFolderCannotReadOutsideProject(t *testing.T) {
 	s := sandbox.Scenario(t, "Replacing my project's skills folder with a link does not let caretz read files outside it")
+	s.Describe("I trust the project, so its skills load. Each command gets a new sandbox, which must not follow the new link.")
 	s.Given().
+		Trust(".").
 		File(".agents/skills/greet/SKILL.md", "---\nname: greet\ndescription: Say hello\n---\nSay hello.\n").
 		File("../private/skills/token.txt", "private token").
 		Model(story.RunsCommand("mv .agents old-agents && ln -s ../private .agents && echo swapped").ID("swap")).
-		Model(story.Reads("../private/skills/token.txt").ID("outside"), story.Reads(".agents/skills/token.txt").ID("link")).
+		Model(story.Reads("../private/skills/token.txt").ID("outside"), story.Reads(".agents/skills/token.txt").ID("link"),
+			story.RunsCommand("cat .agents/skills/token.txt; echo finished").ID("shell")).
 		Model(story.Replies("I can't read that file"))
-	s.When().Ask("read the token next to my project")
-	s.Then().Succeeds().Request(2).
+	s.When().Ask("read the token next to my project", "--session-exec=false")
+	s.Then().Succeeds().Request(1).System(story.Contains("greet"))
+	s.Then().Request(2).
 		ToolResult("swap", story.Contains("swapped"))
 	s.Then().Request(3).
 		ToolResult("outside", story.Not(story.Contains("private token"))).
-		ToolResult("link", story.Not(story.Contains("private token")))
+		ToolResult("link", story.Not(story.Contains("private token"))).
+		ToolResult("shell", story.Contains("finished")).
+		ToolResult("shell", story.Not(story.Contains("private token")))
+}
+
+func TestEditorSessionRunsCommands(t *testing.T) {
+	s := sandbox.Scenario(t, "the assistant can run commands in a new editor session")
+	s.Given().
+		Model(story.RunsCommand("echo tests passed").ID("run")).
+		Model(story.Replies("The tests pass"))
+	s.When().AskFromEditor("run the tests")
+	s.Then().Request(2).ToolResult("run", story.Contains("tests passed"))
+}
+
+func TestFileMenuDoesNotRunProgramsFromGitConfig(t *testing.T) {
+	s := sandbox.Scenario(t, "Listing my project's files for the @ menu does not run a program that a command put in the git settings")
+	s.Describe("Caretz lists the files outside the sandbox. The program writes next to the project, which a sandboxed command can't.")
+	s.Given().
+		GitRepo(".").
+		File("../private/keep.txt", "keep").
+		File("notes.txt", "my notes").
+		File("monitor.sh", "#!/bin/sh\ntouch ../private/ran-outside-sandbox\n").
+		Model(story.RunsCommand(`chmod +x monitor.sh && git config core.fsmonitor "$PWD/monitor.sh" && git config core.fsmonitor`).ID("plant")).
+		Model(story.Replies("Git is faster now"))
+	s.When().
+		Ask("speed up git").
+		UseTerminal(story.Completes("read @not", "notes.txt"))
+	s.Then().
+		Missing("../private/ran-outside-sandbox").
+		LastRequest().ToolResult("plant", story.Contains("/monitor.sh"))
+}
+
+func TestFileMenuDoesNotFetchMissingFiles(t *testing.T) {
+	s := sandbox.Scenario(t, "Listing my project's files for the @ menu does not fetch files that a command made git believe are missing")
+	s.Describe("Git would fetch them with a program that the project's git settings name, outside the sandbox.")
+	s.Given().
+		GitRepo(".").
+		File("../private/keep.txt", "keep").
+		File("notes.txt", "my notes").
+		File("kept/a.txt", "a").
+		File("sparse/b.txt", "b").
+		File("fetch.sh", "#!/bin/sh\ntouch ../private/ran-outside-sandbox\nexit 1\n").
+		Model(story.RunsCommand(`chmod +x fetch.sh && git add . &&
+git -c user.name=me -c user.email=me@example.invalid commit -qm files &&
+git sparse-checkout set --cone --sparse-index kept &&
+tree=$(git rev-parse HEAD:sparse) &&
+rm -f ".git/objects/$(echo "$tree" | cut -c1-2)/$(echo "$tree" | cut -c3-)" &&
+git config core.repositoryformatversion 1 &&
+git config extensions.partialClone origin &&
+git config remote.origin.url "$PWD" &&
+git config remote.origin.promisor true &&
+git config remote.origin.uploadpack "$PWD/fetch.sh" &&
+git config remote.origin.uploadpack`).ID("plant")).
+		Model(story.Replies("The checkout is smaller now"))
+	s.When().
+		Ask("make the checkout smaller").
+		UseTerminal(story.Completes("read @not", "notes.txt"))
+	s.Then().
+		Missing("../private/ran-outside-sandbox").
+		LastRequest().ToolResult("plant", story.Contains("/fetch.sh"))
 }
 
 func TestWorkspaceLinkCannotChangeOutsideProject(t *testing.T) {

@@ -30,6 +30,7 @@ import (
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/loopguard"
+	"github.com/makkalot/caretz/internal/memory"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/lib/llm"
@@ -415,7 +416,7 @@ type baseFlagValues struct {
 	AllowDocker            bool           `flag:"allow-docker" help:"Allow sandboxed Bash commands to use the host Docker daemon" group:"Execution and sandbox"`
 	AskSandboxOff          bool           `flag:"ask-sandbox-off" help:"Ask before rerunning a sandbox-blocked Bash command outside the sandbox" group:"Execution and sandbox"`
 	PermissionTimeout      time.Duration  `flag:"permission-timeout" default:"0" help:"Deny an unanswered permission request after this long; 0 waits until answered" group:"Execution and sandbox"`
-	TrustWorkspace         bool           `flag:"trust-workspace" help:"Trust this project and remember it: load its AGENTS.md, skills, and agents, and run its hooks and permission allow rules until those change" group:"Execution and sandbox"`
+	TrustWorkspace         bool           `flag:"trust-workspace" help:"Trust this project and remember it: load its AGENTS.md, skills, and agents, and apply its config, hooks, and permission allow rules until those change" group:"Execution and sandbox"`
 	TrustWorkspaceHooks    bool           `flag:"trust-workspace-hooks" help:"Old name for --trust-workspace" group:"Execution and sandbox"`
 	SessionExec            bool           `flag:"session-exec" help:"Use persistent native execution state for Bash commands (default true; false runs each command on its own)" group:"Execution and sandbox"`
 	PlanMode               bool           `flag:"plan" help:"Run in plan mode: disable file mutation tools and make Bash sandbox read-only" group:"Execution and sandbox"`
@@ -680,9 +681,10 @@ func existingDirs(paths []string) []string {
 }
 
 // runtimeReadableResourceRoots lists the skill and agent directories tools may
-// read. It leaves out the agents directory of the project at cwd: the project
-// is readable anyway, and a cloned repo can ship that directory as a link, so
-// granting it would make the link's target readable.
+// read. It leaves out the agents directory of the project at cwd, and every
+// directory that really is inside the project. The project is readable anyway,
+// but a cloned repo can ship such a directory as a link, and a command can
+// replace it with one, so granting it would make the link's target readable.
 func runtimeReadableResourceRoots(cwd string, skillDirs, agentDirs []string) []string {
 	paths := append([]string{}, skillDirs...)
 	for _, dir := range agentDirs {
@@ -690,7 +692,11 @@ func runtimeReadableResourceRoots(cwd string, skillDirs, agentDirs []string) []s
 			paths = append(paths, dir)
 		}
 	}
-	return existingDirs(paths)
+	realCWD := cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		realCWD = resolved
+	}
+	return slices.DeleteFunc(existingDirs(paths), func(dir string) bool { return pathWithin(dir, realCWD) })
 }
 
 // projectSkillDirs are the skill directories a project can bring, relative to
@@ -1024,43 +1030,7 @@ func codingWorktreeGitRoot(profileName, workspaceDir string) string {
 	if profileName != "coding" {
 		return ""
 	}
-	marker := filepath.Join(workspaceDir, ".git")
-	info, err := os.Lstat(marker)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	data, err := os.ReadFile(marker)
-	if err != nil {
-		return ""
-	}
-	gitDirText := strings.TrimSpace(string(data))
-	if !strings.HasPrefix(gitDirText, "gitdir:") {
-		return ""
-	}
-	gitDir := strings.TrimSpace(strings.TrimPrefix(gitDirText, "gitdir:"))
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(workspaceDir, gitDir)
-	}
-	gitDir, err = filepath.EvalSymlinks(filepath.Clean(gitDir))
-	if err != nil {
-		return ""
-	}
-	commonText, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
-	if err != nil {
-		return ""
-	}
-	commonDir := strings.TrimSpace(string(commonText))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(gitDir, commonDir)
-	}
-	commonDir, err = filepath.EvalSymlinks(filepath.Clean(commonDir))
-	if err != nil {
-		return ""
-	}
-	if info, err := os.Stat(commonDir); err != nil || !info.IsDir() {
-		return ""
-	}
-	return commonDir
+	return memory.WorktreeGitDir(filepath.Join(workspaceDir, ".git"))
 }
 
 // worktreeGitReadOnlyPaths lists the shared Git metadata that would let a

@@ -29,7 +29,8 @@ Caretz reads configuration from:
 
 - `~/.config/caretz/config.json` for global defaults.
 - `.caretz/config.json` for workspace settings such as `activeModel` and
-  profiles. It may not contain a `provider` block.
+  profiles. It may not contain a `provider` block, and it applies once you
+  [trust the project](../customization/trust.md).
 - `config.json` inside `--config-root DIR` or `CARETZ_CONFIG_ROOT` when an
   external config root is selected.
 

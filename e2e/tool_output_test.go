@@ -81,6 +81,26 @@ func resolveSavedReport(t *testing.T, s *story.Story, pattern string) {
 	}
 }
 
+func TestProjectSearchLeavesOutSavedToolOutput(t *testing.T) {
+	s := toolOutput.Scenario(t, "searching my project without ripgrep installed doesn't find the assistant's own saved output")
+	s.Describe("Commands find only the programs in the tools folder, so this also holds where ripgrep is installed.")
+	s.Given().
+		File("notes.txt", "the "+reportNeedle+" of my notes\n").
+		File("tools/awk", "#!/bin/sh\nexec /usr/bin/awk \"$@\"\n").
+		File("tools/grep", "#!/bin/sh\nexec /usr/bin/grep \"$@\"\n").
+		Model(story.RunsCommand("/bin/chmod +x tools/awk tools/grep; command -v rg || echo no ripgrep").ID("ripgrep")).
+		Model(story.RunsCommand(longReportCommand).ID("report")).
+		Model(story.Calls("Grep", `{"pattern":"`+reportNeedle+`"}`).ID("search")).
+		Model(story.Replies("Your notes mention the needle."))
+	s.When().Ask("Make the report, then find the needle in my project.", "--sandbox-env", "PATH=tools")
+	s.Then().Succeeds().
+		Request(2).ToolResult("ripgrep", story.Contains("no ripgrep"))
+	s.Then().Request(3).ToolResult("report", story.Contains("Full output: "))
+	s.Then().Request(4).
+		ToolResult("search", story.Contains("notes.txt")).
+		ToolResult("search", story.Not(story.Contains("tool-output")))
+}
+
 func TestSandboxCannotModifySavedToolOutput(t *testing.T) {
 	s := sandbox.Scenario(t, "caretz can read saved tool output but Bash cannot append to it or remove it")
 	s.Given().
@@ -159,6 +179,50 @@ func TestWebFetchReadsSVGAsText(t *testing.T) {
 	s.When().Ask("What does the diagram show?")
 	s.Then().Succeeds().Visited("files.test").
 		Request(2).ToolResult("fetch", story.Contains("<text>Deploy pipeline</text>"))
+}
+
+func TestWebFetchSaysWhenAPageIsIncomplete(t *testing.T) {
+	s := toolOutput.Scenario(t, "the assistant is told when WebFetch read only the start of a page")
+	s.Describe("WebFetch reads at most 1 MiB of a page.")
+	s.Given().
+		LargeWebsite("files.test", "text/plain; charset=utf-8", "ordinary output row\n", 60000).
+		Env("HTTP_PROXY", "http://files.test").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/log.txt"}`).ID("fetch")).
+		Model(story.Replies("I saw only the start of the log."))
+	s.When().Ask("What does the log say?")
+	s.Then().Succeeds().Visited("files.test").
+		Request(2).ToolResult("fetch", story.Contains("HTTP 1 MiB capture limit"))
+}
+
+func TestWebFetchRefusesAnOversizedDownload(t *testing.T) {
+	s := toolOutput.Scenario(t, "WebFetch refuses a file over the download limit instead of saving part of it")
+	s.Given().
+		LargeWebsite("files.test", "application/pdf", "%PDF-1.4 scanned page\n", 1300000).
+		Env("HTTP_PROXY", "http://files.test").
+		Model(story.Calls("WebFetch", `{"url":"http://93.184.216.34/scan.pdf"}`).ID("fetch")).
+		Model(story.Replies("The scan is too large to download."))
+	s.When().Ask("What does the scan say?")
+	s.Then().Succeeds().Visited("files.test").
+		Request(2).ToolResult("fetch", story.Contains("larger than the 25 MiB download limit"))
+	if saved, _ := filepath.Glob(filepath.Join(s.Env.Workspace, ".caretz/tool-output/*/*")); len(saved) != 0 {
+		t.Fatalf("part of the refused file was saved: %v", saved)
+	}
+}
+
+func TestCancelledCommandKeepsItsLongOutput(t *testing.T) {
+	s := toolOutput.Scenario(t, "after I cancel a command, the assistant can still read the long output it had printed")
+	s.Describe("$SAVED_REPORT is the path of the saved output.")
+	resolveSavedReport(t, s, savedReportPattern)
+	s.Given().
+		Model(story.RunsCommand(longReportCommand + "; touch printed; sleep 100").ID("report")).
+		Model(story.Calls("Read", `{"file_path":"$SAVED_REPORT","offset":2001,"limit":1}`).ID("page")).
+		Model(story.Replies("The middle of the report has the needle."))
+	s.When().CancelFromEditorAndAsk("Make the report.", "printed", "What was in the middle?")
+	s.Then().Request(2).
+		ToolResult("report", story.Contains("Full output: ")).
+		ToolResult("report", story.Contains("Command interrupted")).
+		ToolResult("report", story.Not(story.Contains(reportNeedle)))
+	s.Then().Request(3).ToolResult("page", story.Contains(reportNeedle))
 }
 
 func TestIncognitoLargeToolResultWritesNothing(t *testing.T) {

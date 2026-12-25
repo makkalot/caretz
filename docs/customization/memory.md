@@ -29,7 +29,7 @@ or for every session, in `~/.config/caretz/config.json`:
 ```
 
 `--no-memory` turns it off for one run. A workspace `.caretz/config.json` can
-turn memory off but not on, so a repository you clone can't switch it on.
+turn memory off once you [trust the project](trust.md), but never on.
 
 ## What Caretz Remembers
 

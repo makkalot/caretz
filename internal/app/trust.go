@@ -23,8 +23,8 @@ import (
 // steer the assistant, and a linked skills folder makes its target readable to
 // commands. They load only once the user trusts the folder. A sandboxed command
 // can plant a link in a trusted project, so each link that leads outside it is
-// trusted with its target. Hooks and allow rules are trusted by content on top
-// of that (see resolveHooks).
+// trusted with its target. The project's config, hooks and allow rules are
+// trusted by content on top of that (see decideSettingsTrust).
 
 const projectInstructions = "AGENTS.md"
 
@@ -231,12 +231,12 @@ type trustQuestion struct {
 // trustConfirm asks the user a trust question; false skips the items.
 type trustConfirm func(trustQuestion) (bool, error)
 
-func hooksTrustQuestion(cwd string, settings []string) trustQuestion {
+func settingsTrustQuestion(cwd string, settings []string) trustQuestion {
 	return trustQuestion{
-		title: "Trust this project's hooks and allow rules?",
-		intro: cwd + " has new or changed settings:",
+		title: "Trust this project's settings?",
+		intro: cwd + " has new or changed config, hooks or allow rules:",
 		items: settings,
-		note:  "Hooks run commands on their own. Caretz asks again when these settings change.",
+		note:  "Hooks run commands on their own, and sandbox settings and profiles can let commands reach more than the project. Caretz asks again when these change.",
 	}
 }
 

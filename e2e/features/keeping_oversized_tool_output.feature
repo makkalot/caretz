@@ -112,6 +112,43 @@ Feature: Keeping oversized tool output
     And the tool result for "child-search" in request 5 contains "needle only in the middle"
     And the tool result for "child-shell" in request 5 contains "needle only in the middle"
 
+  # Test: TestProjectSearchLeavesOutSavedToolOutput (e2e/tool_output_test.go)
+  Scenario: searching my project without ripgrep installed doesn't find the assistant's own saved output
+    Commands find only the programs in the tools folder, so this also holds where ripgrep is installed.
+    Given a file "notes.txt" containing:
+      """
+      the needle only in the middle of my notes
+      """
+    And a file "tools/awk" containing:
+      """
+      #!/bin/sh
+      exec /usr/bin/awk "$@"
+      """
+    And a file "tools/grep" containing:
+      """
+      #!/bin/sh
+      exec /usr/bin/grep "$@"
+      """
+    And the assistant runs:
+      """
+      /bin/chmod +x tools/awk tools/grep; command -v rg || echo no ripgrep
+      """
+    And the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'
+      """
+    And the assistant uses the "Grep" tool with:
+      """
+      {"pattern":"needle only in the middle"}
+      """
+    And the assistant replies "Your notes mention the needle."
+    When I ask caretz "Make the report, then find the needle in my project." with --sandbox-env PATH=tools
+    Then caretz finishes successfully
+    And the tool result for "ripgrep" in request 2 contains "no ripgrep"
+    And the tool result for "report" in request 3 contains "Full output: "
+    And the tool result for "search" in request 4 contains "notes.txt"
+    And the tool result for "search" in request 4 does not contain "tool-output"
+
   # Test: TestOldSavedToolOutputIsDeleted (e2e/tool_output_test.go)
   Scenario: saved output is deleted after seven days
     Given a file ".caretz/tool-output/earlier-session/Bash-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt" last changed 8 days ago containing:
@@ -157,6 +194,53 @@ Feature: Keeping oversized tool output
     Then caretz finishes successfully
     And the website "files.test" was visited
     And the tool result for "fetch" in request 2 contains "<text>Deploy pipeline</text>"
+
+  # Test: TestWebFetchSaysWhenAPageIsIncomplete (e2e/tool_output_test.go)
+  Scenario: the assistant is told when WebFetch read only the start of a page
+    WebFetch reads at most 1 MiB of a page.
+    Given a website "files.test" serving "text/plain; charset=utf-8" content that repeats "ordinary output row\n" 60000 times
+    And my shell has HTTP_PROXY set to "http://files.test"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/log.txt"}
+      """
+    And the assistant replies "I saw only the start of the log."
+    When I ask caretz "What does the log say?"
+    Then caretz finishes successfully
+    And the website "files.test" was visited
+    And the tool result for "fetch" in request 2 contains "HTTP 1 MiB capture limit"
+
+  # Test: TestWebFetchRefusesAnOversizedDownload (e2e/tool_output_test.go)
+  Scenario: WebFetch refuses a file over the download limit instead of saving part of it
+    Given a website "files.test" serving "application/pdf" content that repeats "%PDF-1.4 scanned page\n" 1300000 times
+    And my shell has HTTP_PROXY set to "http://files.test"
+    And the assistant uses the "WebFetch" tool with:
+      """
+      {"url":"http://93.184.216.34/scan.pdf"}
+      """
+    And the assistant replies "The scan is too large to download."
+    When I ask caretz "What does the scan say?"
+    Then caretz finishes successfully
+    And the website "files.test" was visited
+    And the tool result for "fetch" in request 2 contains "larger than the 25 MiB download limit"
+
+  # Test: TestCancelledCommandKeepsItsLongOutput (e2e/tool_output_test.go)
+  Scenario: after I cancel a command, the assistant can still read the long output it had printed
+    $SAVED_REPORT is the path of the saved output.
+    Given the assistant runs:
+      """
+      awk 'BEGIN { for (i=1; i<=4001; i++) if (i==2001) print "needle only in the middle"; else print "ordinary output row" }'; touch printed; sleep 100
+      """
+    And the assistant uses the "Read" tool with:
+      """
+      {"file_path":"$SAVED_REPORT","offset":2001,"limit":1}
+      """
+    And the assistant replies "The middle of the report has the needle."
+    When I ask caretz "Make the report." from my editor, cancel once "printed" exists, and then ask "What was in the middle?"
+    Then the tool result for "report" in request 2 contains "Full output: "
+    And the tool result for "report" in request 2 contains "Command interrupted"
+    And the tool result for "report" in request 2 does not contain "needle only in the middle"
+    And the tool result for "page" in request 3 contains "needle only in the middle"
 
   # Test: TestIncognitoLargeToolResultWritesNothing (e2e/tool_output_test.go)
   Scenario: incognito shows a preview without saving tool output

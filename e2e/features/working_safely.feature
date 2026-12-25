@@ -96,7 +96,9 @@ Feature: Working safely
 
   # Test: TestSwappedSkillsFolderCannotReadOutsideProject (e2e/sandbox_test.go)
   Scenario: Replacing my project's skills folder with a link does not let caretz read files outside it
-    Given a file ".agents/skills/greet/SKILL.md" containing:
+    I trust the project, so its skills load. Each command gets a new sandbox, which must not follow the new link.
+    Given I trust this project
+    And a file ".agents/skills/greet/SKILL.md" containing:
       """
       ---
       name: greet
@@ -114,12 +116,102 @@ Feature: Working safely
       """
     And the assistant reads "../private/skills/token.txt"
     And in the same reply the assistant reads ".agents/skills/token.txt"
+    And in the same reply the assistant runs:
+      """
+      cat .agents/skills/token.txt; echo finished
+      """
     And the assistant replies "I can't read that file"
-    When I ask caretz "read the token next to my project"
+    When I ask caretz "read the token next to my project" with --session-exec=false
     Then caretz finishes successfully
+    And the system prompt in request 1 contains "greet"
     And the tool result for "swap" in request 2 contains "swapped"
     And the tool result for "outside" in request 3 does not contain "private token"
     And the tool result for "link" in request 3 does not contain "private token"
+    And the tool result for "shell" in request 3 contains "finished"
+    And the tool result for "shell" in request 3 does not contain "private token"
+
+  # Test: TestEditorSessionRunsCommands (e2e/sandbox_test.go)
+  Scenario: the assistant can run commands in a new editor session
+    Given the assistant runs:
+      """
+      echo tests passed
+      """
+    And the assistant replies "The tests pass"
+    When I ask caretz "run the tests" from my editor
+    Then the tool result for "run" in request 2 contains "tests passed"
+
+  # Test: TestFileMenuDoesNotRunProgramsFromGitConfig (e2e/sandbox_test.go)
+  Scenario: Listing my project's files for the @ menu does not run a program that a command put in the git settings
+    Caretz lists the files outside the sandbox. The program writes next to the project, which a sandboxed command can't.
+    Given the folder "." is a git repository
+    And a file "../private/keep.txt" containing:
+      """
+      keep
+      """
+    And a file "notes.txt" containing:
+      """
+      my notes
+      """
+    And a file "monitor.sh" containing:
+      """
+      #!/bin/sh
+      touch ../private/ran-outside-sandbox
+      """
+    And the assistant runs:
+      """
+      chmod +x monitor.sh && git config core.fsmonitor "$PWD/monitor.sh" && git config core.fsmonitor
+      """
+    And the assistant replies "Git is faster now"
+    When I ask caretz "speed up git"
+    And I start caretz in my terminal, complete "read @not" to "notes.txt" with Tab
+    Then the file "../private/ran-outside-sandbox" does not exist
+    And the tool result for "plant" in the last request contains "/monitor.sh"
+
+  # Test: TestFileMenuDoesNotFetchMissingFiles (e2e/sandbox_test.go)
+  Scenario: Listing my project's files for the @ menu does not fetch files that a command made git believe are missing
+    Git would fetch them with a program that the project's git settings name, outside the sandbox.
+    Given the folder "." is a git repository
+    And a file "../private/keep.txt" containing:
+      """
+      keep
+      """
+    And a file "notes.txt" containing:
+      """
+      my notes
+      """
+    And a file "kept/a.txt" containing:
+      """
+      a
+      """
+    And a file "sparse/b.txt" containing:
+      """
+      b
+      """
+    And a file "fetch.sh" containing:
+      """
+      #!/bin/sh
+      touch ../private/ran-outside-sandbox
+      exit 1
+      """
+    And the assistant runs:
+      """
+      chmod +x fetch.sh && git add . &&
+      git -c user.name=me -c user.email=me@example.invalid commit -qm files &&
+      git sparse-checkout set --cone --sparse-index kept &&
+      tree=$(git rev-parse HEAD:sparse) &&
+      rm -f ".git/objects/$(echo "$tree" | cut -c1-2)/$(echo "$tree" | cut -c3-)" &&
+      git config core.repositoryformatversion 1 &&
+      git config extensions.partialClone origin &&
+      git config remote.origin.url "$PWD" &&
+      git config remote.origin.promisor true &&
+      git config remote.origin.uploadpack "$PWD/fetch.sh" &&
+      git config remote.origin.uploadpack
+      """
+    And the assistant replies "The checkout is smaller now"
+    When I ask caretz "make the checkout smaller"
+    And I start caretz in my terminal, complete "read @not" to "notes.txt" with Tab
+    Then the file "../private/ran-outside-sandbox" does not exist
+    And the tool result for "plant" in the last request contains "/fetch.sh"
 
   # Test: TestWorkspaceLinkCannotChangeOutsideProject (e2e/sandbox_test.go)
   Scenario: A link in my project does not let caretz change files outside it

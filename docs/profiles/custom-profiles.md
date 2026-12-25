@@ -6,8 +6,10 @@ description: "Define profiles, inheritance, and which setting wins."
 
 # Your Own Profiles
 
-Put profiles in `~/.config/caretz/config.json` or `.caretz/config.json`. Every
-profile inherits `general`, so you list only what changes:
+Put profiles in `~/.config/caretz/config.json`, or in `.caretz/config.json` to
+share them with a project; those apply once you
+[trust it](../customization/trust.md). Every profile inherits `general`, so
+you list only what changes:
 
 ```json
 {

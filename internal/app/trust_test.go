@@ -249,7 +249,7 @@ func TestResolveHooksAsksUntilTrusted(t *testing.T) {
 	}
 
 	writeHook("make test")
-	want := []string{agent + ": hooks"}
+	want := []string{agent + ": Stop hook runs make test"}
 	if asked := resolve(false); !slices.Equal(asked, want) {
 		t.Fatalf("asked about %v, want %v", asked, want)
 	}
@@ -260,15 +260,87 @@ func TestResolveHooksAsksUntilTrusted(t *testing.T) {
 		t.Fatalf("asked again about trusted hooks: %v", asked)
 	}
 	writeHook("make lint")
+	want = []string{agent + ": Stop hook runs make lint"}
 	if asked := resolve(false); !slices.Equal(asked, want) {
 		t.Fatalf("asked about %v after a change, want %v", asked, want)
+	}
+}
+
+// A workspace config is asked about like hooks are.
+func TestResolveHooksAsksAboutProjectConfig(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	homeConfigPath := filepath.Join(home, ".config", "caretz", "config.json")
+	projectPath := config.ProjectPath(cwd)
+	resolve := func(answer bool, project string) (applied bool, asked []string) {
+		t.Helper()
+		writeTestFile(t, projectPath, project)
+		cfg, err := config.Load(homeConfigPath, projectPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setup, err := resolveHooks(cfg, cwd, homeConfigPath, nil, "test", false, func(question trustQuestion) (bool, error) {
+			asked = question.items
+			return answer, nil
+		}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docker := setup.config.Operational().Sandbox.AllowDocker
+		return docker != nil && *docker, asked
+	}
+
+	const docker = `{"profiles":{"general":{"sandbox":{"allowDocker":true}}}}`
+	want := []string{projectPath + ": profiles.general.sandbox.allowDocker: true"}
+	if applied, asked := resolve(false, docker); applied || !slices.Equal(asked, want) {
+		t.Fatalf("after a no: applied=%v, asked %q, want %q", applied, asked, want)
+	}
+	if applied, _ := resolve(true, docker); !applied {
+		t.Fatal("a yes didn't apply the settings")
+	}
+	if applied, asked := resolve(false, docker); !applied || asked != nil {
+		t.Fatalf("trusted settings: applied=%v, asked again about %q", applied, asked)
+	}
+	// Caretz saves the model picked with /models in this file.
+	if applied, asked := resolve(false, `{"activeModel":"local/a","profiles":{"general":{"sandbox":{"allowDocker":true}}}}`); !applied || asked != nil {
+		t.Fatalf("a saved model: applied=%v, asked again about %q", applied, asked)
+	}
+	if applied, asked := resolve(false, `{"profiles":{"general":{"plan":false,"sandbox":{"allowDocker":true}}}}`); applied || len(asked) != 2 {
+		t.Fatalf("changed settings: applied=%v, asked %q", applied, asked)
+	}
+}
+
+// peers.main picks what runs before the trust question, so it reads the
+// recorded trust itself.
+func TestConfiguredMainPeerNeedsTrust(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CARETZ_CONFIG_ROOT", "")
+	t.Setenv("CARETZ_PROFILE", "")
+	homeConfigPath := filepath.Join(home, ".config", "caretz", "config.json")
+	projectPath := config.ProjectPath(cwd)
+	writeTestFile(t, projectPath, `{"profiles":{"general":{"peers":{"main":"reviewer"}}}}`)
+	flags := &baseFlagValues{Workspace: cwd, Changed: map[string]bool{}}
+	if got := configuredMainPeer(flags); got != "" {
+		t.Fatalf("an untrusted project picked the main bot %q", got)
+	}
+	realCWD := mustEvalSymlinks(t, cwd)
+	cfg, err := config.Load(homeConfigPath, config.ProjectPath(realCWD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveHooks(cfg, realCWD, homeConfigPath, nil, "test", true, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := configuredMainPeer(flags); got != "reviewer" {
+		t.Fatalf("a trusted project's main bot = %q, want reviewer", got)
 	}
 }
 
 func TestTerminalTrustConfirm(t *testing.T) {
 	for key, want := range map[string]bool{"y": true, "n": false, "\x1b": false, "\x03": false, "\r": false} {
 		var out strings.Builder
-		got, err := terminalTrustConfirm(strings.NewReader(key), &out)(hooksTrustQuestion("/project", []string{"settings.json: hooks", "a\x1b[2Jb.md: hooks"}))
+		got, err := terminalTrustConfirm(strings.NewReader(key), &out)(settingsTrustQuestion("/project", []string{"settings.json: hooks", "a\x1b[2Jb.md: hooks"}))
 		if err != nil {
 			t.Fatalf("key %q: %v", key, err)
 		}

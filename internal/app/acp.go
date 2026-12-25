@@ -1339,8 +1339,17 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if adapter == peerAdapter {
 		s.moveLegacyPeerAttachments(id)
 	}
-	readableRoots := runtimeReadableResourceRoots(cwd, skillDirs, agentsDirs)
-	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, adapter, id))
+	// The Linux sandbox can't start with a readable folder that doesn't exist,
+	// and a running shell wouldn't see one created for a later attachment.
+	attachmentsDir := acpAttachmentsDir(s.rt.SessionsDir, adapter, id)
+	attachments, err := safefile.At(s.rt.SessionsDir, filepath.Join(adapter, id, "attachments"))
+	if err == nil {
+		err = attachments.MkdirAll()
+	}
+	if err != nil {
+		s.rt.Logger.Warn("could not create the attachments directory: %v", err)
+	}
+	readableRoots := append(runtimeReadableResourceRoots(cwd, skillDirs, agentsDirs), attachmentsDir)
 	fileSender := &acpFileSender{server: s, sessionID: id}
 	registry := s.acpToolRegistryForMode(cwd, s.currentACPMode(), readableRoots...).WithFileSender(fileSender)
 	systemPrompt, err := s.systemPromptForWorkspace(cwd, skillDirs, registry)

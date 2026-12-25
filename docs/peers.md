@@ -109,7 +109,8 @@ session in a workspace that defines them. Outside Herdr and tmux,
 so you can start them in separate terminals.
 
 To give a coordinator its own tab and stack two implementers as rows in
-another, describe the tabs in `.caretz/config.json`:
+another, describe the tabs in `.caretz/config.json`, which applies once you
+[trust the project](customization/trust.md):
 
 ```json
 {

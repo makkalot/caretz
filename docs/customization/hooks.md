@@ -106,8 +106,9 @@ once with the flag:
 caretz --trust-workspace
 ```
 
-This trusts the hooks and `allow` rules as they are now. If they change,
-caretz asks again, or skips them with a warning when nobody can answer. The
+This trusts the project's hooks, `allow` rules, and config as they are now.
+If they change, caretz asks again, or skips them with a warning when nobody
+can answer. The
 assistant can't edit these settings files: they are read-only to its tools.
 
 Hooks from every file add up; a later file can't remove one.
