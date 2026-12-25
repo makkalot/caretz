@@ -81,6 +81,9 @@ them back on. The TUI then lists them under "Sandbox restored from session",
 and prompt mode prints a `restored sandbox flags from this session: ...` line
 on stderr. Without a terminal nobody can approve, so the saved flags stay off
 for that run and caretz prints them for you to type again; they stay saved.
+In a project you haven't [trusted](../customization/trust.md), a saved profile
+other than your default is asked about the same way. If you skip it, the
+session continues with your default profile and saves that instead.
 
 Normal event writes append to both logs.
 [Repair](recovery.md) is the deliberate exception.

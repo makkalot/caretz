@@ -33,9 +33,8 @@ project file blocks pushes and formats edited Go files in both tools:
 ```
 
 `deny` and `ask` rules from a project file apply right away. Its hooks and
-`allow` rules wait until you trust them with `caretz --trust-workspace-hooks`
-([hooks](hooks.md#where-hooks-come-from)). Claude Code trusts a folder once
-for everything; caretz trusts the hooks themselves and asks again when they
+`allow` rules wait until you [trust the project](trust.md). Claude Code trusts
+a folder once for everything; caretz asks again when hooks or `allow` rules
 change.
 
 The setting is off by default, so hooks written for Claude Code (a desktop

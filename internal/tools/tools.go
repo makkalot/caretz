@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/makkalot/caretz/internal/log"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/lib/llm"
 )
@@ -25,7 +26,7 @@ const (
 	DiffContextLines   = 4
 	DefaultGrepLimit   = 100
 	MaxGrepLineChars   = 500
-	MaxToolOutputBytes = 50 * 1024
+	MaxToolOutputBytes = 20 * 1024
 	DefaultFindLimit   = 1000
 	DefaultLsLimit     = 500
 )
@@ -183,10 +184,51 @@ type Tool struct {
 	Definition     llm.ToolDefinition
 	Handler        ToolHandler
 	ValidateConfig ToolConfigValidator
+	// OutputLimit sets the preview size before the full result goes to a file.
+	// Zero uses the default, positive values can lower it, and -1 lets the tool page its own output.
+	OutputLimit int
 	// Deferred keeps a session tool's definition out of every request: the
 	// model calls it through SessionTool once a <caretz-tools> notice in the
 	// conversation describes it.
 	Deferred bool
+}
+
+// ResultOutputLimit returns the model preview limit for a tool call.
+func (r *Registry) ResultOutputLimit(call llm.ToolCall) int {
+	var limit int
+	if r != nil {
+		tool := r.customTools[call.Name]
+		if session, ok := r.sessionTools[call.Name]; ok {
+			tool = session
+		} else if call.Name == SessionToolName {
+			var input sessionToolInput
+			if parseToolArgs(call, &input) == nil {
+				if deferred, ok := r.sessionTools[strings.TrimSpace(input.Name)]; ok && deferred.Deferred {
+					tool = deferred
+				}
+			}
+		}
+		if tool.Handler != nil {
+			limit = tool.OutputLimit
+		} else {
+			switch call.Name {
+			case "Read":
+				limit = -1
+			case "WebFetch":
+				var args WebFetchToolArguments
+				if parseToolArgs(call, &args) == nil && args.MaxBytes > 0 {
+					limit = args.MaxBytes
+				}
+			}
+		}
+	}
+	if limit == -1 {
+		return -1
+	}
+	if limit <= 0 {
+		return MaxToolOutputBytes
+	}
+	return min(limit, MaxToolOutputBytes)
 }
 
 func (r *Registry) WithWorkspaceDir(dir string) *Registry {
@@ -446,17 +488,11 @@ func (r *Registry) HandleToolCallContext(ctx context.Context, toolCall llm.ToolC
 		}
 		if tool, ok := r.sessionTools[toolCall.Name]; ok {
 			content, err := tool.Handler(ctx, toolCall)
-			if err != nil {
-				return llm.Message{}, err
-			}
-			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, nil
+			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, err
 		}
 		if tool, ok := r.customTools[toolCall.Name]; ok {
 			content, err := tool.Handler(ctx, toolCall)
-			if err != nil {
-				return llm.Message{}, err
-			}
-			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, nil
+			return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: toolCall.ID}, err
 		}
 	}
 	switch toolCall.Name {
@@ -588,45 +624,134 @@ func IsPathSafe(filePath string, cwd string) (bool, string) {
 }
 
 func IsPathSafeInRoots(filePath string, cwd string, extraRoots []string) (bool, string) {
+	_, reason := locateInRoots(filePath, cwd, extraRoots)
+	return reason == "", reason
+}
+
+// locateInRoots finds filePath in cwd or one of extraRoots, or says why it
+// can't be used. The links it looks for can still change afterwards, so tools
+// must open the returned location and not filePath.
+func locateInRoots(filePath string, cwd string, extraRoots []string) (safefile.Path, string) {
 	absPath, err := filepath.Abs(filePath)
 	if err != nil {
-		return false, "invalid path"
+		return safefile.Path{}, "invalid path"
 	}
 
 	roots := []string{cwd}
 	roots = append(roots, extraRoots...)
 
-	insideAllowedRoot := false
 	for _, root := range roots {
 		if root == "" {
 			continue
 		}
 		absRoot, err := filepath.Abs(root)
 		if err != nil {
-			return false, "invalid allowed directory"
+			return safefile.Path{}, "invalid allowed directory"
 		}
-		if absPath == absRoot || strings.HasPrefix(absPath, absRoot+string(filepath.Separator)) {
-			insideAllowedRoot = true
-			break
-		}
-	}
-	if !insideAllowedRoot {
-		return false, "path outside allowed directory"
-	}
-
-	parts := strings.Split(absPath, string(filepath.Separator))
-	for i := range parts {
-		if parts[i] == "" {
+		// The outer root already covers a nested one, and checks every link
+		// down to it. Commands can write there, so the nested root's
+		// ancestors aren't trusted.
+		if insideAnotherRoot(absRoot, roots) {
 			continue
 		}
-		componentPath := "/" + filepath.Join(parts[1:i+1]...)
-		info, err := os.Lstat(componentPath)
-		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return false, "symlink in path not allowed"
+		// Accept either spelling of a trusted root's ancestors. Keep the
+		// root itself and every component below it subject to the link check.
+		parent, err := sandbox.AccessPath(filepath.Dir(absRoot))
+		if err != nil {
+			continue
+		}
+		base := filepath.Base(absRoot)
+		rel, err := filepath.Rel(absRoot, absPath)
+		if err != nil || !filepath.IsLocal(rel) {
+			rel, err = filepath.Rel(filepath.Join(parent, base), absPath)
+		}
+		if err != nil || !filepath.IsLocal(rel) {
+			// Only check aliases using the spelling the tool will open.
+			// Cleaning an input containing ".." can change its meaning
+			// when the preceding component is a symlink.
+			if filePath != absPath {
+				continue
+			}
+			var ok bool
+			rel, ok = relativeThroughRootParentAlias(absPath, parent, base)
+			if !ok {
+				continue
+			}
+		}
+		componentPath := parent
+		for _, part := range strings.Split(filepath.Join(base, rel), string(filepath.Separator)) {
+			componentPath = filepath.Join(componentPath, part)
+			info, err := os.Lstat(componentPath)
+			if err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return safefile.Path{}, safefile.ErrSymlink.Error()
+			}
+		}
+		below := strings.TrimPrefix(filepath.Join(base, rel), string(filepath.Separator))
+		location, err := safefile.At(parent, below)
+		if err != nil {
+			return safefile.Path{}, "invalid path"
+		}
+		return location, ""
+	}
+	return safefile.Path{}, "path outside allowed directory"
+}
+
+// insideAnotherRoot reports whether root is strictly inside one of roots, in
+// either spelling of that root's ancestors.
+func insideAnotherRoot(root string, roots []string) bool {
+	for _, outer := range roots {
+		if outer == "" {
+			continue
+		}
+		outer, err := filepath.Abs(outer)
+		if err != nil {
+			continue
+		}
+		spellings := []string{outer}
+		parent, err := sandbox.AccessPath(filepath.Dir(outer))
+		if err == nil {
+			spellings = append(spellings, filepath.Join(parent, filepath.Base(outer)))
+		}
+		for _, spelling := range spellings {
+			if rel, err := filepath.Rel(spelling, root); err == nil && rel != "." && filepath.IsLocal(rel) {
+				return true
+			}
+		}
+		if err == nil {
+			if rel, ok := relativeThroughRootParentAlias(root, parent, filepath.Base(outer)); ok && rel != "" {
+				return true
+			}
 		}
 	}
+	return false
+}
 
-	return true, ""
+// relativeThroughRootParentAlias recognizes an absolute input such as
+// /var/.../workspace/file when the allowed root uses /private/var.
+// Resolve candidate prefixes only up to the parent of the allowed root.
+func relativeThroughRootParentAlias(path, parent, base string) (string, bool) {
+	separator := string(filepath.Separator)
+	parts := strings.Split(strings.TrimPrefix(path, separator), separator)
+	prefix := separator
+	root := filepath.Join(parent, base)
+	for i, part := range parts {
+		if prefix == parent && part == base {
+			return filepath.Join(parts[i+1:]...), true
+		}
+		prefix = filepath.Join(prefix, part)
+		info, err := os.Lstat(prefix)
+		if err != nil {
+			return "", false
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		prefix, err = filepath.EvalSymlinks(prefix)
+		if err != nil || prefix == root || strings.HasPrefix(prefix, root+separator) {
+			return "", false
+		}
+	}
+	return "", false
 }
 
 func (r *Registry) readableRoots() []string {
@@ -637,51 +762,43 @@ func (r *Registry) readableRoots() []string {
 	return append(read, write...)
 }
 
-func (r *Registry) isPathReadable(filePath string, cwd string) (bool, string) {
-	if r == nil {
-		return IsPathSafe(filePath, cwd)
+// readablePath returns where a tool may read filePath, or why it may not.
+// Tools open the location it returns, never filePath.
+func (r *Registry) readablePath(ctx context.Context, filePath, cwd string) (safefile.Path, string) {
+	if r.isHiddenPath(filePath) {
+		return safefile.Path{}, safefile.ErrProtected.Error()
 	}
-	return IsPathSafeInRoots(filePath, cwd, r.readableRoots())
+	roots := append(r.readableRoots(), grantedRoots(ctx, PermissionPathRead, filePath)...)
+	location, reason := locateInRoots(filePath, cwd, roots)
+	return location.Protect(r.hiddenPaths()...), reason
 }
 
-func (r *Registry) isPathWritable(filePath string, cwd string) (bool, string) {
-	if r == nil {
-		return IsPathSafe(filePath, cwd)
+// writablePath is readablePath for writing.
+func (r *Registry) writablePath(ctx context.Context, filePath, cwd string) (safefile.Path, string) {
+	if r.isHiddenPath(filePath) {
+		return safefile.Path{}, safefile.ErrProtected.Error()
 	}
 	if r.isReadOnlyPath(filePath) {
-		return false, "read-only path"
+		return safefile.Path{}, "read-only path"
 	}
 	_, write, _ := r.permissionTargets()
-	return IsPathSafeInRoots(filePath, cwd, write)
+	roots := append(write, grantedRoots(ctx, PermissionPathWrite, filePath)...)
+	location, reason := locateInRoots(filePath, cwd, roots)
+	return location.Protect(r.hiddenPaths()...).Protect(r.readOnlyPaths()...), reason
 }
 
+// isPathReadableContext is for tools that hand the path to a sandboxed command
+// instead of opening it.
 func (r *Registry) isPathReadableContext(ctx context.Context, filePath, cwd string) (bool, string) {
-	if r.isHiddenPath(filePath) {
-		return false, "protected path"
-	}
-	if permissionGranted(ctx, PermissionPathRead, filePath) || r.permissionGranted(PermissionPathRead, filePath) {
-		path := canonicalApprovalPath(filePath)
-		return IsPathSafeInRoots(path, cwd, []string{path})
-	}
-	return r.isPathReadable(filePath, cwd)
-}
-
-func (r *Registry) isPathWritableContext(ctx context.Context, filePath, cwd string) (bool, string) {
-	if r.isHiddenPath(filePath) {
-		return false, "protected path"
-	}
-	if r.isReadOnlyPath(filePath) {
-		return false, "read-only path"
-	}
-	if permissionGranted(ctx, PermissionPathWrite, filePath) || r.permissionGranted(PermissionPathWrite, filePath) {
-		path := canonicalApprovalPath(filePath)
-		return IsPathSafeInRoots(path, cwd, []string{path})
-	}
-	return r.isPathWritable(filePath, cwd)
+	_, reason := r.readablePath(ctx, filePath, cwd)
+	return reason == "", reason
 }
 
 // hiddenPaths are the paths no tool may read, for r's workspace.
 func (r *Registry) hiddenPaths() []string {
+	if r == nil {
+		return nil
+	}
 	if r.sandboxConfig != nil {
 		return r.sandboxConfig.ForWorkspace(r.WorkspaceDir).HiddenPaths
 	}
@@ -708,15 +825,19 @@ func (r *Registry) isHiddenPath(path string) bool {
 	return false
 }
 
-func (r *Registry) isReadOnlyPath(path string) bool {
+// readOnlyPaths are the paths no tool may write, for r's workspace.
+func (r *Registry) readOnlyPaths() []string {
 	if r == nil {
-		return false
+		return nil
 	}
-	readOnlyPaths := r.ReadOnlyPaths
 	if r.sandboxConfig != nil {
-		readOnlyPaths = r.sandboxConfig.ForWorkspace(r.WorkspaceDir).ReadOnlyPaths
+		return r.sandboxConfig.ForWorkspace(r.WorkspaceDir).ReadOnlyPaths
 	}
-	for _, root := range readOnlyPaths {
+	return r.ReadOnlyPaths
+}
+
+func (r *Registry) isReadOnlyPath(path string) bool {
+	for _, root := range r.readOnlyPaths() {
 		if sandbox.PathContains(root, path) {
 			return true
 		}
@@ -786,7 +907,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 	return []llm.ToolDefinition{
 		{
 			Name:        "Read",
-			Description: "Read file contents. Output is truncated to 200 lines or 20KB (whichever is hit first). Use offset/limit for large files. Truncation notices include the exact offset to use for continuation.",
+			Description: "Read file contents in pages of up to 200 lines by default, with a 20 KiB text budget. Follow the offset in the result to continue. Oversized lines show their start and a Bash command to read the rest.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -892,7 +1013,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 		},
 		{
 			Name:        "Bash",
-			Description: "Execute a shell command in a sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Output: last 30KB. Reads: current working directory, --read-root, and --writable-root. Writes: current working directory and --writable-root. Network: denied by default; --network-allow permits HTTP/HTTPS hosts, and tcp://HOST:PORT permits SOCKS5 TCP through $CARETZ_SOCKS_PROXY. Git-over-SSH is routed through the proxy automatically. Direct SSH is blocked, so run plain ssh as ssh -o \"ProxyCommand=$CARETZ_SSH_PROXY_COMMAND\"; if SSH reports Operation not permitted, retry that way so the user can approve the destination. --unrestricted-network allows direct network access.",
+			Description: "Execute a shell command in a sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Long results are saved to a file and shown as a preview. Reads: current working directory, --read-root, and --writable-root. Writes: current working directory and --writable-root. Network: denied by default; --network-allow permits HTTP/HTTPS hosts, and tcp://HOST:PORT permits SOCKS5 TCP through $CARETZ_SOCKS_PROXY. Git-over-SSH is routed through the proxy automatically. Direct SSH is blocked, so run plain ssh as ssh -o \"ProxyCommand=$CARETZ_SSH_PROXY_COMMAND\"; if SSH reports Operation not permitted, retry that way so the user can approve the destination. --unrestricted-network allows direct network access.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -910,7 +1031,7 @@ func ToolDefinitions() []llm.ToolDefinition {
 		},
 		{
 			Name:        "Grep",
-			Description: "Search file contents for a pattern using ripgrep when available, with grep fallback. Ripgrep respects .gitignore; grep fallback may not. Output is truncated to first 100 matches and 50KB. Each matched line is truncated to 500 chars.",
+			Description: "Search file contents using ripgrep when available, with grep fallback. Ripgrep respects .gitignore. Defaults to 100 matches per file and shows up to 500 characters per matched line.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -1107,7 +1228,7 @@ func (r *Registry) ToolDefinitions() []llm.ToolDefinition {
 			continue
 		}
 		if r != nil && r.SandboxDisabled && def.Name == "Bash" {
-			def.Description = "Execute a shell command without CARETZ's internal sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Output: last 30KB. Commands run in the current workspace with the process permissions available inside this environment."
+			def.Description = "Execute a shell command without CARETZ's internal sandbox. Default timeout: 120 seconds; set timeout_seconds to request longer commands, capped at 600 seconds. Long results are saved to a file and shown as a preview. Commands run in the current workspace with the process permissions available inside this environment."
 		}
 		if def.Name == "Bash" && (r == nil || !r.SandboxDisabled) {
 			def.Description += sandboxTemporaryDirectoryGuidance(runtime.GOOS, r != nil && r.SessionExec)

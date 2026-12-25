@@ -39,7 +39,8 @@ You are the project's reviewer. Keep a running list of risks you have already
 raised, and do not repeat them. Answer with findings in severity order.
 ```
 
-Put it in `.caretz/agents/reviewer.md`. The filename is the bot's name, so it
+Put it in `.caretz/agents/reviewer.md`, and
+[trust the project](customization/trust.md) so its bots can start. The filename is the bot's name, so it
 must start with a letter or digit and use only letters, digits, `.`, `_`, and
 `-`; caretz skips a bot file named any other way. Bots accept the same `model`, `reasoning`, and `permission` fields as subagents, plus
 four bot-only fields:
@@ -108,7 +109,8 @@ session in a workspace that defines them. Outside Herdr and tmux,
 so you can start them in separate terminals.
 
 To give a coordinator its own tab and stack two implementers as rows in
-another, describe the tabs in `.caretz/config.json`:
+another, describe the tabs in `.caretz/config.json`, which applies once you
+[trust the project](customization/trust.md):
 
 ```json
 {

@@ -42,6 +42,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/makkalot/caretz/e2e/fakellm"
 	"github.com/makkalot/caretz/e2e/harness"
@@ -321,6 +322,20 @@ func (g *Given) LargeFile(rel, phrase string, count int) *Given {
 	return g
 }
 
+// OldFile creates a file relative to the project that was last changed days
+// ago, for stories about caretz cleaning up after itself.
+func (g *Given) OldFile(rel, content string, days int) *Given {
+	g.s.t.Helper()
+	g.s.record(phaseGiven, fmt.Sprintf("a file %q last changed %d days ago containing:", rel, days), &content)
+	path := filepath.Join(g.s.Env.Workspace, rel)
+	writeFile(g.s.t, path, content)
+	changed := time.Now().AddDate(0, 0, -days)
+	if err := os.Chtimes(path, changed, changed); err != nil {
+		g.s.t.Fatal(err)
+	}
+	return g
+}
+
 // Folder creates an empty folder relative to the project.
 func (g *Given) Folder(rel string) *Given {
 	g.s.t.Helper()
@@ -358,9 +373,38 @@ func (g *Given) Config(json string) *Given {
 func (g *Given) Website(host, body string) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, fmt.Sprintf("a website %q serving:", host), &body)
+	g.s.serve(host, "", body)
+	return g
+}
+
+// WebsiteOfType is Website with an explicit content type, for formats Go does
+// not recognize from the body, such as "image/svg+xml".
+func (g *Given) WebsiteOfType(host, contentType, body string) *Given {
+	g.s.t.Helper()
+	g.s.record(phaseGiven, fmt.Sprintf("a website %q serving %q content:", host, contentType), &body)
+	g.s.serve(host, contentType, body)
+	return g
+}
+
+// LargeWebsite is WebsiteOfType with a body that repeats phrase count times.
+// The .feature file names the phrase instead of printing the content.
+func (g *Given) LargeWebsite(host, contentType, phrase string, count int) *Given {
+	g.s.t.Helper()
+	g.s.record(phaseGiven, fmt.Sprintf("a website %q serving %q content that repeats %q %d times", host, contentType, phrase, count), nil)
+	g.s.serve(host, contentType, strings.Repeat(phrase, count))
+	return g
+}
+
+// serve starts the web server for host. An empty contentType is detected from
+// body.
+func (s *Story) serve(host, contentType, body string) {
+	s.t.Helper()
 	site := &website{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		site.visits.Add(1)
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
 		_, _ = io.WriteString(w, body)
 	}))
 	// The Linux sandbox sends localhost and 127.0.0.1 straight to its private
@@ -371,13 +415,12 @@ func (g *Given) Website(host, body string) *Given {
 		srv.Listener = ln
 	}
 	srv.Start()
-	g.s.t.Cleanup(srv.Close)
+	s.t.Cleanup(srv.Close)
 	site.addr = srv.Listener.Addr().String()
-	if g.s.sites == nil {
-		g.s.sites = map[string]*website{}
+	if s.sites == nil {
+		s.sites = map[string]*website{}
 	}
-	g.s.sites[host] = site
-	return g
+	s.sites[host] = site
 }
 
 // SearchProvider starts a local stand-in for a web search provider, "brave"
@@ -435,12 +478,12 @@ func (s *Story) expandAll(args []string) []string {
 	return out
 }
 
-// Env sets an environment variable for every later run. ConfigRootPlaceholder
-// in value stands for the scenario's config root.
+// Env sets an environment variable for every later run. Website host names
+// and ConfigRootPlaceholder in value expand to their scenario equivalents.
 func (g *Given) Env(key, value string) *Given {
 	g.s.record(phaseGiven, fmt.Sprintf("my shell has %s set to %q", key, value), nil)
 	value = strings.ReplaceAll(value, ConfigRootPlaceholder, g.s.Env.ConfigRoot)
-	g.s.Env.ExtraEnv = append(g.s.Env.ExtraEnv, key+"="+value)
+	g.s.Env.ExtraEnv = append(g.s.Env.ExtraEnv, key+"="+g.s.expand(value))
 	return g
 }
 

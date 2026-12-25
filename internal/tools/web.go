@@ -11,7 +11,6 @@ import (
 const (
 	DefaultWebSearchResults = 5
 	MaxWebSearchResults     = 20
-	DefaultWebFetchBytes    = 20 * 1024
 	tavilySearchURL         = "https://api.tavily.com/search"
 	tavilyExtractURL        = "https://api.tavily.com/extract"
 	braveSearchURL          = "https://api.search.brave.com/res/v1/web/search"
@@ -93,10 +92,13 @@ func webSearchToolDefinition() llm.ToolDefinition {
 	}
 }
 
+// webFetchFormatRaw asks WebFetch for the page source instead of extracted text.
+const webFetchFormatRaw = "raw"
+
 func webFetchToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "WebFetch",
-		Description: "Fetch and extract readable content from a web URL. Uses Tavily Extract when configured and falls back to direct HTTP for text/HTML pages.",
+		Description: "Fetch and extract readable content from a web URL. Uses Tavily Extract when configured and falls back to direct HTTP for text/HTML pages. Extraction can drop links; use format raw to keep them. Images, PDFs, office documents, audio and video are saved to a file.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -110,11 +112,11 @@ func webFetchToolDefinition() llm.ToolDefinition {
 				},
 				"max_bytes": map[string]any{
 					"type":        "integer",
-					"description": "Maximum bytes to return (default: 20000, max: 50000)",
+					"description": "Shorten the model preview below its default 20 KiB budget. The notice and saved path are always shown.",
 				},
 				"format": map[string]any{
 					"type":        "string",
-					"description": "Preferred extracted content format: markdown or text (default: markdown)",
+					"description": "Extracted content as markdown or text, or raw for the unmodified page source (default: markdown)",
 				},
 			},
 			"required": []string{"url"},
@@ -173,15 +175,16 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 	if args.URL == "" {
 		return llm.Message{}, withUnexpectedArgs(fetchTool, &args, fmt.Errorf("url is required"))
 	}
-	maxBytes := clampWebFetchBytes(args.MaxBytes)
-	format := args.Format
+	format := strings.ToLower(strings.TrimSpace(args.Format))
 	if format == "" {
 		format = "markdown"
 	}
+	raw := format == webFetchFormatRaw
 
 	var content, source string
 	var err error
-	if strings.TrimSpace(r.TavilyAPIKey) != "" {
+	// Tavily only returns extracted content, so raw always fetches directly.
+	if !raw && strings.TrimSpace(r.TavilyAPIKey) != "" {
 		content, source, err = r.fetchViaTavilyExtract(ctx, args.URL, args.Query, format)
 	}
 	if err != nil || strings.TrimSpace(content) == "" {
@@ -190,7 +193,7 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 		}
 	}
 	if strings.TrimSpace(content) == "" {
-		fallbackContent, fallbackErr := r.fetchDirectHTTP(ctx, args.URL, maxBytes)
+		fallbackContent, fallbackErr := r.fetchDirectHTTP(ctx, args.URL, raw)
 		if fallbackErr != nil {
 			if err != nil {
 				return llm.Message{}, fmt.Errorf("tavily extract failed: %v; http fallback failed: %w", err, fallbackErr)
@@ -201,13 +204,12 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 		source = "direct-http"
 	}
 
-	content, truncated := truncateWebContent(content, maxBytes)
+	if source != "direct-http" && len(content) > maxToolHTTPBody {
+		content = content[:maxToolHTTPBody] + "\n" + HTTPOutputLimitNotice
+	}
 	var b strings.Builder
 	_, _ = fmt.Fprintf(&b, "[WebFetch: %s, source=%s]\n", args.URL, source)
 	b.WriteString(content)
-	if truncated {
-		_, _ = fmt.Fprintf(&b, "\n[Output truncated at %d bytes]", maxBytes)
-	}
 	return llm.Message{Role: llm.RoleTool, Content: b.String(), ToolCallID: fetchTool.ID}, nil
 }
 
@@ -242,16 +244,6 @@ func clampWebSearchResults(n int) int {
 	return n
 }
 
-func clampWebFetchBytes(n int) int {
-	if n <= 0 {
-		return DefaultWebFetchBytes
-	}
-	if n > MaxToolOutputBytes {
-		return MaxToolOutputBytes
-	}
-	return n
-}
-
 func formatWebSearchOutput(query string, maxResults int, source string, resp WebSearchResponse) string {
 	var b strings.Builder
 	_, _ = fmt.Fprintf(&b, "[WebSearch: %s, max_results=%d, source=%s]\n", query, maxResults, source)
@@ -273,18 +265,4 @@ func formatWebSearchOutput(query string, maxResults int, source string, resp Web
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func truncateWebContent(content string, maxBytes int) (string, bool) {
-	if len(content) <= maxBytes {
-		return content, false
-	}
-	cutoff := maxBytes
-	for cutoff > 0 && content[cutoff-1] != '\n' && content[cutoff-1] != ' ' {
-		cutoff--
-	}
-	if cutoff == 0 {
-		cutoff = maxBytes
-	}
-	return strings.TrimSpace(content[:cutoff]), true
 }

@@ -49,6 +49,15 @@ func helpFlagGroups(help string) map[string][]string {
 	return groups
 }
 
+// trustTestWorkspace trusts workspace's files in the store next to
+// homeConfigPath, as if the user had done so earlier.
+func trustTestWorkspace(t *testing.T, homeConfigPath, workspace string) {
+	t.Helper()
+	if err := trustStore(homeConfigPath).TrustFolder(workspace); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func mustEvalSymlinks(t *testing.T, path string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(path)

@@ -98,7 +98,8 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryPeerBotKeepsItsOwn (e2e/memory_test.go)
   Scenario: a peer bot gets its own memory, not the project's
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -267,7 +268,8 @@ Feature: Remembering earlier sessions
 
   # Test: TestMemoryPeerBotSavesItsOwn (e2e/memory_test.go)
   Scenario: a peer bot saves to its own memory
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.

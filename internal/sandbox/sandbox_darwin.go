@@ -377,23 +377,23 @@ func (r *Runner) RunContextOptions(ctx context.Context, cwd, command string, opt
 		err = cmd.Wait()
 	}
 	stderr := stderrBuf.String()
+	stdout := stdoutBuf.String()
+	if lw.truncated {
+		stdout += "\n" + OutputLimitNotice
+	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", "", fmt.Errorf("command timed out after %d seconds", timeout)
+		return stdout, stderr, fmt.Errorf("command timed out after %d seconds", timeout)
 	}
 	if ctx.Err() == context.Canceled {
-		return "", "", ctx.Err()
+		return stdout, stderr, ctx.Err()
 	}
 	if err != nil && strings.Contains(stderr, "sandbox_apply: Operation not permitted") {
 		err = fmt.Errorf("macOS refused to apply sandbox profile: %w", err)
 	}
 	if proxy != nil {
 		if target := proxy.takeBlocked(); target != "" {
-			return stdoutBuf.String(), stderr, &NetworkBlockedError{Target: target}
+			return stdout, stderr, &NetworkBlockedError{Target: target}
 		}
-	}
-	stdout := stdoutBuf.String()
-	if lw.truncated {
-		stdout += "\n[output truncated - exceeded 1MB limit]"
 	}
 	return stdout, stderr, err
 }

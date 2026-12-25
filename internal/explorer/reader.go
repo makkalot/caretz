@@ -258,6 +258,9 @@ func readEventsFile(path, source string) ([]ExplorerEvent, error) {
 				ev.Payload = p
 				ev.ParentID = p.InterruptedParentOriginatorID
 				ev.Preview = fmt.Sprintf("synthetic tool result %s: %s", p.ToolCallID, truncate(p.Message, 45))
+				if p.RawResultPath != "" {
+					ev.Preview += fmt.Sprintf(" [full: %s]", p.RawResultPath)
+				}
 			}
 		case eventing.SummaryPromptCreated:
 			var p eventing.SummaryPrompt
@@ -428,6 +431,11 @@ func DetailText(ev ExplorerEvent) string {
 		_, _ = fmt.Fprintln(&b, content)
 	case eventing.SummaryPrompt:
 		_, _ = fmt.Fprintf(&b, "Prompt:\n\n%s", truncateContent(p.Prompt, detailMaxContent))
+	case eventing.RecoveryPayload:
+		if p.RawResultPath != "" {
+			_, _ = fmt.Fprintf(&b, "Raw result saved to: %s\n\n", p.RawResultPath)
+		}
+		_, _ = fmt.Fprintln(&b, truncateContent(ev.RawPayload, detailMaxContent))
 	default:
 		_, _ = fmt.Fprintln(&b, truncateContent(ev.RawPayload, detailMaxContent))
 	}

@@ -85,7 +85,8 @@ func peerDefinitions(agentsDirs, allowed []string) func() ([]subagents.Definitio
 }
 
 // isPeerBot reports whether the workspace the flags select defines a peer bot
-// called name.
+// called name. It counts a bot in an untrusted project too, so -s with its name
+// says the bot isn't trusted instead of opening an unrelated empty session.
 func isPeerBot(flags *baseFlagValues, name string) bool {
 	cwd, configRoot, err := flagRoots(flags)
 	if err != nil {
@@ -96,15 +97,16 @@ func isPeerBot(flags *baseFlagValues, name string) bool {
 		return false
 	}
 	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
-	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied), name)
+	def, err := subagents.LoadFromDirs(agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, workspaceTrust{folder: true}), name)
 	return err == nil && def.IsPeer()
 }
 
 // configuredMainPeer reads peers.main from the config the flags select. It
 // runs before the runtime is built, because the bot's profile shapes the
-// runtime; load errors are left for buildRuntimeFromFlags to report.
+// runtime; load errors are left for buildRuntimeFromFlags to report. So is the
+// trust question: a workspace config counts here once it is trusted.
 func configuredMainPeer(flags *baseFlagValues) string {
-	_, configRoot, err := flagRoots(flags)
+	cwd, configRoot, err := flagRoots(flags)
 	if err != nil {
 		return ""
 	}
@@ -118,7 +120,22 @@ func configuredMainPeer(flags *baseFlagValues) string {
 	}
 	configRootSupplied := flags.ConfigRootFlags.ConfigRootSet || strings.TrimSpace(os.Getenv("CARETZ_CONFIG_ROOT")) != ""
 	cfg, err := config.LoadProfileWithTrust(homeConfigPath, filepath.Join(configRoot, "config.json"), selected, configRootSupplied)
-	if err != nil || cfg.Runtime.Peers == nil {
+	if err != nil {
+		return ""
+	}
+	agentsDirs, err := loadableAgentDirs(flags)
+	if err != nil {
+		return ""
+	}
+	settings, err := collectWorkspaceSettings(cfg, cwd, homeConfigPath, agentsDirs)
+	if err != nil {
+		return ""
+	}
+	trusted, err := storedSettingsTrust(settings, cwd, homeConfigPath)
+	if err != nil {
+		return ""
+	}
+	if cfg, err = cfg.ApplyTrust(trusted || flags.trustsWorkspace()); err != nil || cfg.Runtime.Peers == nil {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Runtime.Peers.Main)

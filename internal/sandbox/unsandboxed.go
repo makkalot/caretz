@@ -67,7 +67,9 @@ func runOnHost(ctx context.Context, cwd, command string, opts RunOptions, env []
 	cmd.Dir = cwd
 	cmd.Env = mergeEnv(env, opts.Env)
 	var stdout, stderr bytes.Buffer
-	var out, errOut io.Writer = &limitedWriter{w: &stdout, maxBytes: sandboxMaxOutput}, &limitedWriter{w: &stderr, maxBytes: sandboxMaxOutput}
+	outLimit := &limitedWriter{w: &stdout, maxBytes: sandboxMaxOutput}
+	errLimit := &limitedWriter{w: &stderr, maxBytes: sandboxMaxOutput}
+	var out, errOut io.Writer = outLimit, errLimit
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if tty != nil {
 		cmd.Stdin = tty
@@ -83,6 +85,12 @@ func runOnHost(ctx context.Context, cwd, command string, opts RunOptions, env []
 	err := cmd.Run()
 	if tty != nil {
 		reclaimForeground(tty)
+	}
+	if outLimit.truncated {
+		stdout.WriteString("\n" + OutputLimitNotice)
+	}
+	if errLimit.truncated {
+		stderr.WriteString("\n" + OutputLimitNotice)
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return stdout.String(), stderr.String(), fmt.Errorf("command timed out after %d seconds", timeout)

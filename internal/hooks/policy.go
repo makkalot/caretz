@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -49,6 +50,9 @@ type Source struct {
 	// IgnoredSandbox is set when a Claude settings file has a sandbox block,
 	// which caretz ignores: its own sandbox settings decide.
 	IgnoredSandbox bool
+	// Settings lists what else a workspace caretz config sets, as
+	// "name: value". Trust covers it, but config applies it, not Policy.
+	Settings []string
 }
 
 func (s Source) label() string {
@@ -165,29 +169,37 @@ type Policy struct {
 	dontAsk bool
 }
 
-// TrustHash returns a digest of the parts of workspace sources that widen
-// what runs: hooks, allow rules, additional directories, and
-// disableAllHooks. An empty string means there is nothing to trust. Deny and
-// ask rules only narrow, so changing them doesn't need new trust.
-func TrustHash(sources []Source) string {
+// TrustHash returns a digest of the parts of workspace sources that need
+// trust: hooks, allow rules, additional directories, disableAllHooks, and
+// config settings. An empty string means there is nothing to trust. Deny and
+// ask rules only narrow, so changing them doesn't need new trust. Paths count
+// relative to workspace, so the same settings in another worktree of the
+// project hash the same.
+func TrustHash(workspace string, sources []Source) string {
 	type widening struct {
 		Path, Profile         string
 		Hooks                 json.RawMessage
 		Allow, AdditionalDirs []string
 		DisableAllHooks       *bool
+		// Left out when empty, so hashes trusted before it existed still match.
+		Settings []string `json:",omitempty"`
 	}
 	var parts []widening
 	for _, source := range sources {
 		if !source.Scope.InWorkspace() {
 			continue
 		}
+		path := source.Path
+		if rel, err := filepath.Rel(workspace, path); err == nil {
+			path = rel
+		}
 		var permissions Permissions
 		_ = json.Unmarshal(nonNull(source.Permissions), &permissions)
-		part := widening{Path: source.Path, Profile: source.Profile, Allow: permissions.Allow, AdditionalDirs: permissions.AdditionalDirectories, DisableAllHooks: source.DisableAllHooks}
+		part := widening{Path: path, Profile: source.Profile, Allow: permissions.Allow, AdditionalDirs: permissions.AdditionalDirectories, DisableAllHooks: source.DisableAllHooks, Settings: source.Settings}
 		if hasContent(source.Hooks) {
 			part.Hooks = compactJSON(source.Hooks)
 		}
-		if part.Hooks == nil && len(part.Allow) == 0 && len(part.AdditionalDirs) == 0 && part.DisableAllHooks == nil {
+		if part.Hooks == nil && len(part.Allow) == 0 && len(part.AdditionalDirs) == 0 && part.DisableAllHooks == nil && len(part.Settings) == 0 {
 			continue
 		}
 		parts = append(parts, part)
@@ -198,6 +210,56 @@ func TrustHash(sources []Source) string {
 	data, _ := json.Marshal(parts)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// DescribeWidenings lists what trusting the workspace sources allows, one
+// line each: every hook with the command it runs, every allow rule, and every
+// config setting. The user decides on these, so none is summed up.
+func DescribeWidenings(sources []Source) []string {
+	var lines []string
+	for _, source := range sources {
+		if !source.Scope.InWorkspace() {
+			continue
+		}
+		add := func(format string, args ...any) {
+			lines = append(lines, source.label()+": "+fmt.Sprintf(format, args...))
+		}
+		for _, setting := range source.Settings {
+			add("%s", setting)
+		}
+		if source.DisableAllHooks != nil && *source.DisableAllHooks {
+			add("disableAllHooks")
+		}
+		var permissions Permissions
+		_ = json.Unmarshal(nonNull(source.Permissions), &permissions)
+		for _, rule := range permissions.Allow {
+			add("allows %s", rule)
+		}
+		for _, dir := range permissions.AdditionalDirectories {
+			add("additional directory %s", dir)
+		}
+		if !hasContent(source.Hooks) {
+			continue
+		}
+		var events map[string][]matcherGroup
+		if err := json.Unmarshal(source.Hooks, &events); err != nil {
+			add("hooks that can't be read: %v", err)
+			continue
+		}
+		names := make([]string, 0, len(events))
+		for name := range events {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			for _, group := range events[name] {
+				for _, handler := range group.Hooks {
+					add("%s hook runs %s", name, strings.Join(append([]string{handler.Command}, handler.Args...), " "))
+				}
+			}
+		}
+	}
+	return lines
 }
 
 // Build merges sources in order. Lists append across sources: no source can
@@ -221,6 +283,13 @@ func Build(sources []Source, workspaceTrusted bool) *Policy {
 			}
 		}
 		policy.addPermissions(source, trusted, skippedUntrusted)
+		if !trusted {
+			for _, setting := range source.Settings {
+				// The name is enough here; a value can be a whole prompt.
+				name, _, _ := strings.Cut(setting, ": ")
+				skippedUntrusted[source.label()+": "+name] = true
+			}
+		}
 		if !hasContent(source.Hooks) {
 			continue
 		}
@@ -240,7 +309,7 @@ func Build(sources []Source, workspaceTrusted bool) *Policy {
 			skipped = append(skipped, item)
 		}
 		sort.Strings(skipped)
-		policy.Warnings = append(policy.Warnings, fmt.Sprintf("workspace settings are not trusted, ignored: %s; run once with --trust-workspace-hooks to trust them", strings.Join(skipped, ", ")))
+		policy.Warnings = append(policy.Warnings, fmt.Sprintf("workspace settings are not trusted, ignored: %s; run once with --trust-workspace to trust them", strings.Join(skipped, ", ")))
 	}
 	return policy
 }

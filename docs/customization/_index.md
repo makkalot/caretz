@@ -24,6 +24,9 @@ Caretz includes this content in the system prompt. `--system-prompt` and
 still appended. Caretz also tells the model [today's date](current-date.md),
 and with [memory](memory.md) on, the notes it keeps about you and the project.
 
+The first time you start caretz in a project with its own instructions, skills,
+agents, or hooks, it asks whether you [trust the project](trust.md).
+
 To enforce a rule rather than describe it, use [hooks](hooks.md) (your own
 scripts around tool calls, such as a formatter or a test gate) and
 [permission rules](permissions.md) (never run `git push`, never read `.env`).

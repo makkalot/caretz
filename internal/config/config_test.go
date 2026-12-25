@@ -180,6 +180,7 @@ func TestLoad_WorkspaceActiveModelSelectsHomeProvider(t *testing.T) {
 			"local": {"options": {"baseURL": "http://127.0.0.1:8080/v1"}, "models": {"small": {}}}
 		}
 	}`)
+	// Caretz saves activeModel here itself, so it applies without trust.
 	writeFile(t, projectPath, `{"activeModel": "local/small"}`)
 	cfg, err := Load(homePath, projectPath)
 	if err != nil {
@@ -231,7 +232,7 @@ func TestLoad_MergesSandboxProjectOverHome(t *testing.T) {
 		}}}
 	}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -285,7 +286,7 @@ func TestLoad_MergesLocalImageProjectOverHome(t *testing.T) {
 		}}}
 	}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -333,7 +334,7 @@ func TestLoad_MergesTasksProjectOverHome(t *testing.T) {
 		}}}
 	}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -349,7 +350,7 @@ func TestLoad_MergesOutputModeProjectOverHome(t *testing.T) {
 	writeFile(t, homePath, `{"profiles":{"general":{"output":{"mode":"detailed"}}}}`)
 	writeFile(t, projectPath, `{"profiles":{"general":{"output":{"mode":"compact"}}}}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -376,7 +377,7 @@ func TestLoad_MergesOutputThemeProjectOverHome(t *testing.T) {
 	writeFile(t, homePath, `{"profiles":{"general":{"output":{"mode":"detailed","theme":"dracula"}}}}`)
 	writeFile(t, projectPath, `{"profiles":{"general":{"output":{"theme":"tokyo-night"}}}}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -403,7 +404,7 @@ func TestLoadProfileInterleavesGeneralAndSelectedLayers(t *testing.T) {
 	writeFile(t, homePath, `{"profile":"coding","profiles":{"general":{"output":{"mode":"compact"},"tools":["Read"]},"coding":{"tools":["Bash"],"sandbox":{"networkAllowlist":["home"]}}}}`)
 	writeFile(t, projectPath, `{"profiles":{"general":{"tools":[],"sandbox":{"networkAllowlist":["project"]}},"coding":{"tasks":{"enabled":false}}}}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +433,7 @@ func TestLoadSchedulesFromProfileLayers(t *testing.T) {
 	writeFile(t, homePath, `{"profiles":{"general":{"schedules":{"model":"local/big","reasoning":"high","limit":{"context":128000}}}}}`)
 	writeFile(t, projectPath, `{"profiles":{"general":{"schedules":{"model":"local/small","limit":{"context":32000,"summaryTokens":2000}}}}}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +469,7 @@ func TestLoadLoopGuardMergesFieldsAcrossLayers(t *testing.T) {
 	writeFile(t, homePath, `{"profiles":{"general":{"loopGuard":{"mode":"shadow","judgeTimeout":"20s","judge":{"model":"local/big","fallback":{"model":"cloud/mini"}}}}}}`)
 	writeFile(t, projectPath, `{"profiles":{"general":{"loopGuard":{"mode":"active","repeatThreshold":4,"models":["strata/*"]}}}}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +520,7 @@ func TestLoadPeersLayoutFromWorkspace(t *testing.T) {
 	writeFile(t, homePath, `{"profiles":{"general":{"peers":{"tabs":[{"name":"all","bots":["a"]}]}}}}`)
 	writeFile(t, projectPath, `{"profiles":{"general":{"peers":{"tabs":[{"name":"lead","bots":["coordinator"]},{"name":"impl","bots":["a","b"],"layout":"rows"}]}}}}`)
 
-	cfg, err := Load(homePath, projectPath)
+	cfg, err := trustProject(Load(homePath, projectPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1332,7 +1333,7 @@ func TestWorkspaceConfigCanDisableMemory(t *testing.T) {
 	writeFile(t, home, `{"profiles":{"general":{"memory":{"enabled":true}}}}`)
 	writeFile(t, project, `{"profiles":{"general":{"memory":{"enabled":false}}}}`)
 
-	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	cfg, err := trustProject(LoadProfileWithTrust(home, project, "", false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1354,7 +1355,7 @@ func TestLoadPolicySourcesAppendAcrossLayers(t *testing.T) {
 		"general":{"permissions":{"deny":[]},"hooks":{"Stop":[]}},
 		"ops":{"disableAllHooks":true}}}`)
 
-	cfg, err := LoadProfileWithTrust(home, project, "", false)
+	cfg, err := trustProject(LoadProfileWithTrust(home, project, "", false))
 	if err != nil {
 		t.Fatal(err)
 	}

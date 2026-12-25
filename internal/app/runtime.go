@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -351,9 +350,15 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	if err != nil {
 		panic(fmt.Sprintf("failed to find home agents directory: %v", err))
 	}
-	skillDirs := skillDirsForRuntime(homeSkillsDir, cwd, configRoot, configRootSupplied)
-	agentsDirs := agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied)
-	ensureAgentsDirs(agentsDirs, logger)
+	trust, err := resolveWorkspaceTrust(homeConfigPath, cwd, baseFlags.trustsWorkspace(), stderr)
+	if err != nil {
+		output.Errorf(stderr, "failed to check whether this project is trusted: %v", err)
+		return nil, 1
+	}
+	skillDirs := skillDirsForRuntime(homeSkillsDir, cwd, configRoot, configRootSupplied, trust)
+	agentsDirs := agentDirsForRuntime(homeAgentsDir, cwd, configRoot, configRootSupplied, trust)
+	protectedAgentsDirs := protectedAgentDirs(cwd, agentsDirs)
+	ensureAgentsDirs(protectedAgentsDirs, logger)
 
 	selectedProfile := strings.TrimSpace(os.Getenv("CARETZ_PROFILE"))
 	if baseFlags.Changed["profile"] {
@@ -367,11 +372,12 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	for _, warning := range fileConfig.Warnings {
 		output.Warnf(stderr, "%s", warning)
 	}
-	hookSettings, err := resolveHooks(fileConfig, cwd, homeConfigPath, agentsDirs, opts.BuildInfo.Version, baseFlags.TrustWorkspaceHooks, stderr)
+	hookSettings, err := resolveHooks(fileConfig, cwd, homeConfigPath, agentsDirs, opts.BuildInfo.Version, baseFlags.trustsWorkspace(), baseFlags.confirmHooks, stderr)
 	if err != nil {
-		output.Errorf(stderr, "failed to load hooks: %v", err)
+		output.Errorf(stderr, "failed to load settings: %v", err)
 		return nil, 1
 	}
+	fileConfig = hookSettings.config
 	policy, err := fileConfig.PolicyForWorkspace(cwd)
 	if err != nil {
 		output.Errorf(stderr, "%v", err)
@@ -499,8 +505,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		sandboxSettings.WritableRoots = appendUniqueStrings(sandboxSettings.WritableRoots, gitRoot)
 		sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, worktreeGitReadOnlyPaths(gitRoot)...)
 	}
-	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(skillDirs, agentsDirs)...)
-	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, agentsDirs...)
+	sandboxSettings.ReadableRoots = append(sandboxSettings.ReadableRoots, runtimeReadableResourceRoots(cwd, skillDirs, agentsDirs)...)
+	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, protectedAgentsDirs...)
 	sandboxSettings.ReadOnlyPaths = appendUniqueStrings(sandboxSettings.ReadOnlyPaths, hookSettings.readOnlyPaths...)
 	memoryEnabled, err := resolveMemoryEnabled(profile.Memory, baseFlags)
 	if err != nil {
@@ -548,26 +554,8 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 	}
 	discoveredSkills = filterSkills(discoveredSkills, profile.Skills)
 
-	sandboxConfig := sandbox.Config{
-		UnrestrictedNetwork: sandboxSettings.UnrestrictedNetwork,
-		AllowLoopback:       sandboxSettings.AllowLoopback,
-		NetworkAllowlist:    sandboxSettings.NetworkAllowlist,
-		ReadableRoots:       sandboxSettings.ReadableRoots,
-		WritableRoots:       sandboxSettings.WritableRoots,
-		AllowDocker:         sandboxSettings.AllowDocker,
-		AllowSystemBus:      sandboxSettings.AllowSystemBus,
-		AllowGPU:            sandboxSettings.AllowGPU,
-		HiddenPaths:         sandboxSettings.HiddenPaths,
-		ReadOnlyPaths:       sandboxSettings.ReadOnlyPaths,
-		SessionPaths:        []string{filepath.Join(configRoot, "sessions")},
-		Environment:         sandboxSettings.Environment,
-	}
-	if rgPath, err := exec.LookPath("rg"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(rgPath); err == nil {
-			sandboxConfig.ExtraBinaries = append(sandboxConfig.ExtraBinaries, resolved)
-			logger.Debug("Found rg at: %s (resolved: %s)", rgPath, resolved)
-		}
-	}
+	sandboxConfig := sandboxSettings.sandboxConfig(filepath.Join(configRoot, "sessions"))
+	logger.Debug("Sandbox extra binaries: %v", sandboxConfig.ExtraBinaries)
 
 	customSystemPrompt := skills.GeneralSystemPrompt
 	switch fileConfig.Profile {
@@ -652,9 +640,11 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		return nil, 2
 	}
 
-	agentInstructions, err := skills.LoadAgentInstructions(cwd)
-	if err != nil {
-		output.Warnf(stderr, "AGENTS.md could not be loaded: %v", err)
+	agentInstructions := ""
+	if trust.allows(projectInstructions) {
+		if agentInstructions, err = skills.LoadAgentInstructions(cwd); err != nil {
+			output.Warnf(stderr, "AGENTS.md could not be loaded: %v", err)
+		}
 	}
 	startupResources := startupResources{}
 	if strings.TrimSpace(agentInstructions) != "" {

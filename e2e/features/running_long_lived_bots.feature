@@ -6,7 +6,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotRemembersEarlierConversation (e2e/peers_test.go)
   Scenario: a bot picks up its own conversation every time I start it
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -28,7 +29,8 @@ Feature: Running long-lived bots
   # Test: TestPeerBotWritesOnlyItsWorkspace (e2e/peers_test.go)
   Scenario: a bot with its own workspace writes only there
     The main workspace stays readable to the bot; writing outside its workspace needs my approval.
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -55,7 +57,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotPermissionsStayDenied (e2e/peers_test.go)
   Scenario: a read-only bot cannot edit files
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -74,7 +77,8 @@ Feature: Running long-lived bots
   # Test: TestPeerBotWorkspaceOutsideProjectRefused (e2e/peers_test.go)
   Scenario: a bot from the project cannot claim a workspace outside it
     Agent definitions can come from a cloned repository, so a bot's workspace must stay inside the project.
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -91,6 +95,7 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotUnknownName (e2e/peers_test.go)
   Scenario: starting a bot that isn't defined explains where caretz looked
+    Given I trust this project
     When I run `caretz peer ghost`
     Then caretz exits with code 1
     And caretz's error output contains "no peer bot named \"ghost\" is configured"
@@ -98,7 +103,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotSubagentIsNotABot (e2e/peers_test.go)
   Scenario: a subagent cannot be started as a bot
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -114,7 +120,8 @@ Feature: Running long-lived bots
   # Test: TestPeerBotsAnswerMessagesFromMySession (e2e/peers_test.go)
   Scenario: I hand work to a bot and its answer comes back to my session
     The bot doesn't have to be running when I message it: the message waits until it starts, and the answer waits until I reopen my session.
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -142,7 +149,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotRefusesSendersItDoesNotAccept (e2e/peers_test.go)
   Scenario: a bot only takes messages from the senders it accepts
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -162,7 +170,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotMessageCannotLiftItsPermissions (e2e/peers_test.go)
   Scenario: a message cannot make a read-only bot edit files
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -190,7 +199,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotRunsAsMySession (e2e/peers_test.go)
   Scenario: --main-peer runs a bot in my terminal instead of a root session
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -208,7 +218,8 @@ Feature: Running long-lived bots
   # Test: TestPeerBotMainFromConfig (e2e/peers_test.go)
   Scenario: outside Herdr and tmux, --start-peers lists the bots to start besides my main bot
     --start-peers can't open panes without a multiplexer, so it prints the command for each other bot and exits. peers.main is the bot I'd run here, so it isn't listed.
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -238,7 +249,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotRefusesOneShotPrompts (e2e/peers_test.go)
   Scenario: a bot runs only interactively, so a one-shot prompt is refused
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -254,7 +266,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotSessionNameRefusesOneShotPrompts (e2e/peers_test.go)
   Scenario: opening a bot's session by name refuses a one-shot prompt
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -271,7 +284,8 @@ Feature: Running long-lived bots
   # Test: TestPeerBotOpensBySessionName (e2e/peers_test.go)
   Scenario: opening a session named after a bot opens the bot
     A bot's history is its own session, so -s with a bot's name resumes the bot rather than an empty session of that name.
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -287,7 +301,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotRefusesIncognito (e2e/peers_test.go)
   Scenario: a bot keeps its history, so it cannot run incognito
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -303,7 +318,8 @@ Feature: Running long-lived bots
 
   # Test: TestPeerBotSessionNameRefusesIncognito (e2e/peers_test.go)
   Scenario: opening a bot's session by name refuses incognito
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -319,7 +335,8 @@ Feature: Running long-lived bots
 
   # Test: TestMainPeerRefusesOneShotPrompts (e2e/peers_test.go)
   Scenario: --main-peer runs a bot interactively, so a one-shot prompt is refused
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -335,7 +352,8 @@ Feature: Running long-lived bots
 
   # Test: TestStartPeersRefusesOneShotPrompts (e2e/peers_test.go)
   Scenario: starting the bots needs an interactive session
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.
@@ -352,7 +370,8 @@ Feature: Running long-lived bots
   # Test: TestPeerBotMessagesHiddenFromFileTools (e2e/peers_test.go)
   Scenario: the assistant cannot read the bots' private message store
     Messages between bots are signed with a private key kept next to them, so file tools must not reach it.
-    Given a file ".caretz/agents/reviewer.md" containing:
+    Given I trust this project
+    And a file ".caretz/agents/reviewer.md" containing:
       """
       ---
       description: Reviews changes.

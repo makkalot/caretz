@@ -137,6 +137,41 @@ func TestAppendHiddenPathMasksPreservesReadOnlyAndUnmappedPolicy(t *testing.T) {
 	}
 }
 
+// parity: policy.read-only
+func TestReadOnlyMasksNeverRestoreSystemBinds(t *testing.T) {
+	for _, target := range []string{"/run", "/etc"} {
+		workspace := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(workspace, ".caretz"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range []string{"agents", "tool-output"} {
+			if err := os.Symlink(target, filepath.Join(workspace, ".caretz", link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		masks, err := discoverFilesystemMasks((Config{}).ForWorkspace(workspace), workspace)
+		if err != nil || len(masks) != 0 {
+			t.Errorf("link to %s: masks=%#v err=%v, want none", target, masks, err)
+		}
+	}
+}
+
+// parity: policy.read-only
+func TestReadOnlyMasksKeepPathsInLinkedWorkspace(t *testing.T) {
+	real, alias := t.TempDir(), filepath.Join(t.TempDir(), "alias")
+	if err := os.MkdirAll(filepath.Join(real, ".caretz", "agents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	masks, err := discoverFilesystemMasks((Config{}).ForWorkspace(alias), alias)
+	want := filepath.Join(real, ".caretz", "agents")
+	if err != nil || len(masks) != 1 || masks[0].path != want || !masks[0].readOnly {
+		t.Fatalf("masks=%#v err=%v, want a read-only mask on %s", masks, err, want)
+	}
+}
+
 // parity: policy.hidden-paths
 func TestHiddenPathDiscoveryTracksAliasesAndTypes(t *testing.T) {
 	cwd := t.TempDir()

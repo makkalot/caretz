@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"sort"
 	"strings"
 
@@ -314,24 +314,23 @@ func (r *Registry) applyFileEdits(ctx context.Context, editTool llm.ToolCall, pa
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
-	safe, reason := r.isPathWritableContext(ctx, filePath, cwd)
-	if !safe {
+	location, reason := r.writablePath(ctx, filePath, cwd)
+	if reason != "" {
 		return llm.Message{}, r.outsideRootPermission(PermissionPathWrite, filePath, reason, false)
 	}
 
-	data, err := os.ReadFile(filePath)
-	if err != nil {
+	var original, modified string
+	err = location.Update(func(data []byte) ([]byte, error) {
+		original = string(data)
+		var err error
+		modified, err = ApplyEdits(original, edits)
+		return []byte(modified), err
+	})
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return llm.Message{}, fmt.Errorf("file not found: %s", path)
-	}
-
-	original := string(data)
-	modified, err := ApplyEdits(original, edits)
-	if err != nil {
+	case err != nil:
 		return llm.Message{}, err
-	}
-
-	if err := os.WriteFile(filePath, []byte(modified), 0644); err != nil {
-		return llm.Message{}, fmt.Errorf("writing file: %w", err)
 	}
 
 	diff := GenerateDiff(original, modified, DiffContextLines)

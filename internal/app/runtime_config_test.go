@@ -515,7 +515,7 @@ func TestRuntimeResourceDirsIncludeCompatibleWorkspaceSkills(t *testing.T) {
 	homeAgents := filepath.Join(t.TempDir(), "home", "agents")
 	configRoot := filepath.Join(cwd, ".caretz")
 
-	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, false)
+	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, false, workspaceTrust{folder: true})
 	wantSkillDirs := []string{
 		homeSkills,
 		filepath.Join(cwd, ".claude", "skills"),
@@ -526,7 +526,7 @@ func TestRuntimeResourceDirsIncludeCompatibleWorkspaceSkills(t *testing.T) {
 		t.Fatalf("skillDirs = %#v, want %#v", skillDirs, wantSkillDirs)
 	}
 
-	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, false)
+	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, false, workspaceTrust{folder: true})
 	wantAgentDirs := []string{homeAgents, filepath.Join(cwd, ".caretz", "agents")}
 	if fmt.Sprint(agentDirs) != fmt.Sprint(wantAgentDirs) {
 		t.Fatalf("agentDirs = %#v, want %#v", agentDirs, wantAgentDirs)
@@ -539,7 +539,7 @@ func TestRuntimeResourceDirsLayerConfigRootBeforeWorkspace(t *testing.T) {
 	homeSkills := filepath.Join(t.TempDir(), "home", "skills")
 	homeAgents := filepath.Join(t.TempDir(), "home", "agents")
 
-	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, true)
+	skillDirs := skillDirsForRuntime(homeSkills, cwd, configRoot, true, workspaceTrust{folder: true})
 	wantSkillDirs := []string{
 		homeSkills,
 		filepath.Join(configRoot, "skills"),
@@ -551,7 +551,7 @@ func TestRuntimeResourceDirsLayerConfigRootBeforeWorkspace(t *testing.T) {
 		t.Fatalf("skillDirs = %#v, want %#v", skillDirs, wantSkillDirs)
 	}
 
-	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, true)
+	agentDirs := agentDirsForRuntime(homeAgents, cwd, configRoot, true, workspaceTrust{folder: true})
 	wantAgentDirs := []string{
 		homeAgents,
 		filepath.Join(configRoot, "agents"),
@@ -566,7 +566,12 @@ func TestRuntimeResourceDirsLayerConfigRootBeforeWorkspace(t *testing.T) {
 func TestEnsureAgentsDirsCreatesMissingDirs(t *testing.T) {
 	cwd := t.TempDir()
 	homeAgents := filepath.Join(t.TempDir(), "home", "agents")
-	dirs := agentDirsForRuntime(homeAgents, cwd, filepath.Join(t.TempDir(), "state"), true)
+	dirs := agentDirsForRuntime(homeAgents, cwd, filepath.Join(t.TempDir(), "state"), true, workspaceTrust{})
+	// The project's own is protected even while the project is untrusted.
+	dirs = protectedAgentDirs(cwd, dirs)
+	if want := filepath.Join(cwd, ".caretz", "agents"); !slices.Contains(dirs, want) {
+		t.Fatalf("protected agent dirs = %#v, want %s included", dirs, want)
+	}
 
 	ensureAgentsDirs(dirs, nil)
 
@@ -589,7 +594,7 @@ func TestRuntimeReadableResourceRootsIncludesExistingSkillsAndAgents(t *testing.
 		t.Fatal(err)
 	}
 
-	got := runtimeReadableResourceRoots([]string{skillsDir, missingDir}, []string{agentsDir})
+	got := runtimeReadableResourceRoots(filepath.Join(root, "project"), []string{skillsDir, missingDir}, []string{agentsDir})
 	want := []string{mustEvalSymlinks(t, skillsDir), mustEvalSymlinks(t, agentsDir)}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("runtimeReadableResourceRoots() = %#v, want %#v", got, want)
@@ -603,8 +608,43 @@ func TestRuntimeReadableResourceRootsDeduplicatesResolvedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runtimeReadableResourceRoots([]string{sharedDir}, []string{sharedDir})
+	got := runtimeReadableResourceRoots(filepath.Join(root, "project"), []string{sharedDir}, []string{sharedDir})
 	want := []string{mustEvalSymlinks(t, sharedDir)}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("runtimeReadableResourceRoots() = %#v, want %#v", got, want)
+	}
+}
+
+func TestRuntimeReadableResourceRootsSkipsProjectAgentsLink(t *testing.T) {
+	outside, project := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".caretz"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(project, ".caretz", "agents")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := runtimeReadableResourceRoots(project, nil, []string{link}); len(got) != 0 {
+		t.Fatalf("runtimeReadableResourceRoots() = %#v, want none", got)
+	}
+}
+
+// A command can replace a skills folder inside the project with a link, so only
+// a folder that already is outside gets its own grant.
+func TestRuntimeReadableResourceRootsSkipsSkillsInsideProject(t *testing.T) {
+	shared, project := t.TempDir(), t.TempDir()
+	inside := filepath.Join(project, ".claude", "skills")
+	if err := os.MkdirAll(inside, 0755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(project, ".claude", "linked")
+	if err := os.Symlink(shared, linked); err != nil {
+		t.Fatal(err)
+	}
+
+	got := runtimeReadableResourceRoots(project, []string{inside, linked}, nil)
+	want := []string{mustEvalSymlinks(t, shared)}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("runtimeReadableResourceRoots() = %#v, want %#v", got, want)
 	}
@@ -993,6 +1033,7 @@ func TestCodingWorktreeGitRootGrantsSharedMetadata(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(gitDir, "gitdir"), filepath.Join(workspace, ".git")+"\n")
 	resolvedCommonDir, err := filepath.EvalSymlinks(commonDir)
 	if err != nil {
 		t.Fatal(err)
@@ -1005,6 +1046,17 @@ func TestCodingWorktreeGitRootGrantsSharedMetadata(t *testing.T) {
 		if got := codingWorktreeGitRoot(profile, workspace); got != "" {
 			t.Fatalf("%s profile Git root = %q, want none", profile, got)
 		}
+	}
+}
+
+// A downloaded folder can ship a .git file that names any directory.
+func TestCodingWorktreeGitRootIgnoresForgedMarker(t *testing.T) {
+	victim, workspace := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(workspace, ".git"), "gitdir: fake\n")
+	writeTestFile(t, filepath.Join(workspace, "fake", "commondir"), victim+"\n")
+	writeTestFile(t, filepath.Join(workspace, "fake", "gitdir"), filepath.Join(workspace, ".git")+"\n")
+	if got := codingWorktreeGitRoot("coding", workspace); got != "" {
+		t.Fatalf("a forged .git file made %s writable", got)
 	}
 }
 

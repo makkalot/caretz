@@ -20,6 +20,7 @@ Read the code properly: expect to read most of the non-test code in the PR, and 
   - what it does and how, in plain words (the stop's explanation);
   - 3–6 **checks**: the specific decisions, invariants, error paths, security boundaries or assumptions a reviewer should verify there, each with the `file:line` of the function or line involved. Good checks name the thing and say why it matters ("inbox file deleted only after the events are recorded, so a crash redelivers rather than loses"). They also call out assumptions the code relies on and gaps ("no e2e scenario covers a crash mid-turn"). When a check talks about several things ("the three new events"), give a reference for each one;
   - which tests cover it (list test names from `grep '^func Test'` or the equivalent in other languages).
+- Give the framework (SKILL.md step 3.6) its own stops when it changed, and order them before the code they judge: **Behaviour spec** (scenarios), then **Guardrails** (sandbox policy, hooks, permissions and trust), then **Checks that judge the change** (code guards, REVIEW.md, lint, CI, the verify skill). Checks in these stops ask about the decision behind each line, for example "each new exception's reason holds for the function it names", "every new darwin test has a parity counterpart", "this new allow entry can't run arbitrary code", "this removed scenario is covered elsewhere" and "the Stop hook still runs the same checks". Cite the entry lines from `facts.framework`, so chips open the scenario, rule section or exception map inline.
 - Widen the risk notes beyond architecture: error paths that ack or skip, TOCTOU checks, missing fsyncs, unbounded growth.
 - To point at code the PR removes (a deleted check, a dropped fallback), cite the base-side line with `[path, line, "old"]`.
 
@@ -54,10 +55,11 @@ This replaces light mode's links. Don't rely on GitHub anchors to show a cited l
 2. **Review route (the hero picture).** A metro-style SVG line with one station per stop, labelled with a short name and its number of checks. Clicking a station scrolls to its stop, and stations fill in when all their checks are ticked. Draw it at real pixel size with a ResizeObserver, horizontal zig-zag on wide screens and a vertical list under 600px. Show "N of M checks done".
 3. **Where the change lives.** As in light mode.
 4. **How using it changes (API before and after).** As in light mode, with reference chips in the "Worth checking" notes.
-5. **How the pieces connect.** As in light mode.
-6. **The main flow.** As in light mode.
-7. **Lifecycle / state** (only if there is one). As in light mode.
-8. **Review stops.** This is the core of the page. Start with a context block, then the chip legend. Each stop is an `<article>` with:
+5. **The framework: what runs and judges this change.** As in light mode, with reference chips in the cards. Each pipeline box links to the stop that reviews it.
+6. **How the pieces connect.** As in light mode.
+7. **The main flow.** As in light mode.
+8. **Lifecycle / state** (only if there is one). As in light mode.
+9. **Review stops.** This is the core of the page. Start with a context block, then the chip legend. Each stop is an `<article>` with:
    - a numbered dot in the stop's line colour, and the stop name;
    - an **explanation paragraph** (3–5 sentences): what this layer does, how it works, and what kind of review it needs (for example, "plain systems code" or "partly a security review, because definitions can come from a cloned repo");
    - **"What to check"**: the checks as a list. Each check has a checkbox (ticks are stored in localStorage keyed by `(pr_url || repo_url || 'local')` + `head_full`, wrapped in try/catch), the check text, its reference chips, and an empty container for snippet panels;
@@ -65,8 +67,8 @@ This replaces light mode's links. Don't rely on GitHub anchors to show a cited l
    - a collapsed `<details>` labelled "Show the N files in this stop · +a −d", containing the file list with diff links (when `diff_url` is set) and added/deleted/test tags. Files are reference material, not the review unit, so there are no per-file checkboxes.
 
    Assign files to stops with regexes in order, first match wins, ending in a catch-all `/./`. Include a "Clear all ticks" button.
-9. **Worth a closer look.** As in light mode, with reference chips and their own snippet container.
-10. **Commits.** Context block (whether reading commit by commit is worthwhile), then a table of sha, subject, files and +/−. When `merges_skipped` is not 0, add a muted line saying how many merge commits were left out.
+10. **Worth a closer look.** As in light mode, with reference chips and their own snippet container.
+11. **Commits.** Context block (whether reading commit by commit is worthwhile), then a table of sha, subject, files and +/−. When `merges_skipped` is not 0, add a muted line saying how many merge commits were left out.
 
 ## Step 5: extra checks
 

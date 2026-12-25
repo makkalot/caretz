@@ -160,8 +160,14 @@ func (c *pathCandidate) ensureIndex() {
 }
 
 func gitProjectFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	// This runs outside the sandbox, and sandboxed commands can write the
+	// repository's config, so turn off the settings that name programs to run.
+	cmd := exec.Command("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	cmd.Dir = root
+	// A repository can also claim to be incomplete, and git would fetch the
+	// rest with a program its config names. Listing files needs no fetch. Older
+	// git versions only know the second setting.
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err

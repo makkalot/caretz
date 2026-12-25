@@ -30,6 +30,7 @@ import (
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/log"
 	"github.com/makkalot/caretz/internal/loopguard"
+	"github.com/makkalot/caretz/internal/memory"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/sandbox"
 	"github.com/makkalot/caretz/lib/llm"
@@ -360,6 +361,32 @@ type sandboxRuntimeSettings struct {
 	Environment         []string
 }
 
+// sandboxConfig is the sandbox for these settings with sessions under
+// sessionsDir. Terminal and editor sessions both build theirs here, so a
+// setting can't reach one and not the other; each sets ReadOnly itself.
+func (s sandboxRuntimeSettings) sandboxConfig(sessionsDir string) sandbox.Config {
+	cfg := sandbox.Config{
+		UnrestrictedNetwork: s.UnrestrictedNetwork,
+		AllowLoopback:       s.AllowLoopback,
+		NetworkAllowlist:    s.NetworkAllowlist,
+		ReadableRoots:       s.ReadableRoots,
+		WritableRoots:       s.WritableRoots,
+		AllowDocker:         s.AllowDocker,
+		AllowSystemBus:      s.AllowSystemBus,
+		AllowGPU:            s.AllowGPU,
+		HiddenPaths:         s.HiddenPaths,
+		ReadOnlyPaths:       s.ReadOnlyPaths,
+		SessionPaths:        []string{sessionsDir},
+		Environment:         s.Environment,
+	}
+	if rgPath, err := exec.LookPath("rg"); err == nil {
+		if resolved, err := filepath.EvalSymlinks(rgPath); err == nil {
+			cfg.ExtraBinaries = append(cfg.ExtraBinaries, resolved)
+		}
+	}
+	return cfg
+}
+
 const disableSandboxEnv = "CARETZ_DISABLE_SANDBOX"
 
 type configRootFlagState struct {
@@ -380,7 +407,9 @@ type taskToggleFlag struct {
 }
 
 type baseFlagValues struct {
-	resumeModel            string
+	resumeModel string
+	// confirmHooks asks about new or changed hooks; nil when nobody can answer.
+	confirmHooks           trustConfirm
 	Workspace              string         `flag:"workspace" help:"Workspace directory for tools, sandbox, config discovery, and AGENTS.md" group:"Workspace and configuration"`
 	ConfigRoot             string         `flag:"config-root" help:"Directory for project config, sessions, and agents. Defaults to .caretz; overrides CARETZ_CONFIG_ROOT." group:"Workspace and configuration"`
 	Profile                string         `flag:"profile" help:"Advanced runtime profile (defaults to general)" group:"Workspace and configuration"`
@@ -413,7 +442,8 @@ type baseFlagValues struct {
 	AllowDocker            bool           `flag:"allow-docker" help:"Allow sandboxed Bash commands to use the host Docker daemon" group:"Execution and sandbox"`
 	AskSandboxOff          bool           `flag:"ask-sandbox-off" help:"Ask before rerunning a sandbox-blocked Bash command outside the sandbox" group:"Execution and sandbox"`
 	PermissionTimeout      time.Duration  `flag:"permission-timeout" default:"0" help:"Deny an unanswered permission request after this long; 0 waits until answered" group:"Execution and sandbox"`
-	TrustWorkspaceHooks    bool           `flag:"trust-workspace-hooks" help:"Trust this workspace's hooks and permission allow rules as they are now, and remember it until they change" group:"Execution and sandbox"`
+	TrustWorkspace         bool           `flag:"trust-workspace" help:"Trust this project and remember it: load its AGENTS.md, skills, and agents, and apply its config, hooks, and permission allow rules until those change" group:"Execution and sandbox"`
+	TrustWorkspaceHooks    bool           `flag:"trust-workspace-hooks" help:"Old name for --trust-workspace" group:"Execution and sandbox"`
 	SessionExec            bool           `flag:"session-exec" help:"Use persistent native execution state for Bash commands (default true; false runs each command on its own)" group:"Execution and sandbox"`
 	PlanMode               bool           `flag:"plan" help:"Run in plan mode: disable file mutation tools and make Bash sandbox read-only" group:"Execution and sandbox"`
 	ReadableRoots          stringListFlag `flag:"read-root" help:"Additional directory that tools and the sandbox may read from. Can be specified multiple times." group:"Execution and sandbox"`
@@ -676,31 +706,58 @@ func existingDirs(paths []string) []string {
 	return dirs
 }
 
-func runtimeReadableResourceRoots(skillDirs, agentDirs []string) []string {
+// runtimeReadableResourceRoots lists the skill and agent directories tools may
+// read. It leaves out the agents directory of the project at cwd, and every
+// directory that really is inside the project. The project is readable anyway,
+// but a cloned repo can ship such a directory as a link, and a command can
+// replace it with one, so granting it would make the link's target readable.
+func runtimeReadableResourceRoots(cwd string, skillDirs, agentDirs []string) []string {
 	paths := append([]string{}, skillDirs...)
-	paths = append(paths, agentDirs...)
-	return existingDirs(paths)
+	for _, dir := range agentDirs {
+		if dir != filepath.Join(cwd, ".caretz", "agents") {
+			paths = append(paths, dir)
+		}
+	}
+	realCWD := cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		realCWD = resolved
+	}
+	return slices.DeleteFunc(existingDirs(paths), func(dir string) bool { return pathWithin(dir, realCWD) })
 }
 
-func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSupplied bool) []string {
+// projectSkillDirs are the skill directories a project can bring, relative to
+// it; later ones override earlier ones.
+var projectSkillDirs = []string{
+	filepath.Join(".claude", "skills"),
+	filepath.Join(".agents", "skills"),
+	filepath.Join(".caretz", "skills"),
+}
+
+// skillDirsForRuntime lists the directories skills load from. The project's
+// own are included only when the user trusts them.
+func skillDirsForRuntime(homeSkillsDir, cwd, configRoot string, configRootSupplied bool, trust workspaceTrust) []string {
 	dirs := []string{homeSkillsDir}
 	if configRootSupplied {
 		dirs = append(dirs, filepath.Join(configRoot, "skills"))
 	}
-	dirs = append(dirs,
-		filepath.Join(cwd, ".claude", "skills"),
-		filepath.Join(cwd, ".agents", "skills"),
-		filepath.Join(cwd, ".caretz", "skills"),
-	)
+	for _, dir := range projectSkillDirs {
+		if trust.allows(dir) {
+			dirs = append(dirs, filepath.Join(cwd, dir))
+		}
+	}
 	return dirs
 }
 
-func agentDirsForRuntime(homeAgentsDir, cwd, configRoot string, configRootSupplied bool) []string {
+// agentDirsForRuntime lists the directories agents load from. The project's
+// own is included only when the user trusts it.
+func agentDirsForRuntime(homeAgentsDir, cwd, configRoot string, configRootSupplied bool, trust workspaceTrust) []string {
 	dirs := []string{homeAgentsDir}
 	if configRootSupplied {
 		dirs = append(dirs, filepath.Join(configRoot, "agents"))
 	}
-	dirs = append(dirs, filepath.Join(cwd, ".caretz", "agents"))
+	if trust.allows(projectAgentsDir) {
+		dirs = append(dirs, filepath.Join(cwd, projectAgentsDir))
+	}
 	return dirs
 }
 
@@ -999,43 +1056,7 @@ func codingWorktreeGitRoot(profileName, workspaceDir string) string {
 	if profileName != "coding" {
 		return ""
 	}
-	marker := filepath.Join(workspaceDir, ".git")
-	info, err := os.Lstat(marker)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	data, err := os.ReadFile(marker)
-	if err != nil {
-		return ""
-	}
-	gitDirText := strings.TrimSpace(string(data))
-	if !strings.HasPrefix(gitDirText, "gitdir:") {
-		return ""
-	}
-	gitDir := strings.TrimSpace(strings.TrimPrefix(gitDirText, "gitdir:"))
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(workspaceDir, gitDir)
-	}
-	gitDir, err = filepath.EvalSymlinks(filepath.Clean(gitDir))
-	if err != nil {
-		return ""
-	}
-	commonText, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
-	if err != nil {
-		return ""
-	}
-	commonDir := strings.TrimSpace(string(commonText))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(gitDir, commonDir)
-	}
-	commonDir, err = filepath.EvalSymlinks(filepath.Clean(commonDir))
-	if err != nil {
-		return ""
-	}
-	if info, err := os.Stat(commonDir); err != nil || !info.IsDir() {
-		return ""
-	}
-	return commonDir
+	return memory.WorktreeGitDir(filepath.Join(workspaceDir, ".git"))
 }
 
 // worktreeGitReadOnlyPaths lists the shared Git metadata that would let a

@@ -206,12 +206,12 @@ func TestGitToolTakesNoOptionsOrCommands(t *testing.T) {
 	}
 }
 
-func TestGitToolCutsLongOutput(t *testing.T) {
+func TestGitToolReturnsLongOutput(t *testing.T) {
 	f := newGitFixture(t)
 	f.write("app/big.txt", strings.Repeat("line of text\n", 10000))
 	f.commit("big")
 	output, err := f.call(map[string]any{"action": "show", "revision": "HEAD"})
-	if err != nil || len(output) > gitMaxOutput+500 || !strings.Contains(output, "Narrow it with path") {
+	if err != nil || strings.Count(output, "+line of text\n") != 10000 {
 		t.Fatalf("output of %d bytes, %v", len(output), err)
 	}
 }

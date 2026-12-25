@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -162,8 +161,8 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("getting workspace path: %w", err)
 	}
-	safe, reason := r.isPathReadableContext(ctx, filePath, cwd)
-	if !safe {
+	location, reason := r.readablePath(ctx, filePath, cwd)
+	if reason != "" {
 		return llm.Message{}, r.outsideRootPermission(PermissionPathRead, filePath, reason, false)
 	}
 
@@ -172,7 +171,7 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 		return llm.Message{}, err
 	}
 
-	data, err := os.ReadFile(filePath)
+	data, err := location.ReadFile()
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("reading image file: %w", err)
 	}
@@ -218,12 +217,19 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxToolOutputBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxToolHTTPBody+1))
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("reading local image response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return llm.Message{}, fmt.Errorf("local image endpoint returned HTTP %d: %s", resp.StatusCode, truncateToolOutput(string(body)))
+		detail := string(body[:min(len(body), maxToolHTTPBody)])
+		if len(body) > maxToolHTTPBody {
+			detail += "\n" + HTTPOutputLimitNotice
+		}
+		return llm.Message{}, fmt.Errorf("local image endpoint returned HTTP %d: %s", resp.StatusCode, detail)
+	}
+	if len(body) > maxToolHTTPBody {
+		return llm.Message{}, fmt.Errorf("local image response exceeds 1 MiB")
 	}
 
 	var parsed localImageResponse
@@ -237,7 +243,7 @@ func (r *Registry) handleLocalImageToolCall(ctx context.Context, imageTool llm.T
 	if strings.TrimSpace(content) == "" {
 		return llm.Message{}, fmt.Errorf("unexpected local image response shape: missing choices[0].message.content")
 	}
-	return llm.Message{Role: llm.RoleTool, Content: truncateToolOutput(content), ToolCallID: imageTool.ID}, nil
+	return llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: imageTool.ID}, nil
 }
 
 func validateLocalImageConfig(raw map[string]any) error {
@@ -289,11 +295,4 @@ func localImageMIMEType(filePath string) string {
 	default:
 		return "image/jpeg"
 	}
-}
-
-func truncateToolOutput(output string) string {
-	if len(output) <= MaxToolOutputBytes {
-		return output
-	}
-	return output[:MaxToolOutputBytes] + fmt.Sprintf("\n[output truncated: %d bytes total]", len(output))
 }
