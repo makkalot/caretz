@@ -19,25 +19,26 @@ design against origin/main` runs those two categories against that base.
 With no arguments, use the shared workflow's defaults. The review covers
 the current checkout, including tracked and untracked working-tree changes.
 
-- Start the reviewers together with `invoke_subagent`, using the inherited
-  workspace so they see the current working tree. Start a fresh read-only
-  reviewer for each selected category. In each prompt include the category
-  and base ref and tell the reviewer to read and follow the body of
+- Start the reviewers together with the client's subagent tool
+  (`invoke_subagent` in Antigravity, or Codex's subagent tools).
+  Use the current working tree. Start a fresh read-only reviewer for
+  each selected category. In Antigravity, use `define_subagent` with
+  write tools disabled when available. In each prompt include the
+  category and base ref and tell the reviewer to read and follow the body of
   `.claude/agents/caretz-reviewer.md`. Wait for all reports before verifying.
-- When the shared workflow calls for a verifier, use `invoke_subagent` to
-  start one fresh verifier in the inherited workspace. Give it the round
+- When the shared workflow calls for a verifier, start one fresh verifier
+  in the same workspace. Give it the round
   number, new findings and rechecks specified by the workflow, and tell it
   to read and follow the body of `.claude/agents/caretz-review-verifier.md`.
   The verifier uses the shared scratch script and confines check edits and
   execution to the scratch worktree.
-- Use Antigravity's default model selection for the session and its
+- Use the client's default model selection for the session and its
   subagents. The Claude role files supply instructions only. Use
-  Antigravity's file editing tools for the review log and scratch tests.
+  the client's file editing tools for the review log and scratch tests.
 - Tell reviewers and the verifier to use defensive security checks such
   as static analysis or tests of expected safeguards. Use `Check: none`
   when a finding would require developing or running an exploit to verify.
   Apply this rule to checks saved by earlier rounds as well.
 
 Keep the shared log and report formats. For the closing triage referral,
-point to the Claude Code `/review-triage` skill at
-`.claude/skills/review-triage/SKILL.md`.
+point to `/review-triage` in Antigravity or `$review-triage` in Codex.

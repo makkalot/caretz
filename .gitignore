@@ -64,11 +64,25 @@ Library/
 
 # Local agent skill installs and scratch SSH state
 /.agents/*
+!/.agents/hooks.json
 !/.agents/skills/
 /.agents/skills/*
 !/.agents/skills/review/
-/.agents/skills/review/*
-!/.agents/skills/review/SKILL.md
+!/.agents/skills/review-design/
+!/.agents/skills/review-e2e/
+!/.agents/skills/review-sandbox/
+!/.agents/skills/review-security/
+!/.agents/skills/review-triage/
+!/.agents/skills/pr-visual-review/
+!/.agents/skills/verify/
+/.agents/skills/*/*
+!/.agents/skills/*/SKILL.md
+/.codex/*
+!/.codex/config.toml
+!/.codex/hooks.json
+!/.codex/rules/
+/.codex/rules/*
+!/.codex/rules/caretz.rules
 skills-lock.json
 .known_hosts.tmp
 __pycache__/

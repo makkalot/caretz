@@ -56,6 +56,8 @@ check deny "generated line in a PR body" 'gh pr edit 32 --body "Adds a link.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)"'
 check deny "generated line in a PR comment" 'gh pr comment 32 -b "Done. Generated with Claude Code"'
+check deny "Codex attribution in a commit" 'git commit -m "Fix" -m "Co-Authored-By: Codex <agent@example.invalid>"'
+check deny "Antigravity attribution in a PR body" 'gh pr create --title "Fix" --body "Generated with Antigravity"'
 check allow "plain PR body" 'gh pr create --title "Add hooks" --body "Adds hooks."'
 
 tmp=$(mktemp -d)
