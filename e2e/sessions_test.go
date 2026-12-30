@@ -4,9 +4,14 @@ package e2e
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/makkalot/caretz/e2e/story"
+	"github.com/makkalot/caretz/lib/eventing"
+	"github.com/makkalot/caretz/lib/eventstore"
+	"github.com/makkalot/caretz/lib/llm"
+	"github.com/makkalot/caretz/lib/types"
 )
 
 var sessions = story.NewFeature("Continuing earlier work",
@@ -61,6 +66,84 @@ func TestSessionsKnowsTodaysDateAfterCompaction(t *testing.T) {
 		Stdout(story.Contains("The token check is fixed")).
 		Conversation(story.Matches(`<summary>\nMapped the auth flow; fixing the token check next\n\n` + dateStamp + `\n</summary>`)).
 		LastRequest().User(story.Matches(`^run the tests\n\n` + dateStamp + `$`))
+}
+
+func TestSessionsResumeCompactedLegacyHistory(t *testing.T) {
+	const id = "legacy-compacted"
+	s := sessions.Scenario(t, "I can resume a compacted session saved by an older version")
+	s.Describe("The saved context has an unknown event before the earlier summary and an obsolete tool-batch prompt after the latest summary.")
+	summary := func(content string) *types.Event {
+		return eventing.NewLLMAgentSummaryResponse(id, id, 1,
+			llm.Message{Role: llm.RoleAssistant, Content: content}, llm.Usage{}, 0)
+	}
+	seedSessionContext(t, s.Env.ConfigRoot, id,
+		legacyContextEvent(id, "OldUnknownEvent.Created"),
+		summary("Earlier summary"),
+		summary("The token check is fixed"),
+		legacyContextEvent(id, "ToolBatchSummaryPrompt.Created"),
+		eventing.NewLLMUserMessage(id, id, 2, llm.Message{Role: llm.RoleUser, Content: "Check the integration tag"}),
+		eventing.NewLLMAgentResponse(id, id, 2,
+			llm.Message{Role: llm.RoleAssistant, Content: "Use the integration tag"}, llm.Usage{}, 0),
+	)
+	s.Given().Model(story.Replies("I'll run the integration tests"))
+	s.When().Continue("run the tests")
+	s.Then().Succeeds().
+		Stdout(story.Contains("I'll run the integration tests")).
+		Conversation(story.Contains("<summary>\nThe token check is fixed\n</summary>")).
+		Conversation(story.Contains("Check the integration tag\nUse the integration tag")).
+		Conversation(story.Not(story.Contains("Earlier summary"))).
+		RequestCount(1)
+}
+
+func TestSessionsRepairInterruptedLegacyHistory(t *testing.T) {
+	const id = "legacy-interrupted"
+	s := sessions.Scenario(t, "I can repair and continue an interrupted session saved by an older version")
+	s.Describe("The saved context ends with an unfinished tool call and contains an obsolete tool-batch prompt.")
+	seedSessionContext(t, s.Env.ConfigRoot, id,
+		eventing.NewLLMUserMessage(id, id, 1, llm.Message{Role: llm.RoleUser, Content: "Find the test tag"}),
+		eventing.NewLLMAgentMessage(id, id, 1, llm.Message{
+			Role:      llm.RoleAssistant,
+			ToolCalls: []llm.ToolCall{{ID: "legacy-read", Name: "Read", Arguments: `{"file_path":"notes.txt"}`}},
+		}, llm.Usage{}, 0),
+		legacyContextEvent(id, "ToolBatchSummaryPrompt.Created"),
+	)
+	s.Given().Model(story.Replies("I'll retry the lookup"))
+	s.When().Continue("continue")
+	s.Then().ExitCode(1).
+		Stderr(story.Contains("caretz session repair " + id)).
+		RequestCount(0)
+	s.When().Repair()
+	s.Then().Stdout(story.Contains("Repaired session cli/" + id))
+	s.When().Continue("continue")
+	s.Then().Succeeds().
+		Stdout(story.Contains("I'll retry the lookup")).
+		Conversation(story.Contains("Find the test tag")).
+		Conversation(story.Contains(eventing.InterruptedToolResultMessage)).
+		Conversation(story.Contains(eventing.InterruptedDuringToolsMessage)).
+		RequestCount(1)
+}
+
+func legacyContextEvent(id, eventType string) *types.Event {
+	return types.NewEvent(types.NewOriginator(id, 0), eventType, "{}")
+}
+
+func seedSessionContext(t *testing.T, configRoot, id string, events ...*types.Event) {
+	t.Helper()
+	store, err := eventstore.NewFileMemoryStore(filepath.Join(configRoot, "sessions", "cli", id, "context.jsonpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Cleanup(); err != nil {
+			t.Error(err)
+		}
+	})
+	for i, event := range events {
+		event.Originator.Version = uint64(i + 1)
+		if err := store.Append(event); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestSessionsReplayReasoningForTheCurrentTurn(t *testing.T) {

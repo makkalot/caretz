@@ -39,6 +39,36 @@ Feature: Continuing earlier work
     And the conversation the assistant received matches the pattern "<summary>\\nMapped the auth flow; fixing the token check next\\n\\n<current_date>local: \\d{4}-\\d{2}-\\d{2} [A-Z][a-z]+day \\(UTC[+-]\\d{2}:\\d{2}\\), utc: \\d{4}-\\d{2}-\\d{2}</current_date>\\n</summary>"
     And the user message in the last request matches the pattern "^run the tests\\n\\n<current_date>local: \\d{4}-\\d{2}-\\d{2} [A-Z][a-z]+day \\(UTC[+-]\\d{2}:\\d{2}\\), utc: \\d{4}-\\d{2}-\\d{2}</current_date>$"
 
+  # Test: TestSessionsResumeCompactedLegacyHistory (e2e/sessions_test.go)
+  Scenario: I can resume a compacted session saved by an older version
+    The saved context has an unknown event before the earlier summary and an obsolete tool-batch prompt after the latest summary.
+    Given the assistant replies "I'll run the integration tests"
+    When I continue that session with "run the tests"
+    Then caretz finishes successfully
+    And caretz's answer contains "I'll run the integration tests"
+    And the conversation the assistant received contains "<summary>\nThe token check is fixed\n</summary>"
+    And the conversation the assistant received contains "Check the integration tag\nUse the integration tag"
+    And the conversation the assistant received does not contain "Earlier summary"
+    And caretz contacted the assistant once
+
+  # Test: TestSessionsRepairInterruptedLegacyHistory (e2e/sessions_test.go)
+  Scenario: I can repair and continue an interrupted session saved by an older version
+    The saved context ends with an unfinished tool call and contains an obsolete tool-batch prompt.
+    Given the assistant replies "I'll retry the lookup"
+    When I continue that session with "continue"
+    Then caretz exits with code 1
+    And caretz's error output contains "caretz session repair legacy-interrupted"
+    And caretz did not contact the assistant
+    When I repair that session
+    Then caretz's answer contains "Repaired session cli/legacy-interrupted"
+    When I continue that session with "continue"
+    Then caretz finishes successfully
+    And caretz's answer contains "I'll retry the lookup"
+    And the conversation the assistant received contains "Find the test tag"
+    And the conversation the assistant received contains "[Tool execution was interrupted before a result was produced.]"
+    And the conversation the assistant received contains "[The previous assistant turn was interrupted. No final response was produced.]"
+    And caretz contacted the assistant once
+
   # Test: TestSessionsReplayReasoningForTheCurrentTurn (e2e/sessions_test.go)
   Scenario: the assistant keeps thinking across a tool call and starts fresh for my follow-up
     Given a file "notes.txt" containing:
