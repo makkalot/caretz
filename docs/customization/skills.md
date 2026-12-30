@@ -56,6 +56,10 @@ The review covers the current checkout, including uncommitted changes. By
 default it compares against the merge base with `origin/main` (or `main`
 if `origin/main` is unavailable) and chooses categories from changed paths.
 
+Resume a review conversation from the same checkout. If you switch
+checkouts, name the new workspace by absolute path in the prompt, for
+example `agy --continue -p '/review workspace /path/to/caretz'`.
+
 Antigravity CLI 1.6.6 discovers `.agents/skills/review/SKILL.md` as `/review`
 and uses your configured default model. It shares the Claude Code review
 workflow and records each round in `.caretz/reviews/`.

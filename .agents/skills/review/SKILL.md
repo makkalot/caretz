@@ -5,10 +5,13 @@ description: Review the current caretz change against REVIEW.md with independent
 
 # Review a caretz change
 
-Run the workflow in `.claude/skills/review/SKILL.md` from the repository
-root. Read it now and follow all six steps. Use its body and helper
-scripts as written, with the Antigravity tool mappings below. The Claude
-frontmatter is specific to Claude Code.
+On every invocation, including a resumed conversation, use the workspace
+explicitly named in this prompt or the current Antigravity workspace.
+Resolve its repository root and branch afresh. From that root, reread
+`.claude/skills/review/SKILL.md` and follow all six steps using the tool
+mappings below. Set that root explicitly for commands and subagent prompts,
+and locate the branch log there. Discard paths and log details from earlier
+turns. The Claude frontmatter is specific to Claude Code.
 
 The prompt after `/review` can name any of `security`, `sandbox`, `e2e`,
 and `design` and an optional base ref. For example, `/review sandbox
