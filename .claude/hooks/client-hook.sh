@@ -31,16 +31,22 @@ if ! command -v jq >/dev/null; then
 fi
 
 input=$(cat)
-cwd=$(jq -er '.cwd | select(type == "string" and length > 0)' <<<"$input") || cwd=
-if [ -z "$cwd" ] || ! cd -- "$cwd"; then
+if ! cwd=$(jq -er 'objects | .cwd | if . == null then "" else strings end' <<<"$input"); then
   if [ "$event" != stop ]; then
-    reject "Cannot enter the caretz hook working directory"
+    reject "Cannot read the caretz hook working directory"
   elif [ "$client" = agy ]; then
-    printf '%s\n' '{"decision":"stop","reason":"Cannot enter the caretz hook working directory"}'
+    printf '%s\n' '{"decision":"stop","reason":"Cannot read the caretz hook working directory"}'
   else
-    printf '%s\n' '{"systemMessage":"Cannot enter the caretz hook working directory"}'
+    printf '%s\n' '{"systemMessage":"Cannot read the caretz hook working directory"}'
   fi
   exit
+fi
+if [ -z "$cwd" ] || ! CDPATH= cd -- "$cwd" 2>/dev/null; then
+  # Resumed conversations can retain a removed worktree in their payload.
+  case "$(pwd -P 2>/dev/null)" in
+    "$root"|"$root"/*) ;;
+    *) cd -- "$root" || reject "Cannot enter the caretz repository root" ;;
+  esac
 fi
 export CLAUDE_PROJECT_DIR="$root"
 

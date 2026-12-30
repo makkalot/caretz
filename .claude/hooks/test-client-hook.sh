@@ -49,9 +49,30 @@ input=$(jq -n --arg cwd "$repo" --arg command $'*** Begin Patch\r\n*** Add File:
 expect codex edit "$input" 0 ''
 
 input=$(jq -n --arg cwd "$fixture/missing" '{cwd:$cwd,toolCall:{args:{CommandLine:"git status"}}}')
-expect agy bash "$input" 0 '"decision": "deny"'
+expect agy bash "$input" 0 '{}'
 input=$(jq -n --arg cwd "$fixture/missing" '{cwd:$cwd,tool_input:{command:"git status"}}')
-expect codex bash "$input" 2 'Cannot enter'
+expect codex bash "$input" 0 ''
+expect agy bash '{"toolCall":{"args":{"CommandLine":"git status"}}}' 0 '{}'
+expect codex bash '{"tool_input":{"command":"git status"}}' 0 ''
+expect codex bash '{"cwd":42,"tool_input":{"command":"git status"}}' 2 'Cannot read the caretz hook working directory'
+
+# Outside the repo, relative edits fall back to the hook's repository root.
+(
+  cd "$fixture"
+  expect agy edit '{"toolCall":{"args":{"Path":"Makefile"}}}' 0 '"decision": "force_ask"'
+  input=$(jq -n --arg cwd "$fixture/missing" \
+    '{cwd:$cwd,tool_input:{command:"*** Begin Patch\n*** Update File: Makefile\n*** End Patch"}}')
+  expect codex edit "$input" 2 'part of the checks'
+)
+
+# Inside the repo, preserve the hook process's subdirectory for relative edits.
+(
+  cd "$repo/.github"
+  expect agy edit '{"toolCall":{"args":{"Path":"workflow.yml"}}}' 0 '"decision": "force_ask"'
+  input=$(jq -n '{tool_input:{command:"*** Begin Patch\n*** Add File: workflow.yml\n*** End Patch"}}')
+  expect codex edit "$input" 2 'part of the checks'
+)
+
 input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,tool_input:{command:0}}')
 expect codex bash "$input" 2 'Cannot read Codex command'
 
