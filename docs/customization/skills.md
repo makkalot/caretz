@@ -72,9 +72,19 @@ Codex. Its built-in `/review` runs Codex's own reviewer.
 
 ## Run the Repository Guardrails
 
-Use a trusted checkout with Bash, jq, Python 3.10+, Git, and Go installed. Antigravity
-loads `.agents/hooks.json`. To apply the same command permission lists
-as Claude Code for a session, start from the repository root with:
+Use a trusted checkout with Bash, jq, Python 3.10+, Git, and Go installed.
+Antigravity loads `.agents/hooks.json`. To keep the Claude command rules
+across Antigravity sessions, select a dedicated Caretz project in
+`/projects`, open `/permissions`, and
+save the converted rules under **Project** in their Allow, Ask, and Deny
+lists. The CLI stores these with the local project record under
+`~/.gemini/config/projects/`. Print the rules to enter with:
+
+```sh
+jq -f .claude/hooks/agy-settings.jq .claude/settings.json
+```
+
+To try the same rules in a single session:
 
 ```sh
 settings=$(jq -cf .claude/hooks/agy-settings.jq .claude/settings.json) &&
@@ -84,9 +94,38 @@ settings=$(jq -cf .claude/hooks/agy-settings.jq .claude/settings.json) &&
 Codex loads project config and hooks only when you trust the project.
 Approve its hooks in `/hooks` after trusting it.
 `.codex/config.toml` selects workspace-write isolation and on-request
-approval. The command guard and stop checks use the same scripts in all
-three clients. Antigravity asks before edits to protected checks. Codex
-blocks those patches and asks you to apply them yourself.
+approval. Antigravity and Claude ask before edits to protected checks.
+Codex blocks those patches by default. When you have approved a change
+to the checks themselves, start a separate maintenance session with:
+
+```sh
+CARETZ_MAINTENANCE=1 bash scripts/dev-agent.sh codex
+```
+
+Maintenance removes the protected-edit hook block. Codex still applies
+its regular sandbox and approval policy.
+
+### Headless runs
+
+Set `CARETZ_HEADLESS=1` explicitly when starting an unattended run in an
+isolated checkout. Use the launcher so the environment reaches the hooks
+and Claude and Antigravity start with the appropriate permission flags.
+Print mode alone leaves the interactive rules in effect.
+
+```sh
+CARETZ_HEADLESS=1 bash scripts/dev-agent.sh claude -p "Run the requested task"
+CARETZ_HEADLESS=1 bash scripts/dev-agent.sh agy -p "Run the requested task"
+CARETZ_HEADLESS=1 bash scripts/dev-agent.sh codex exec "Run the requested task"
+```
+
+The shared Bash guard and Stop checks still run. The protected-edit
+guard steps aside. The Claude launcher loads the repository hooks without
+the repository's permission lists. Antigravity skips permission prompts
+with its native flag and still honors explicit denies. Codex automatically
+approves its repository Git prompts through the permission hook when
+they match a single commit, push, or hard reset command. Other Codex
+sandbox restrictions and approvals still apply. The mode changes prompts
+for an authorized task. It does not grant authorization to commit or push.
 
 Use inline commit messages and GitHub bodies with Antigravity and Codex
 so their shell preflight can check attribution without reading files.

@@ -69,4 +69,20 @@ check deny "generated line in a --body-file" "gh pr edit 32 --body-file $tmp/sig
 check allow "plain --body-file" "gh pr edit 32 --body-file $tmp/plain.md"
 check deny "trailer in a commit message file" "git commit -F $tmp/msg.txt"
 
-exit $fail
+(
+  export CARETZ_HEADLESS=1
+  check deny "headless in-place sed" 'sed -i s/a/b/ README.md'
+  check deny "headless in-place Perl" 'perl -pi -e s/a/b/ README.md'
+  check deny "headless heredoc to file" $'cat > README.md <<EOF\nprobe\nEOF'
+  check deny "headless agent attribution" 'git commit -m "Co-Authored-By: Codex <agent@example.invalid>"'
+  check allow "headless plain commit" 'git commit -m "Fix"'
+  exit "$fail"
+) || exit 1
+
+edit_input='{"tool_input":{"file_path":"Makefile"}}'
+interactive=$(CARETZ_HEADLESS=0 bash "$(dirname "$0")/guard-checks.sh" <<<"$edit_input")
+headless=$(CARETZ_HEADLESS=1 bash "$(dirname "$0")/guard-checks.sh" <<<"$edit_input")
+jq -e '.hookSpecificOutput.permissionDecision == "ask"' <<<"$interactive" >/dev/null || exit 1
+[ -z "$headless" ] || exit 1
+
+exit "$fail"

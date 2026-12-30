@@ -4,6 +4,8 @@
 # check and CI files ask you first instead of going through silently.
 set -uo pipefail
 
+[ "${CARETZ_HEADLESS:-}" = 1 ] && exit 0
+
 path=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
 root="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 rel="${path#"$root"/}"

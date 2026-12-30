@@ -42,6 +42,8 @@ if ! cwd=$(jq -er 'objects | .cwd | if . == null then "" else strings end' <<<"$
   exit
 fi
 if [ -z "$cwd" ] || ! CDPATH= cd -- "$cwd" 2>/dev/null; then
+  # Never approve an escalation when its actual working directory is unknown.
+  [ "$event" != permission ] || exit 0
   # Resumed conversations can retain a removed worktree in their payload.
   case "$(pwd -P 2>/dev/null)" in
     "$root"|"$root"/*) ;;
@@ -78,6 +80,9 @@ case "$event" in
       }' <<<"$patch") || reject "Cannot parse Codex patch targets"
       [ -n "$paths" ] || reject "Cannot determine Codex patch targets"
     fi
+    if [ "$client" = codex ] && [ "${CARETZ_MAINTENANCE:-}" = 1 ]; then
+      exit 0
+    fi
     while IFS= read -r path; do
       [ -n "$path" ] || reject "Empty edit path"
       # Check both the named entry and the resolved target. New files can
@@ -108,11 +113,31 @@ for target in dict.fromkeys((os.path.abspath(path), entry, resolve(path))):
         if [ "$client" = agy ]; then
           jq -n --arg reason "$reason" '{decision: "force_ask", reason: $reason}'
         else
-          reject "$reason Codex cannot request approval for this patch. Ask the maintainer to apply it."
+          reject "$reason Start Codex with CARETZ_MAINTENANCE=1 for approved maintenance."
         fi
         exit
       fi
     done <<<"$paths"
+    ;;
+  permission)
+    if [ "$client" != codex ] || [ "${CARETZ_HEADLESS:-}" != 1 ]; then
+      exit 0
+    fi
+    case "$(pwd -P)" in
+      "$root"|"$root"/*) ;;
+      *) exit 0 ;;
+    esac
+    command=$(jq -er 'select(.tool_name == "Bash") | .tool_input.command | strings' <<<"$input") || exit 0
+    # Only auto-approve the three repository Git prompts. Leave compound
+    # commands and other sandbox escalations to the normal approval flow.
+    case "$command" in
+      *[';&|<>`$(){}*?']*|*'['*|*']'*|*\\*|*$'\n'*|*$'\r'*) exit 0 ;;
+      'git commit'|'git commit '*|'git push'|'git push '*|'git reset --hard'|'git reset --hard '*) ;;
+      *) exit 0 ;;
+    esac
+    if bash "$hooks/guard-bash.sh" --inline-attribution-only <<<"$input" >/dev/null 2>&1; then
+      printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+    fi
     ;;
   stop)
     if [ "$client" = agy ]; then

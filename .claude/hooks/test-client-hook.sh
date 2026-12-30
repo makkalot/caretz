@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CARETZ_HEADLESS CARETZ_MAINTENANCE
 
 hooks=$(cd "$(dirname "$0")" && pwd -P)
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 repo="$fixture/repo"
 mkdir -p "$repo/.claude/hooks" "$repo/.github"
-cp "$hooks"/{client-hook,guard-checks,guard-bash}.sh "$repo/.claude/hooks/"
+cp "$hooks"/{client-hook,guard-checks,guard-bash,stop-checks}.sh "$repo/.claude/hooks/"
 ln -s "$repo" "$fixture/checkout"
 ln -s .github "$repo/checks"
 ln -s Makefile "$repo/build-check"
@@ -82,4 +83,54 @@ expect codex bash "$input" 2 'Use an inline commit message'
 input=$(jq -n --arg cwd "$repo" \
   '{cwd:$cwd,toolCall:{args:{CommandLine:"git commit --dry-run --file=missing.txt"}}}')
 expect agy bash "$input" 0 'Use an inline commit message'
+
+input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,toolCall:{args:{Path:"Makefile"}}}')
+expect agy edit "$input" 0 '"decision": "force_ask"'
+CARETZ_HEADLESS=1 expect agy edit "$input" 0 '{}'
+CARETZ_MAINTENANCE=1 expect agy edit "$input" 0 '"decision": "force_ask"'
+
+patch=$(printf '*** Begin Patch\n*** Update File: Makefile\n*** End Patch\n')
+input=$(jq -n --arg cwd "$repo" --arg command "$patch" '{cwd:$cwd,tool_input:{command:$command}}')
+expect codex edit "$input" 2 'part of the checks'
+CARETZ_HEADLESS=1 expect codex edit "$input" 0 ''
+CARETZ_MAINTENANCE=1 expect codex edit "$input" 0 ''
+CARETZ_HEADLESS=true expect codex edit "$input" 2 'part of the checks'
+
+for command in "git commit -m 'fixture'" "git push --dry-run" "git reset --hard HEAD"; do
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
+  expect codex permission "$input" 0 ''
+  CARETZ_MAINTENANCE=1 expect codex permission "$input" 0 ''
+  CARETZ_HEADLESS=1 expect codex permission "$input" 0 '"behavior":"allow"'
+done
+for command in 'git commit --dry-run; git status' 'git commit -F missing.txt' 'git status'; do
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
+  CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
+done
+
+input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,toolCall:{args:{CommandLine:"sed -i s/a/b/ README.md"}}}')
+CARETZ_HEADLESS=1 expect agy bash "$input" 0 '"decision": "deny"'
+input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,tool_input:{command:"sed -i s/a/b/ README.md"}}')
+CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
+
+# The shared Stop script still attempts Go validation after a headless edit.
+(
+  export TMPDIR="$fixture"
+  git() { [[ "$1" != diff ]] || printf 'fixture.go\n'; }
+  go() { printf 'fixture build failure\n' >&2; return 1; }
+  export -f git go
+  input=$(jq -n --arg cwd "$repo" \
+    '{cwd:$cwd,conversationId:"agy-headless",fullyIdle:true,terminationReason:"NO_TOOL_CALL"}')
+  CARETZ_HEADLESS=1 expect agy stop "$input" 0 '"decision": "continue"'
+  input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,session_id:"codex-headless"}')
+  CARETZ_HEADLESS=1 expect codex stop "$input" 2 'fixture build failure'
+  if CARETZ_HEADLESS=1 CLAUDE_PROJECT_DIR="$repo" bash "$hooks/stop-checks.sh" \
+    <<< '{"session_id":"claude-headless"}' >/dev/null 2>&1; then
+    printf 'Claude Stop unexpectedly accepted a broken build\n' >&2
+    exit 1
+  else
+    test "$?" -eq 2
+  fi
+)
 printf 'Hook adapter checks passed.\n'
