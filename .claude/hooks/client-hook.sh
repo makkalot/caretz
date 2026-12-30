@@ -66,7 +66,8 @@ case "$event" in
     ;;
   edit)
     if [ "$client" = agy ]; then
-      paths=$(jq -er '.toolCall.args.Path | strings | select(length > 0)' <<<"$input") ||
+      paths=$(jq -er '.toolCall.args.Path | strings | select(length > 0 and
+        (explode | all(. != 0 and . != 10 and . != 13)))' <<<"$input") ||
         reject "Cannot read Antigravity edit path"
     else
       patch=$(jq -er '.tool_input.command | strings' <<<"$input") ||
@@ -135,6 +136,7 @@ for target in dict.fromkeys((os.path.abspath(path), entry, resolve(path))):
       'git commit'|'git commit '*|'git push'|'git push '*|'git reset --hard'|'git reset --hard '*) ;;
       *) exit 0 ;;
     esac
+    python3 -I "$hooks/git-command.py" approve <<<"$command" || exit 0
     if bash "$hooks/guard-bash.sh" --inline-attribution-only <<<"$input" >/dev/null 2>&1; then
       printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
     fi

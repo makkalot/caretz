@@ -7,7 +7,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 repo="$fixture/repo"
 mkdir -p "$repo/.claude/hooks" "$repo/.github"
-cp "$hooks"/{client-hook,guard-checks,guard-bash,stop-checks}.sh "$repo/.claude/hooks/"
+cp "$hooks"/{client-hook,guard-checks,guard-bash,stop-checks}.sh "$hooks/git-command.py" "$repo/.claude/hooks/"
 ln -s "$repo" "$fixture/checkout"
 ln -s .github "$repo/checks"
 ln -s Makefile "$repo/build-check"
@@ -44,6 +44,12 @@ done
 input=$(jq -n --arg cwd "$repo" --arg path "$fixture/checkout/checks/new.yml" \
   '{cwd:$cwd,toolCall:{args:{Path:$path}}}')
 expect agy edit "$input" 0 '"decision": "force_ask"'
+
+for path in $'line\nbreak' $'trailing\n'; do
+  ln -s Makefile "$repo/$path"
+  input=$(jq -n --arg cwd "$repo" --arg path "$path" '{cwd:$cwd,toolCall:{args:{Path:$path}}}')
+  expect agy edit "$input" 0 '"decision": "deny"'
+done
 
 input=$(jq -n --arg cwd "$repo" --arg command $'*** Begin Patch\r\n*** Add File: ordinary.txt\r\n*** End Patch\r\n' \
   '{cwd:$cwd,tool_input:{command:$command}}')
@@ -96,12 +102,29 @@ CARETZ_HEADLESS=1 expect codex edit "$input" 0 ''
 CARETZ_MAINTENANCE=1 expect codex edit "$input" 0 ''
 CARETZ_HEADLESS=true expect codex edit "$input" 2 'part of the checks'
 
-for command in "git commit -m 'fixture'" "git push --dry-run" "git reset --hard HEAD"; do
+for command in "git commit -m 'fixture'" "git push --dry-run origin HEAD:refs/heads/probe" \
+  "git push -u origin main" "git reset --hard HEAD"; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
     '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
   expect codex permission "$input" 0 ''
   CARETZ_MAINTENANCE=1 expect codex permission "$input" 0 ''
   CARETZ_HEADLESS=1 expect codex permission "$input" 0 '"behavior":"allow"'
+done
+for command in 'git push --receive-pack=probe origin' 'git push --exec=probe origin' \
+  'git push --receiv=probe origin' 'git push --exe=probe origin' \
+  'git push --repo=origin' 'git push "--receive-pack=probe" origin'; do
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
+  CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
+done
+
+for option in '-Ffixture.txt' '-aFfixture.txt' '-aF fixture.txt' '-tfixture.txt' \
+  '-at fixture.txt' '--template=fixture.txt' '--pathspec-from-file fixture.txt' \
+  '--paths=fixture.txt' '"-Ffixture.txt"'; do
+  input=$(jq -n --arg cwd "$repo" --arg command "git commit $option" \
+    '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
+  expect codex bash "$input" 2 'Use an inline commit message'
+  CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
 done
 for command in 'git commit --dry-run; git status' 'git commit -F missing.txt' 'git status'; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
