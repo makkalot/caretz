@@ -73,22 +73,12 @@ Codex. Its built-in `/review` runs Codex's own reviewer.
 ## Run the Repository Guardrails
 
 Use a trusted checkout with Bash, jq, Python 3.10+, Git, and Go installed.
-Antigravity loads `.agents/hooks.json`. To keep the Claude command rules
-across Antigravity sessions, select a dedicated Caretz project in
-`/projects`, open `/permissions`, and
-save the converted rules under **Project** in their Allow, Ask, and Deny
-lists. The CLI stores these with the local project record under
-`~/.gemini/config/projects/`. Print the rules to enter with:
+Start Antigravity through the launcher to load the repository hooks and
+apply the Claude command rules for that session, including all 65 allows.
+The launcher exits if settings conversion fails.
 
 ```sh
-jq -f .claude/hooks/agy-settings.jq .claude/settings.json
-```
-
-To try the same rules in a single session:
-
-```sh
-settings=$(jq -cf .claude/hooks/agy-settings.jq .claude/settings.json) &&
-  agy --sandbox --settings "$settings"
+bash scripts/dev-agent.sh agy
 ```
 
 Codex loads project config and hooks only when you trust the project.
@@ -121,11 +111,12 @@ CARETZ_HEADLESS=1 bash scripts/dev-agent.sh codex exec "Run the requested task"
 The shared Bash guard and Stop checks still run. The protected-edit
 guard steps aside. The Claude launcher loads the repository hooks without
 the repository's permission lists. Antigravity skips permission prompts
-with its native flag and still honors explicit denies. Codex automatically
-approves its repository Git prompts through the permission hook when
-they match a single commit, push, or hard reset command. Other Codex
-sandbox restrictions and approvals still apply. The mode changes prompts
-for an authorized task. It does not grant authorization to commit or push.
+with its native flag and still honors explicit denies. Codex only
+auto-approves Git requests that use the allowed options. Auto-approved
+pushes must name a configured Caretz remote. Workspace-write still
+keeps Git metadata read-only, so leave headless Codex commits to the
+maintainer or orchestrator. Sandbox restrictions and other approvals
+still apply.
 
 Use inline commit messages and GitHub bodies with Antigravity and Codex
 so their shell preflight can check attribution without reading files.

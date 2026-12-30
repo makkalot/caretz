@@ -123,7 +123,8 @@ for directory in "$repo/ordinary" "$repo/nested/checkout"; do
   done
 done
 
-for command in "git commit -m 'fixture'" "git push --dry-run origin HEAD:refs/heads/probe" \
+for command in "git commit -m 'fixture'" "git commit --dry-run -m 'fixture'" \
+  "git push --dry-run origin HEAD:refs/heads/probe" "git push origin main" \
   "git push -u origin main" "git reset --hard HEAD"; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
     '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
@@ -141,7 +142,9 @@ for command in 'git push --receive-pack=probe origin' 'git push --exec=probe ori
 done
 
 for command in 'gh pr create -Ffixture.txt' 'gh pr create -dFfixture.txt' \
-  'gh pr review 123 -aF fixture.txt' 'gh issue comment 123 "-Ffixture.txt"'; do
+  'gh pr review 123 -aF fixture.txt' 'gh issue comment 123 "-Ffixture.txt"' \
+  'gh pr create -l "--" -Fmissing.md' 'gh pr create -- --body-file=missing.md' \
+  'gh pr create --bo "fixture"'; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
     '{cwd:$cwd,tool_input:{command:$command}}')
   expect codex bash "$input" 2 'Use an inline commit message or GitHub body'
@@ -149,7 +152,7 @@ for command in 'gh pr create -Ffixture.txt' 'gh pr create -dFfixture.txt' \
     '{cwd:$cwd,toolCall:{args:{CommandLine:$command}}}')
   expect agy bash "$input" 0 'Use an inline commit message or GitHub body'
 done
-input=$(jq -n --arg cwd "$repo" --arg command "gh pr create -b 'Mention -Ffixture.txt'" \
+input=$(jq -n --arg cwd "$repo" --arg command "gh pr create -l '--' -b 'Mention -Ffixture.txt'" \
   '{cwd:$cwd,tool_input:{command:$command}}')
 expect codex bash "$input" 0 ''
 
@@ -161,7 +164,14 @@ for option in '-Ffixture.txt' '-aFfixture.txt' '-aF fixture.txt' '-tfixture.txt'
   expect codex bash "$input" 2 'Use an inline commit message'
   CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
 done
-for command in 'git commit --dry-run; git status' 'git commit -F missing.txt' 'git status'; do
+for command in 'git commit --dry-run; git status' 'git commit -F missing.txt' 'git status' \
+  'git commit --me "--" --pathspec-from-file=missing.txt' \
+  'git commit --author "--" -Fmissing.txt' \
+  'git commit --me "--" --template=missing.txt' \
+  'git commit -m fixture --' 'git commit --dry -m fixture' \
+  'git reset --hard --pathspec-from-file=missing.txt' \
+  'git reset --hard --paths=missing.txt' 'git reset --hard -- HEAD' \
+  'git push -- origin main' 'git push --dry origin main'; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
     '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
   CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
@@ -190,5 +200,28 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   else
     test "$?" -eq 2
   fi
+)
+
+# Capture launcher arguments without starting Antigravity.
+(
+  exec() {
+    printf '%s\n' "$@"
+    exit 0
+  }
+  export -f exec
+  launcher="$hooks/../../scripts/dev-agent.sh"
+  output=$(bash "$launcher" agy)
+  settings=$(printf '%s\n' "$output" | tail -n 1)
+  [[ "$output" == $'agy\n--sandbox\n--settings\n'* ]]
+  jq -e '(.permissions | map_values(length)) == {allow: 65, ask: 3, deny: 2}' \
+    <<<"$settings" >/dev/null
+  output=$(CARETZ_HEADLESS=1 bash "$launcher" agy)
+  [[ "$output" == $'agy\n--sandbox\n--dangerously-skip-permissions' ]]
+
+  jq() { return 12; }
+  export -f jq
+  status=0
+  output=$(bash "$launcher" agy) || status=$?
+  [[ "$status" == 12 && -z "$output" ]]
 )
 printf 'Hook adapter checks passed.\n'

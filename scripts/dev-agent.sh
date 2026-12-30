@@ -22,7 +22,8 @@ case "$client" in
     if [ "${CARETZ_HEADLESS:-}" = 1 ]; then
       exec agy --sandbox --dangerously-skip-permissions "$@"
     fi
-    exec agy --sandbox "$@"
+    settings=$(jq -cf .claude/hooks/agy-settings.jq .claude/settings.json)
+    exec agy --sandbox --settings "$settings" "$@"
     ;;
   codex)
     printf '%s\n' 'Verify Codex trusts this checkout and its hooks are approved in /hooks. Untrusted project configuration disables the Caretz guards.' >&2

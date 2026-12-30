@@ -7,57 +7,80 @@ import subprocess
 import sys
 
 
-def has_commit_file_option(tokens):
-    # Find commit invocations, including Git with global options.
+def positionals_for(args, flags, value_options=()):
+    """Return operands, or None for options outside the exact allowlist."""
+    positionals = []
+    args = iter(args)
+    for arg in args:
+        if not arg.startswith("-"):
+            positionals.append(arg)
+        elif arg not in flags:
+            name, equals, _ = arg.partition("=")
+            if name not in value_options or (equals and not name.startswith("--")):
+                return None
+            if not equals and next(args, None) is None:
+                return None
+    return positionals
+
+
+def safe_commit(args):
+    flags = {
+        "-a", "--all", "--amend", "--allow-empty", "--allow-empty-message",
+        "--dry-run", "--no-edit", "-q", "--quiet", "-s", "--signoff",
+        "-v", "--verbose",
+    }
+    return positionals_for(args, flags, {"-m", "--message", "--author", "--date"}) is not None
+
+
+def safe_reset(args):
+    refs = positionals_for(args, {"-q", "--quiet"})
+    return refs is not None and (
+        not refs or (len(refs) == 1 and re.fullmatch(r"[A-Za-z0-9_./@~^+-]+", refs[0]))
+    )
+
+
+def safe_github(action, args):
+    flags = {
+        "-d", "--draft", "-f", "--fill", "--fill-first", "--fill-verbose",
+        "--edit-last", "--create-if-none",
+    }
+    value_options = {
+        "-b", "--body", "-t", "--title", "-l", "--label", "--add-label",
+        "--remove-label", "-B", "--base", "-H", "--head", "-R", "--repo",
+        "-r", "--reviewer", "-m", "--milestone", "-p", "--project",
+        "--assignee", "--add-assignee", "--remove-assignee",
+    }
+    if action == "review":
+        flags |= {"-a", "--approve", "-c", "--comment", "-r", "--request-changes"}
+    else:
+        value_options.add("-a")
+    return positionals_for(args, flags, value_options) is not None
+
+
+def safe_inline(tokens):
     for index, token in enumerate(tokens):
-        if os.path.basename(token) != "git":
+        executable = os.path.basename(token)
+        if executable not in {"git", "gh"}:
             continue
-        args = iter(tokens[index + 1 :])
-        for arg in args:
+        args = []
+        compound = False
+        for arg in tokens[index + 1 :]:
             if re.fullmatch(r"[;|&()]+", arg):
+                compound = True
                 break
-            if arg == "commit":
-                break
-        else:
-            continue
-        if arg != "commit":
-            continue
-        for arg in args:
-            if arg == "--" or re.fullmatch(r"[;|&()]+", arg):
-                break
-            if arg in ("--message", "--reuse-message", "--reedit-message") or re.fullmatch(
-                r"-[aeinopqsvz]*[mCc]", arg
-            ):
-                next(args, None)
-                continue
-            option = arg.split("=", 1)[0]
-            if option.startswith("--") and len(option) > 2 and any(
-                name.startswith(option)
-                for name in ("--file", "--template", "--pathspec-from-file")
-            ):
-                return True
-            if re.match(r"-[aeinopqsvz]*[Ft]", option):
-                return True
-    return False
-
-
-def has_github_body_file_option(tokens):
-    for index, token in enumerate(tokens):
-        if os.path.basename(token) != "gh" or index + 2 >= len(tokens):
-            continue
-        group, action = tokens[index + 1 : index + 3]
-        if group not in ("pr", "issue") or action not in ("create", "edit", "comment", "review"):
-            continue
-        args = iter(tokens[index + 3 :])
-        for arg in args:
-            if arg == "--" or re.fullmatch(r"[;|&()]+", arg):
-                break
-            if arg in ("-b", "--body", "-t", "--title"):
-                next(args, None)
-                continue
-            if arg.split("=", 1)[0] == "--body-file" or re.match(r"-[acdefrwy]*F", arg):
-                return True
-    return False
+            args.append(arg)
+        if executable == "git" and "commit" in args:
+            if compound or not safe_commit(args[args.index("commit") + 1 :]):
+                return False
+        if executable == "gh":
+            for i, (group, action) in enumerate(zip(args, args[1:])):
+                if group in {"pr", "issue"} and action in {"create", "edit", "comment", "review"}:
+                    if positionals_for(args[:i], set(), {"-R", "--repo"}) != []:
+                        return False
+                    if compound or not safe_github(action, args[i + 2 :]):
+                        return False
+                    break
+    return True
 
 
 def safe_push(args, root):
@@ -66,13 +89,7 @@ def safe_push(args, root):
         "--porcelain", "--atomic", "--force-with-lease",
         "-u", "--set-upstream", "--tags", "--follow-tags",
     }
-    positionals = []
-    for arg in args:
-        if arg.startswith("-"):
-            if arg not in options:
-                return False
-        else:
-            positionals.append(arg)
+    positionals = positionals_for(args, options)
     if not positionals:
         # An implicit destination depends on branch and user configuration.
         return False
@@ -101,9 +118,11 @@ except ValueError:
     sys.exit(1)
 
 if sys.argv[1] == "inline":
-    sys.exit(has_commit_file_option(words) or has_github_body_file_option(words))
+    sys.exit(0 if safe_inline(words) else 1)
 if words[:2] == ["git", "push"]:
     sys.exit(0 if safe_push(words[2:], sys.argv[2]) else 1)
-if words[:2] == ["git", "commit"] or words[:3] == ["git", "reset", "--hard"]:
-    sys.exit(has_commit_file_option(words))
+if words[:2] == ["git", "commit"]:
+    sys.exit(0 if safe_commit(words[2:]) else 1)
+if words[:3] == ["git", "reset", "--hard"]:
+    sys.exit(0 if safe_reset(words[3:]) else 1)
 sys.exit(1)
