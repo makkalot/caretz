@@ -7,6 +7,7 @@ import (
 
 	"github.com/makkalot/caretz/lib/eventing"
 	"github.com/makkalot/caretz/lib/llm"
+	"github.com/makkalot/caretz/lib/types"
 )
 
 func TestEstimateMessageTokens(t *testing.T) {
@@ -466,6 +467,58 @@ func TestGetSummaryPromptEvent_IncludesActiveUserRequest(t *testing.T) {
 		if !strings.Contains(msg.Content, want) {
 			t.Fatalf("summary prompt missing active request context %q: %q", want, msg.Content)
 		}
+	}
+}
+
+func TestRestoreContextWithObsoleteHistory(t *testing.T) {
+	for _, scope := range []string{"legacy", conversationScope, activeToolChainScope} {
+		t.Run(scope, func(t *testing.T) {
+			store, _, cleanup := setupContextSessionStore(t)
+			defer cleanup()
+			const id = "ch-1"
+			user := func(content string) *types.Event {
+				return eventing.NewLLMUserMessage(id, "parent-1", 0, llm.Message{Role: llm.RoleUser, Content: content})
+			}
+			summary := func(content, scope string, active, cut uint64) *types.Event {
+				return eventing.NewLLMAgentSummaryResponseWithMetadata(id, "parent-1", 0,
+					llm.Message{Role: llm.RoleAssistant, Content: content}, llm.Usage{}, 0, scope, active, cut)
+			}
+			unknown := user("discarded")
+			unknown.EventType = "OldUnknownEvent.Created"
+			obsolete := user("ignored")
+			obsolete.EventType = "ToolBatchSummaryPrompt.Created"
+			latest := summary("latest summary", "", 0, 0)
+			switch scope {
+			case conversationScope:
+				latest = summary("latest summary", scope, 0, 3)
+			case activeToolChainScope:
+				latest = summary("latest summary", scope, 1, 3)
+			}
+			events := []*types.Event{user("active request"), unknown, summary("earlier summary", "", 0, 0),
+				latest, obsolete, user("retained message")}
+			for i, event := range events {
+				event.Originator.Version = uint64(i + 1)
+				if err := store.contextStore.Append(event); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cm := NewCompactionManager(store, 5000, 1000, 300, "system prompt", 1024)
+			got, err := cm.RestoreContext(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scope == activeToolChainScope {
+				if len(got) == 0 || got[0].Role != llm.RoleUser || got[0].Content != "active request" {
+					t.Fatalf("restored context lost the active request: %+v", got)
+				}
+				got = got[1:]
+			}
+			if len(got) != 2 || !got[0].Synthetic || !strings.Contains(got[0].Content, "latest summary") ||
+				got[1].Role != llm.RoleUser || got[1].Content != "retained message" {
+				t.Fatalf("unexpected restored context: %+v", got)
+			}
+		})
 	}
 }
 
