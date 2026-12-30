@@ -1,0 +1,15 @@
+{
+  "caretz-development": {
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [{"command": "bash ../.claude/hooks/client-hook.sh agy bash"}]
+      },
+      {
+        "matcher": "^(edit_file|write_file)$",
+        "hooks": [{"command": "bash ../.claude/hooks/client-hook.sh agy edit"}]
+      }
+    ],
+    "Stop": [{"command": "bash ../.claude/hooks/client-hook.sh agy stop", "timeout": 900}]
+  }
+}

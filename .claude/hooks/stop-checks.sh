@@ -6,7 +6,7 @@
 set -uo pipefail
 
 input=$(cat)
-session=$(jq -r '.session_id // "unknown"' <<<"$input")
+session=$(jq -r '(.session_id // "unknown") | gsub("[^A-Za-z0-9_-]"; "_")' <<<"$input")
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 
 changed=$(
@@ -31,7 +31,7 @@ echo "$rounds" >"$counter"
 
 if [ "$rounds" -ge 3 ]; then
   rm -f "$counter"
-  jq -n '{systemMessage: "caretz: build/vet/tests still failing after 3 rounds. Claude stopped so you can take a look."}'
+  jq -n '{systemMessage: "caretz: build/vet/tests still failing after 3 rounds. The agent stopped so you can take a look."}'
   exit 0
 fi
 

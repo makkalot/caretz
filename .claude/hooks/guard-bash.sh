@@ -117,14 +117,23 @@ check() { # check TEXT DEPTH: deny if TEXT, read as shell code, breaks a rule
 
 check "$cmd" 0
 
+if [ "${1:-}" = --inline-attribution-only ] &&
+  [[ "$cmd" == *git*commit* || "$cmd" == *gh*pr* || "$cmd" == *gh*issue* ]]; then
+  python3 -I "$(dirname "$0")/git-command.py" <<<"$cmd" ||
+    deny "Use an inline commit message or GitHub body. This preflight does not read message files."
+fi
+
 # agent attribution on commits, PRs, issues and their comments (human
 # Co-Authored-By trailers are fine). Text passed in a file (git commit -F f,
 # gh --body-file f) is checked too.
 authored='(^|[;&|[:space:]])git[[:space:]].*commit|(^|[;&|[:space:]])gh[[:space:]]+(pr|issue)[[:space:]]+(create|edit|comment|review)'
-attribution='co-authored-by:[^"'"'"']*(claude|anthropic|openai|copilot|gpt|gemini)|generated with \[?claude'
+attribution='co-authored-by:[^"'"'"']*(claude|anthropic|openai|codex|copilot|gpt|gemini|antigravity)|generated with \[?(claude|codex|gemini|antigravity)'
 if grep -Eq "$authored" <<<"$cmd"; then
   text=$cmd
   while IFS= read -r f; do
+    if [ "${1:-}" = --inline-attribution-only ]; then
+      deny "Use an inline commit message or GitHub body. This preflight does not read message files."
+    fi
     [ "$f" != - ] && [ -f "$f" ] && text+=$'\n'$(cat -- "$f")
   done < <(grep -oE '(--body-file|--file|-F)[= ]+[^[:space:];&|]+' <<<"$cmd" |
            sed -E 's/^(--body-file|--file|-F)[= ]+//; s/^["'"'"']//; s/["'"'"']$//')

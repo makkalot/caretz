@@ -1,0 +1,5 @@
+prefix_rule(pattern = ["git", "commit"], decision = "prompt")
+prefix_rule(pattern = ["git", "push"], decision = "prompt")
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "prompt")
+prefix_rule(pattern = ["sed", "-i"], decision = "forbidden")
+prefix_rule(pattern = ["perl", "-i"], decision = "forbidden")
