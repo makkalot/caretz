@@ -38,8 +38,8 @@ decide() { # decide <category> <regex> <what it covers>
 }
 
 decide security \
-  '^(cmd|internal|lib|acp)/.*\.go$|^go\.mod$|^REVIEW\.md$|^\.claude/|^\.github/workflows/' \
-  "Go code, go.mod, REVIEW.md, hooks, CI"
+  '^(cmd|internal|lib|acp)/.*\.go$|^go\.mod$|^REVIEW\.md$|^\.claude/|^\.agents/skills/review/|^\.github/workflows/' \
+  "Go code, go.mod, REVIEW.md, agent configuration, hooks, CI"
 
 decide sandbox \
   '^internal/sandbox/|^docs/sandboxing/|^internal/(config|tools)/.*(sandbox|profile|permission|network|env)|^e2e/(working_safely|network_access|sandbox)' \

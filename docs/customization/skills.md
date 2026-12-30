@@ -46,3 +46,16 @@ Skills are instructions, not executable plugins. Supporting scripts or
 templates can live inside the skill directory and are readable because
 discovered resource directories are automatically added to the sandbox's
 readable roots.
+
+## Review a Caretz Change with Antigravity
+
+From the caretz repository root, run `/review` in Antigravity CLI or pass
+it as a headless prompt with `agy -p '/review'`. To select categories and
+a comparison base, run `agy -p '/review sandbox design against origin/main'`.
+The review covers the current checkout, including uncommitted changes. By
+default it compares against the merge base with `origin/main` (or `main`
+if `origin/main` is unavailable) and chooses categories from changed paths.
+
+Antigravity CLI 1.6.6 discovers `.agents/skills/review/SKILL.md` as `/review`
+and uses your configured default model. It shares the Claude Code review
+workflow and records each round in `.caretz/reviews/`.

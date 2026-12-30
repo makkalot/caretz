@@ -63,7 +63,12 @@ site/.hugo_build.lock
 Library/
 
 # Local agent skill installs and scratch SSH state
-.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/review/
+/.agents/skills/review/*
+!/.agents/skills/review/SKILL.md
 skills-lock.json
 .known_hosts.tmp
 __pycache__/

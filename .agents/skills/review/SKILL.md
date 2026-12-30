@@ -1,0 +1,40 @@
+---
+name: review
+description: Review the current caretz change against REVIEW.md with independent reviewers, deterministic verification, and a branch review log.
+---
+
+# Review a caretz change
+
+Run the workflow in `.claude/skills/review/SKILL.md` from the repository
+root. Read it now and follow all six steps. Use its body and helper
+scripts as written, with the Antigravity tool mappings below. The Claude
+frontmatter is specific to Claude Code.
+
+The prompt after `/review` can name any of `security`, `sandbox`, `e2e`,
+and `design` and an optional base ref. For example, `/review sandbox
+design against origin/main` runs those two categories against that base.
+With no arguments, use the shared workflow's defaults. The review covers
+the current checkout, including tracked and untracked working-tree changes.
+
+- Start the reviewers together with `invoke_subagent`, using the inherited
+  workspace so they see the current working tree. Start a fresh read-only
+  reviewer for each selected category. In each prompt include the category
+  and base ref and tell the reviewer to read and follow the body of
+  `.claude/agents/caretz-reviewer.md`. Wait for all reports before verifying.
+- When the shared workflow calls for a verifier, use `invoke_subagent` to
+  start one fresh verifier in the inherited workspace. Give it the round
+  number, new findings and rechecks specified by the workflow, and tell it
+  to read and follow the body of `.claude/agents/caretz-review-verifier.md`.
+  The verifier uses the shared scratch script and confines check edits and
+  execution to the scratch worktree.
+- Use Antigravity's default model selection for the session and its
+  subagents. The Claude role files supply instructions only. Use
+  Antigravity's file editing tools for the review log and scratch tests.
+- Tell reviewers and the verifier to use defensive security checks such
+  as static analysis or tests of expected safeguards. Use `Check: none`
+  when a finding would require developing or running an exploit to verify.
+  Apply this rule to checks saved by earlier rounds as well.
+
+Keep the shared log and report formats. For the closing triage referral,
+point to the Claude Code `/review-triage` skill at
+`.claude/skills/review-triage/SKILL.md`.
