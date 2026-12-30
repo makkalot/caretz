@@ -117,9 +117,10 @@ check() { # check TEXT DEPTH: deny if TEXT, read as shell code, breaks a rule
 
 check "$cmd" 0
 
-if [ "${1:-}" = --inline-attribution-only ] && [[ "$cmd" == *git*commit* ]]; then
+if [ "${1:-}" = --inline-attribution-only ] &&
+  [[ "$cmd" == *git*commit* || "$cmd" == *gh*pr* || "$cmd" == *gh*issue* ]]; then
   python3 -I "$(dirname "$0")/git-command.py" inline <<<"$cmd" ||
-    deny "Use an inline commit message. This preflight does not read commit files."
+    deny "Use an inline commit message or GitHub body. This preflight does not read message files."
 fi
 
 # agent attribution on commits, PRs, issues and their comments (human

@@ -102,6 +102,27 @@ CARETZ_HEADLESS=1 expect codex edit "$input" 0 ''
 CARETZ_MAINTENANCE=1 expect codex edit "$input" 0 ''
 CARETZ_HEADLESS=true expect codex edit "$input" 2 'part of the checks'
 
+input=$(jq -n --arg cwd "$repo" \
+  '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"git commit --dry-run"}}')
+CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
+git -C "$repo" init -q
+git -C "$repo" remote add origin https://example.invalid/caretz.git
+mkdir -p "$repo/ordinary" "$repo/nested/checkout" "$repo/unregistered"
+git -C "$repo/nested" init -q
+git -C "$repo/unregistered" init -q --bare
+
+for directory in "$repo/ordinary" "$repo/nested/checkout"; do
+  for command in "git commit -m 'fixture'" "git push --dry-run origin" "git reset --hard HEAD"; do
+    input=$(jq -n --arg cwd "$directory" --arg command "$command" \
+      '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
+    expected=''
+    if [ "$directory" = "$repo/ordinary" ]; then
+      expected='"behavior":"allow"'
+    fi
+    CARETZ_HEADLESS=1 expect codex permission "$input" 0 "$expected"
+  done
+done
+
 for command in "git commit -m 'fixture'" "git push --dry-run origin HEAD:refs/heads/probe" \
   "git push -u origin main" "git reset --hard HEAD"; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
@@ -112,11 +133,25 @@ for command in "git commit -m 'fixture'" "git push --dry-run origin HEAD:refs/he
 done
 for command in 'git push --receive-pack=probe origin' 'git push --exec=probe origin' \
   'git push --receiv=probe origin' 'git push --exe=probe origin' \
-  'git push --repo=origin' 'git push "--receive-pack=probe" origin'; do
+  'git push --repo=origin' 'git push "--receive-pack=probe" origin' \
+  'git push --dry-run unregistered' 'git push --dry-run'; do
   input=$(jq -n --arg cwd "$repo" --arg command "$command" \
     '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
   CARETZ_HEADLESS=1 expect codex permission "$input" 0 ''
 done
+
+for command in 'gh pr create -Ffixture.txt' 'gh pr create -dFfixture.txt' \
+  'gh pr review 123 -aF fixture.txt' 'gh issue comment 123 "-Ffixture.txt"'; do
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,tool_input:{command:$command}}')
+  expect codex bash "$input" 2 'Use an inline commit message or GitHub body'
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,toolCall:{args:{CommandLine:$command}}}')
+  expect agy bash "$input" 0 'Use an inline commit message or GitHub body'
+done
+input=$(jq -n --arg cwd "$repo" --arg command "gh pr create -b 'Mention -Ffixture.txt'" \
+  '{cwd:$cwd,tool_input:{command:$command}}')
+expect codex bash "$input" 0 ''
 
 for option in '-Ffixture.txt' '-aFfixture.txt' '-aF fixture.txt' '-tfixture.txt' \
   '-at fixture.txt' '--template=fixture.txt' '--pathspec-from-file fixture.txt' \

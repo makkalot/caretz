@@ -124,7 +124,8 @@ for target in dict.fromkeys((os.path.abspath(path), entry, resolve(path))):
     if [ "$client" != codex ] || [ "${CARETZ_HEADLESS:-}" != 1 ]; then
       exit 0
     fi
-    case "$(pwd -P)" in
+    workdir=$(pwd -P) || exit 0
+    case "$workdir" in
       "$root"|"$root"/*) ;;
       *) exit 0 ;;
     esac
@@ -136,7 +137,16 @@ for target in dict.fromkeys((os.path.abspath(path), entry, resolve(path))):
       'git commit'|'git commit '*|'git push'|'git push '*|'git reset --hard'|'git reset --hard '*) ;;
       *) exit 0 ;;
     esac
-    python3 -I "$hooks/git-command.py" approve <<<"$command" || exit 0
+    directory=$workdir
+    while [ "$directory" != "$root" ]; do
+      if [ -e "$directory/.git" ] || [ -L "$directory/.git" ]; then
+        exit 0
+      fi
+      directory=${directory%/*}
+    done
+    toplevel=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+    [ "$toplevel" = "$root" ] || exit 0
+    python3 -I "$hooks/git-command.py" approve "$root" <<<"$command" || exit 0
     if bash "$hooks/guard-bash.sh" --inline-attribution-only <<<"$input" >/dev/null 2>&1; then
       printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
     fi
