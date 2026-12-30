@@ -55,6 +55,7 @@ func ProjectKey(workspace string) string {
 
 // projectRoot finds the folder that identifies workspace's project: the main
 // checkout of the git repository that contains it, or workspace itself.
+// As in Git, an absolute GIT_CEILING_DIRECTORIES entry stops the parent search.
 func projectRoot(workspace string) string {
 	dir := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(dir); err == nil {
@@ -63,6 +64,7 @@ func projectRoot(workspace string) string {
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
+	ceilings := filepath.SplitList(os.Getenv("GIT_CEILING_DIRECTORIES"))
 	for current := dir; ; {
 		marker := filepath.Join(current, ".git")
 		if info, err := os.Lstat(marker); err == nil {
@@ -77,7 +79,7 @@ func projectRoot(workspace string) string {
 			}
 		}
 		parent := filepath.Dir(current)
-		if parent == current {
+		if parent == current || slices.Contains(ceilings, parent) {
 			return dir
 		}
 		current = parent

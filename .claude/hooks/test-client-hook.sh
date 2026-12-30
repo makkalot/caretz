@@ -168,7 +168,7 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   fi
 )
 
-# Capture launcher arguments without starting Antigravity.
+# Capture launcher arguments without starting the clients.
 (
   exec() {
     printf '%s\n' "$@"
@@ -176,6 +176,7 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   }
   export -f exec
   launcher="$hooks/../../scripts/dev-agent.sh"
+  launcher_root=$(cd "$hooks/../.." && pwd -P)
   output=$(bash "$launcher" agy)
   settings=$(printf '%s\n' "$output" | tail -n 1)
   [[ "$output" == $'agy\n--sandbox\n--settings\n'* ]]
@@ -189,5 +190,25 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   status=0
   output=$(bash "$launcher" agy) || status=$?
   [[ "$status" == 12 && -z "$output" ]]
+
+  exec() {
+    printf '%s\n' "$TMPDIR" "${GOCACHE:-}" "$@"
+    exit 0
+  }
+  export -f exec
+  output=$(TMPDIR="$fixture" GOCACHE="$fixture/cache" CARETZ_HEADLESS=0 bash "$launcher" codex)
+  [[ "$output" == "$fixture"$'\n'"$fixture/cache"$'\ncodex' ]]
+  for args in 'exec' 'exec resume'; do
+    read -r -a subcommand <<<"$args"
+    output=$(TMPDIR="$fixture" GOCACHE= CARETZ_HEADLESS=1 bash "$launcher" codex "${subcommand[@]}" "test prompt")
+    expected=$(printf '%s\n' "$launcher_root/.caretz/tmp" "$launcher_root/.caretz/go-cache" codex --sandbox workspace-write \
+      -c sandbox_workspace_write.network_access=true \
+      -c sandbox_workspace_write.exclude_tmpdir_env_var=true "${subcommand[@]}" "test prompt")
+    [[ "$output" == "$expected" && -d "$launcher_root/.caretz/tmp" && ! -e "$launcher_root/.caretz/tmp/.git" ]]
+    [[ -d "$launcher_root/.caretz/go-cache" && -w "$launcher_root/.caretz/go-cache" ]]
+  done
+
+  output=$(GOCACHE="$fixture/cache" CARETZ_HEADLESS=1 bash "$launcher" codex exec "test prompt")
+  [[ "$output" == "$launcher_root/.caretz/tmp"$'\n'"$fixture/cache"$'\n'codex$'\n'* ]]
 )
 printf 'Hook adapter checks passed.\n'

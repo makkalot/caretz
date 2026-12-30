@@ -117,6 +117,14 @@ An operation that requires approval is refused under `approval_policy = "never"`
 Workspace-write keeps Git metadata read-only. Leave headless Codex
 commits and pushes to the maintainer or orchestrator.
 
+For headless Codex, the launcher enables network access in the workspace-write
+sandbox so tests can open loopback sockets. This opens all network access,
+including external hosts. For both new and resumed runs, the launcher sets
+`TMPDIR` to the gitignored `.caretz/tmp` directory and defaults `GOCACHE` to
+the gitignored `.caretz/go-cache` directory. It creates these workspace
+directories as needed. Keep `.caretz/tmp` free of `.git` entries so memory
+tests can isolate their temporary workspaces.
+
 Use inline commit messages and GitHub bodies with Antigravity and Codex
 so their shell preflight can check attribution without reading files.
 The Stop hook runs Go checks with the hook process's permissions. Only

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/makkalot/caretz/e2e/story"
@@ -52,6 +53,13 @@ type memoryCase struct {
 func runMemoryCase(t *testing.T, c memoryCase, w where) {
 	t.Helper()
 	s := memoryPlacesFeature.Scenario(t, c.name+", config "+w.name)
+	// A temporary workspace can live inside the checkout running the test.
+	// Discover fixture repositories without reaching the enclosing checkout.
+	ceiling, err := filepath.EvalSymlinks(filepath.Dir(s.Env.Workspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Env.ExtraEnv = append(s.Env.ExtraEnv, "GIT_CEILING_DIRECTORIES="+ceiling)
 	if c.describe != "" {
 		s.Describe(c.describe)
 	}
