@@ -90,17 +90,19 @@ input=$(jq -n --arg cwd "$repo" \
   '{cwd:$cwd,toolCall:{args:{CommandLine:"git commit --dry-run --file=missing.txt"}}}')
 expect agy bash "$input" 0 'Use an inline commit message'
 
-input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,toolCall:{args:{Path:"Makefile"}}}')
-expect agy edit "$input" 0 '"decision": "force_ask"'
-CARETZ_HEADLESS=1 expect agy edit "$input" 0 '{}'
-CARETZ_MAINTENANCE=1 expect agy edit "$input" 0 '"decision": "force_ask"'
+for path in Makefile scripts/dev-agent.sh; do
+  input=$(jq -n --arg cwd "$repo" --arg path "$path" '{cwd:$cwd,toolCall:{args:{Path:$path}}}')
+  expect agy edit "$input" 0 '"decision": "force_ask"'
+  CARETZ_HEADLESS=1 expect agy edit "$input" 0 '{}'
+  CARETZ_MAINTENANCE=1 expect agy edit "$input" 0 '"decision": "force_ask"'
 
-patch=$(printf '*** Begin Patch\n*** Update File: Makefile\n*** End Patch\n')
-input=$(jq -n --arg cwd "$repo" --arg command "$patch" '{cwd:$cwd,tool_input:{command:$command}}')
-expect codex edit "$input" 2 'part of the checks'
-CARETZ_HEADLESS=1 expect codex edit "$input" 0 ''
-CARETZ_MAINTENANCE=1 expect codex edit "$input" 0 ''
-CARETZ_HEADLESS=true expect codex edit "$input" 2 'part of the checks'
+  patch=$(printf '*** Begin Patch\n*** Update File: %s\n*** End Patch\n' "$path")
+  input=$(jq -n --arg cwd "$repo" --arg command "$patch" '{cwd:$cwd,tool_input:{command:$command}}')
+  expect codex edit "$input" 2 'part of the checks'
+  CARETZ_HEADLESS=1 expect codex edit "$input" 0 ''
+  CARETZ_MAINTENANCE=1 expect codex edit "$input" 0 ''
+  CARETZ_HEADLESS=true expect codex edit "$input" 2 'part of the checks'
+done
 
 for command in 'gh pr create -Ffixture.txt' 'gh pr create -dFfixture.txt' \
   'gh pr review 123 -aF fixture.txt' 'gh issue comment 123 "-Ffixture.txt"' \
@@ -126,6 +128,21 @@ for option in '-Ffixture.txt' '-aFfixture.txt' '-aF fixture.txt' '-tfixture.txt'
     '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$command}}')
   expect codex bash "$input" 2 'Use an inline commit message'
 done
+
+for command in 'git -c commit.template=fixture.txt commit' \
+  'git -C "some directory" -c commit.template=fixture.txt commit' \
+  'git -C commit --no-pager commit -Ffixture.txt'; do
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,tool_input:{command:$command}}')
+  expect codex bash "$input" 2 'Use an inline commit message'
+  input=$(jq -n --arg cwd "$repo" --arg command "$command" \
+    '{cwd:$cwd,toolCall:{args:{CommandLine:$command}}}')
+  expect agy bash "$input" 0 'Use an inline commit message'
+done
+input=$(jq -n --arg cwd "$repo" --arg command 'git -C commit --no-pager commit -m "Fix"' \
+  '{cwd:$cwd,tool_input:{command:$command}}')
+expect codex bash "$input" 0 ''
+
 input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,toolCall:{args:{CommandLine:"sed -i s/a/b/ README.md"}}}')
 CARETZ_HEADLESS=1 expect agy bash "$input" 0 '"decision": "deny"'
 input=$(jq -n --arg cwd "$repo" '{cwd:$cwd,tool_input:{command:"sed -i s/a/b/ README.md"}}')

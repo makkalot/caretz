@@ -31,6 +31,25 @@ def safe_commit(args):
     return positionals_for(args, flags, {"-m", "--message", "--author", "--date"}) is not None
 
 
+def safe_git(args, compound):
+    args = iter(args)
+    for arg in args:
+        if arg == "-C":
+            # The directory operand can itself be named "commit".
+            next(args, None)
+        elif arg == "--no-pager":
+            continue
+        elif arg == "commit":
+            return not compound and safe_commit(args)
+        elif arg.startswith("-"):
+            # Unknown global options can alter commit behavior before the
+            # subcommand's own option checks, for example via Git config.
+            return "commit" not in args
+        else:
+            break
+    return True
+
+
 def safe_github(action, args):
     flags = {
         "-d", "--draft", "-f", "--fill", "--fill-first", "--fill-verbose",
@@ -61,9 +80,8 @@ def safe_inline(tokens):
                 compound = True
                 break
             args.append(arg)
-        if executable == "git" and "commit" in args:
-            if compound or not safe_commit(args[args.index("commit") + 1 :]):
-                return False
+        if executable == "git" and not safe_git(args, compound):
+            return False
         if executable == "gh":
             for i, (group, action) in enumerate(zip(args, args[1:])):
                 if group in {"pr", "issue"} and action in {"create", "edit", "comment", "review"}:
