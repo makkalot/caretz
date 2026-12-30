@@ -648,6 +648,29 @@ Feature: Which memory a workspace uses
     And the tool result for "call_1" in request 2 contains "Saved to project memory"
     And the system prompt in the last request does not contain "Deploys go through the release bot."
 
+  # Test: TestMemoryGitCeilingStopsRepositoryDiscovery (e2e/memory_places_test.go)
+  Scenario: a git discovery ceiling keeps a subfolder's memory separate, config with --config-root
+    My shell sets GIT_CEILING_DIRECTORIES to the repository root.
+    Given my caretz config is:
+      """
+      {"profiles": {"general": {"memory": {"review": {"enabled": false}}}}}
+      """
+    And the folder "." is a git repository
+    And a folder "workspaces/x"
+    And the assistant uses the "Memory" tool with:
+      """
+      {"action":"add","target":"project","section":"Facts","text":"Deploys go through the release bot."}
+      """
+    And the assistant replies "Saved"
+    And the assistant replies "Done"
+    When I work in "."
+    And I ask caretz "remember that deploys go through the release bot" with --memory
+    And I work in "workspaces/x"
+    And I ask caretz "how do we deploy?" with --memory
+    Then caretz finishes successfully
+    And the tool result for "call_1" in request 2 contains "Saved to project memory"
+    And the system prompt in the last request does not contain "Deploys go through the release bot."
+
   # Test: TestMemoryConfigRootKeepsProjectsApart (e2e/memory_places_test.go)
   Scenario: two workspaces that share a config root keep separate memory, config with --config-root
     A config root only changes where memory is kept; each project still gets its own.

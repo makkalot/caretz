@@ -46,6 +46,9 @@ type memoryCase struct {
 	setup    func(*story.Given)
 	from, to string
 	shared   bool
+
+	// ceilingAtRepoRoot prevents subfolders from discovering the fixture repo.
+	ceilingAtRepoRoot bool
 	// between runs after the fact is saved, before the session in to.
 	between func(*story.When)
 }
@@ -55,7 +58,11 @@ func runMemoryCase(t *testing.T, c memoryCase, w where) {
 	s := memoryPlacesFeature.Scenario(t, c.name+", config "+w.name)
 	// A temporary workspace can live inside the checkout running the test.
 	// Discover fixture repositories without reaching the enclosing checkout.
-	ceiling, err := filepath.EvalSymlinks(filepath.Dir(s.Env.Workspace))
+	ceilingDir := filepath.Dir(s.Env.Workspace)
+	if c.ceilingAtRepoRoot {
+		ceilingDir = s.Env.Workspace
+	}
+	ceiling, err := filepath.EvalSymlinks(ceilingDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +179,17 @@ func TestMemoryPlaces(t *testing.T) {
 			t.Run(c.name+"/"+w.name, func(t *testing.T) { runMemoryCase(t, c, w) })
 		}
 	}
+}
+
+func TestMemoryGitCeilingStopsRepositoryDiscovery(t *testing.T) {
+	runMemoryCase(t, memoryCase{
+		name:              "a git discovery ceiling keeps a subfolder's memory separate",
+		describe:          "My shell sets GIT_CEILING_DIRECTORIES to the repository root.",
+		setup:             func(g *story.Given) { g.GitRepo(".").Folder("workspaces/x") },
+		from:              ".",
+		to:                "workspaces/x",
+		ceilingAtRepoRoot: true,
+	}, where{"with --config-root", true})
 }
 
 // Table B: a config root only moves where memory is kept.

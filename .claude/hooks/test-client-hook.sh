@@ -176,7 +176,6 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   }
   export -f exec
   launcher="$hooks/../../scripts/dev-agent.sh"
-  launcher_root=$(cd "$hooks/../.." && pwd -P)
   output=$(bash "$launcher" agy)
   settings=$(printf '%s\n' "$output" | tail -n 1)
   [[ "$output" == $'agy\n--sandbox\n--settings\n'* ]]
@@ -190,6 +189,11 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   status=0
   output=$(bash "$launcher" agy) || status=$?
   [[ "$status" == 12 && -z "$output" ]]
+
+  mkdir -p "$repo/scripts"
+  cp "$launcher" "$repo/scripts/dev-agent.sh"
+  launcher="$repo/scripts/dev-agent.sh"
+  launcher_root=$(cd "$repo" && pwd -P)
 
   exec() {
     printf '%s\n' "$TMPDIR" "${GOCACHE:-}" "$@"
