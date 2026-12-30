@@ -42,8 +42,6 @@ if ! cwd=$(jq -er 'objects | .cwd | if . == null then "" else strings end' <<<"$
   exit
 fi
 if [ -z "$cwd" ] || ! CDPATH= cd -- "$cwd" 2>/dev/null; then
-  # Never approve an escalation when its actual working directory is unknown.
-  [ "$event" != permission ] || exit 0
   # Resumed conversations can retain a removed worktree in their payload.
   case "$(pwd -P 2>/dev/null)" in
     "$root"|"$root"/*) ;;
@@ -119,37 +117,6 @@ for target in dict.fromkeys((os.path.abspath(path), entry, resolve(path))):
         exit
       fi
     done <<<"$paths"
-    ;;
-  permission)
-    if [ "$client" != codex ] || [ "${CARETZ_HEADLESS:-}" != 1 ]; then
-      exit 0
-    fi
-    workdir=$(pwd -P) || exit 0
-    case "$workdir" in
-      "$root"|"$root"/*) ;;
-      *) exit 0 ;;
-    esac
-    command=$(jq -er 'select(.tool_name == "Bash") | .tool_input.command | strings' <<<"$input") || exit 0
-    # Only auto-approve the three repository Git prompts. Leave compound
-    # commands and other sandbox escalations to the normal approval flow.
-    case "$command" in
-      *[';&|<>`$(){}*?']*|*'['*|*']'*|*\\*|*$'\n'*|*$'\r'*) exit 0 ;;
-      'git commit'|'git commit '*|'git push'|'git push '*|'git reset --hard'|'git reset --hard '*) ;;
-      *) exit 0 ;;
-    esac
-    directory=$workdir
-    while [ "$directory" != "$root" ]; do
-      if [ -e "$directory/.git" ] || [ -L "$directory/.git" ]; then
-        exit 0
-      fi
-      directory=${directory%/*}
-    done
-    toplevel=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-    [ "$toplevel" = "$root" ] || exit 0
-    python3 -I "$hooks/git-command.py" approve "$root" <<<"$command" || exit 0
-    if bash "$hooks/guard-bash.sh" --inline-attribution-only <<<"$input" >/dev/null 2>&1; then
-      printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
-    fi
     ;;
   stop)
     if [ "$client" = agy ]; then

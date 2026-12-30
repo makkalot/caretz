@@ -111,12 +111,11 @@ CARETZ_HEADLESS=1 bash scripts/dev-agent.sh codex exec "Run the requested task"
 The shared Bash guard and Stop checks still run. The protected-edit
 guard steps aside. The Claude launcher loads the repository hooks without
 the repository's permission lists. Antigravity skips permission prompts
-with its native flag and still honors explicit denies. Codex only
-auto-approves Git requests that use the allowed options. Auto-approved
-pushes must name a configured Caretz remote. Workspace-write still
-keeps Git metadata read-only, so leave headless Codex commits to the
-maintainer or orchestrator. Sandbox restrictions and other approvals
-still apply.
+with its native flag and still honors explicit denies. In Codex, Git
+and GitHub commands follow Codex's normal sandbox and approval policy.
+An operation that requires approval is refused under `approval_policy = "never"`.
+Workspace-write keeps Git metadata read-only. Leave headless Codex
+commits and pushes to the maintainer or orchestrator.
 
 Use inline commit messages and GitHub bodies with Antigravity and Codex
 so their shell preflight can check attribution without reading files.

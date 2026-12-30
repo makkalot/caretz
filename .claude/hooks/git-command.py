@@ -1,9 +1,8 @@
-"""Inspect Git command arguments without executing the command."""
+"""Validate inline Git and GitHub message commands without executing them."""
 
 import os
 import re
 import shlex
-import subprocess
 import sys
 
 
@@ -30,13 +29,6 @@ def safe_commit(args):
         "-v", "--verbose",
     }
     return positionals_for(args, flags, {"-m", "--message", "--author", "--date"}) is not None
-
-
-def safe_reset(args):
-    refs = positionals_for(args, {"-q", "--quiet"})
-    return refs is not None and (
-        not refs or (len(refs) == 1 and re.fullmatch(r"[A-Za-z0-9_./@~^+-]+", refs[0]))
-    )
 
 
 def safe_github(action, args):
@@ -83,46 +75,42 @@ def safe_inline(tokens):
     return True
 
 
-def safe_push(args, root):
-    options = {
-        "-n", "--dry-run", "-q", "--quiet", "-v", "--verbose",
-        "--porcelain", "--atomic", "--force-with-lease",
-        "-u", "--set-upstream", "--tags", "--follow-tags",
-    }
-    positionals = positionals_for(args, options)
-    if not positionals:
-        # An implicit destination depends on branch and user configuration.
-        return False
-    remote, *refspecs = positionals
-    # An explicit destination must be a named remote, not a transport URL.
-    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", remote):
-        return False
-    if not all(
-        re.fullmatch(r"\+?[A-Za-z0-9_./-]+(?::[A-Za-z0-9_./-]+)?", ref)
-        for ref in refspecs
-    ):
-        return False
-    remotes = subprocess.run(
-        ["git", "-C", root, "remote"], capture_output=True, text=True, check=False
-    )
-    return remotes.returncode == 0 and remote in remotes.stdout.splitlines()
+def strip_shell_comments(command):
+    # shlex treats # inside an unquoted word as starting a comment too.
+    # Strip only shell comments, keeping literal hashes and quoted text.
+    result = []
+    quote = None
+    word_start = True
+    chars = iter(command)
+    for char in chars:
+        if char == "\\" and quote != "'":
+            following = next(chars, "")
+            if following != "\n":
+                result.extend((char, following))
+                word_start = False
+            continue
+        if quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+            word_start = False
+        elif char == "#" and word_start:
+            if "\n" in chars:
+                result.append("\n")
+            continue
+        else:
+            word_start = char in " \t\n;|&()<>"
+        result.append(char)
+    return "".join(result)
 
 
-command = sys.stdin.read()
 try:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(strip_shell_comments(sys.stdin.read()), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     words = list(lexer)
 except ValueError:
     sys.exit(1)
 
-if sys.argv[1] == "inline":
-    sys.exit(0 if safe_inline(words) else 1)
-if words[:2] == ["git", "push"]:
-    sys.exit(0 if safe_push(words[2:], sys.argv[2]) else 1)
-if words[:2] == ["git", "commit"]:
-    sys.exit(0 if safe_commit(words[2:]) else 1)
-if words[:3] == ["git", "reset", "--hard"]:
-    sys.exit(0 if safe_reset(words[3:]) else 1)
-sys.exit(1)
+sys.exit(0 if safe_inline(words) else 1)

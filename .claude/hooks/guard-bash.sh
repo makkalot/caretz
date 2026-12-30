@@ -119,7 +119,7 @@ check "$cmd" 0
 
 if [ "${1:-}" = --inline-attribution-only ] &&
   [[ "$cmd" == *git*commit* || "$cmd" == *gh*pr* || "$cmd" == *gh*issue* ]]; then
-  python3 -I "$(dirname "$0")/git-command.py" inline <<<"$cmd" ||
+  python3 -I "$(dirname "$0")/git-command.py" <<<"$cmd" ||
     deny "Use an inline commit message or GitHub body. This preflight does not read message files."
 fi
 
