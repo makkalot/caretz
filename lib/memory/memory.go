@@ -136,13 +136,37 @@ type Recall struct {
 
 // Store keeps memory sets.
 type Store interface {
-	// Recall returns scope's memory as it is now. A session calls it once,
-	// when it starts.
+	// Recall returns scope's memory as it is now.
 	Recall(ctx context.Context, scope Scope) (Recall, error)
 	// Apply makes every change in ops, or none of them. An error wrapping
 	// ErrRejected is shown to the model so it can fix the change and try
 	// again; any other error is a failure of the store.
 	Apply(ctx context.Context, scope Scope, ops []Op) error
+}
+
+// Entry is a stored note, with its section when it has one.
+type Entry struct {
+	Section string
+	Text    string
+}
+
+// Format labels unsectioned project notes so they stay distinct from any
+// preceding heading when displayed alongside other entries.
+func (e Entry) Format(target Target) string {
+	section := e.Section
+	if section == "" {
+		if target != TargetProject {
+			return e.Text
+		}
+		section = "(no section)"
+	}
+	return "## " + section + "\n" + e.Text
+}
+
+// Searcher is implemented by stores that support case-insensitive substring
+// search of current entry text. Search returns only entries in target.
+type Searcher interface {
+	Search(ctx context.Context, scope Scope, target Target, query string) ([]Entry, error)
 }
 
 // ErrRejected marks a change the store refuses as given: no entry matches,

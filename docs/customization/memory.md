@@ -78,9 +78,17 @@ ask directly:
 Remember that sandbox changes need the Linux tests too.
 ```
 
-It replaces an entry that is wrong or out of date instead of adding another.
-A change is saved right away and shows up from the next session on; the
-current session keeps the memory it started with.
+The assistant can search current `user` or `project` memory with the
+`Memory` tool. The `search` action takes a case-insensitive substring in
+`text` and returns matching entries under their section headings. It
+searches the note text across wrapped lines, skipping bullet markers and
+stored dates, and sees changes saved during the current session.
+
+To replace or remove a note, the assistant copies an exact, case-sensitive
+phrase that occurs in exactly one entry into `match`. If the phrase matches
+zero or multiple entries, the tool rejects the change and shows up to three
+nearby entries when available. Saved changes appear in the system prompt
+when the next session starts.
 
 - Each file has a limit, 2,000 characters for `user.md` and 6,000 for
   `memory.md`. A change that goes over it is refused, and the assistant must

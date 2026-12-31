@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PR #44: Memory tool search action</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14171c,#e8ebf0);--mut:light-dark(#5b6472,#9aa3b2);--line:light-dark(#d9dde3,#2a313c);--card:light-dark(#f5f6f8,#161b22);--red:#e6261f;--blue:light-dark(#0a5cff,#6a9bff);--amber:#ffb400;--green:#00a05a}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:24px 20px 80px}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.15;margin:8px 0 12px}
+h2{font-size:24px;margin:48px 0 10px;scroll-margin-top:60px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:var(--card);padding:1px 5px;border-radius:4px}
+nav{display:none}
+@media(min-width:900px){nav{display:flex;gap:18px;position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 20px;z-index:5;font-size:14px;justify-content:center}nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--ink)}}
+.figs{display:flex;flex-wrap:wrap;gap:12px 32px;margin:18px 0}
+.figs div{min-width:90px}.figs b{display:block;font-size:28px;line-height:1.1}.figs span{font-size:13px;color:var(--mut)}
+dl.ctx{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:6px 16px;margin:0 0 16px;padding:12px 14px;background:var(--card);border-radius:8px}
+dl.ctx dt{font-size:14px;font-weight:600;color:var(--mut)}dl.ctx dd{margin:0}
+@media(max-width:600px){dl.ctx{grid-template-columns:minmax(0,1fr)}}
+.bar{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr) 70px;gap:10px;align-items:center;margin:5px 0;font-size:14px}
+.bar .nm{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
+.bar .tr{display:flex;height:16px}.bar .tr i{display:block;height:100%}
+.bar .n{color:var(--mut);text-align:right}
+.leg{font-size:13px;color:var(--mut);display:flex;gap:14px;margin:8px 0}.leg i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}
+.k-code{background:var(--blue)}.k-test{background:var(--green)}.k-docs{background:var(--amber)}.k-config{background:#8b94a3}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:0 0 20px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+td code{white-space:nowrap}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.t-add{color:var(--green)}.t-chg{color:#b07800}.t-brk{color:var(--red)}
+:root[data-theme=dark] .t-chg{color:var(--amber)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .t-chg{color:var(--amber)}}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 18px}
+.card h3{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ba{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:12px 0}
+@media(max-width:760px){.ba{grid-template-columns:minmax(0,1fr)}}
+.ba h4{margin:0 0 4px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+pre{margin:0;padding:12px;background:var(--card);border-radius:0 0 8px 8px;overflow:auto;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;border-top:3px solid #8b94a3}
+.ba .af pre{border-top-color:var(--green)}
+pre code{font:inherit;background:none;padding:0}
+.hljs-comment,.sh-com{color:var(--mut);font-style:italic}
+.hljs-keyword,.hljs-type{color:var(--blue)}
+.hljs-string,.sh-str{color:light-dark(#0a7a45,#4cd694)}
+.hljs-number,.hljs-literal,.hljs-built_in{color:light-dark(#c62828,#ff7b72)}
+.hljs-attr,.hljs-attribute,.sh-flag{color:light-dark(#8a5a00,#ffcf4d)}
+.hljs-title,.hljs-title.function_{font-weight:600}
+.sh-cmd{font-weight:700}.sh-arr{color:var(--mut)}
+ul.notes{margin:8px 0 0;padding-left:20px}ul.notes li{margin:4px 0}
+a.ref{font-family:ui-monospace,monospace;font-size:12.5px;color:var(--blue);overflow-wrap:anywhere;white-space:normal}
+.risk{border-left:4px solid var(--line);padding:4px 0 4px 14px;margin:0 0 20px}
+.risk .sev{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.risk.medium{border-left-color:var(--red)}.risk.medium .sev{color:var(--red)}
+.risk.check{border-left-color:var(--amber)}.risk.minor{border-left-color:#8b94a3}
+.risk h3{margin:2px 0 4px}
+svg{width:100%;height:auto;max-width:760px;display:block;margin:8px 0;color:var(--ink)}
+svg text{fill:currentColor;font-family:inherit;font-size:13px}
+.scroll{overflow-x:auto}
+</style>
+<meta name="description" content="Visual review of caretz PR #44">
+</head>
+<body>
+<nav><a href="#where">Where it lives</a><a href="#api">Using it</a><a href="#pieces">Pieces</a><a href="#flow">Main flow</a><a href="#risks">Closer look</a></nav>
+<main>
+<header>
+<p style="color:var(--mut);font-size:14px;margin:0">caretz PR #44 · <code>feat/memory-search-action</code> vs <code>main</code> · built from local head <code>98534b7</code> (rebased onto <code>b08b966</code>)</p>
+<h1>The Memory tool gains a search action, and more than half the added lines are tests</h1>
+<p>caretz lets the model keep short notes (<em>memory</em>) in two Markdown files, <code>user.md</code> and <code>memory.md</code>, that later sessions start with. The <code>Memory</code> tool could add, replace or remove a note, and to replace or remove one the model had to quote a piece of its text exactly. It had no way to look at the notes it was editing, and a wrong quote only produced "no entry contains …". This PR adds a read-only <code>search</code> action (case-insensitive substring, results grouped under their section headings), and makes failed <code>match</code> quotes return up to three closest entries so the model can retry. Search stays available in plan mode.</p>
+<div class="figs" id="figs"></div>
+</header>
+
+<h2 id="where">Where the change lives</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Lines added per directory, split by kind.</dd>
+<dt>Why it matters</dt><dd>The mechanism is about 240 code lines, mostly the new <code>lib/memory/files/search.go</code>. About 300 lines are tests, among them a Gherkin story and a Go e2e test.</dd>
+<dt>How to read it</dt><dd>Each bar is one directory. Colours: blue code, green test, amber docs, grey config. Bar length is scaled to the largest directory.</dd>
+</dl>
+<div class="leg"><span><i class="k-code"></i>code</span><span><i class="k-test"></i>test</span><span><i class="k-docs"></i>docs</span><span><i class="k-config"></i>config</span></div>
+<div id="bars"></div>
+
+<h2 id="api">How using it changes (API before and after)</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Every surface the PR touches: the model-facing <code>Memory</code> tool, the Go store interface in <code>lib/memory</code>, and the error text for failed edits.</dd>
+<dt>Why it matters</dt><dd>Nothing is removed or renamed. The tool description the model reads changes, and failed <code>match</code> errors get longer.</dd>
+<dt>How to read it</dt><dd>Green tag: only additions. Amber tag: something that already existed now behaves differently. Left block is the base commit, right block is this PR.</dd>
+</dl>
+<div class="scroll"><table id="ovr"><thead><tr><th>Surface</th><th>What is new</th><th>Compatibility</th></tr></thead><tbody></tbody></table></div>
+<div id="cards"></div>
+
+<h2 id="pieces">How the pieces connect</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The packages that take part in search, and the Markdown files they read.</dd>
+<dt>Why it matters</dt><dd>Search is an <em>optional</em> store capability (<code>memory.Searcher</code>), so the tool only offers it when the store implements it. The built-in file store does; a custom store has to opt in.</dd>
+<dt>How to read it</dt><dd>Red outline: new code or a new type. Dashed box: a file on disk. Arrows point from the caller to what it uses.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 280" role="img" aria-label="Package diagram" stroke="currentColor" fill="none">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="20" y="30" width="230" height="52" rx="6"/><text x="135" y="52" text-anchor="middle" stroke="none">internal/memory</text><text x="135" y="70" text-anchor="middle" stroke="none" style="font-size:11px">tool.go: Memory tool, search()</text>
+<rect x="300" y="30" width="200" height="52" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="400" y="52" text-anchor="middle" stroke="none">lib/memory</text><text x="400" y="70" text-anchor="middle" stroke="none" style="font-size:11px">Searcher, Entry (new types)</text>
+<rect x="300" y="170" width="230" height="52" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="415" y="192" text-anchor="middle" stroke="none">lib/memory/files</text><text x="415" y="210" text-anchor="middle" stroke="none" style="font-size:11px">search.go (new), entry sections</text>
+<rect x="580" y="170" width="160" height="52" rx="6" stroke-dasharray="6 4"/><text x="660" y="192" text-anchor="middle" stroke="none">user.md</text><text x="660" y="210" text-anchor="middle" stroke="none" style="font-size:11px">memory.md</text>
+<path d="M250 56H298" marker-end="url(#ar)"/><text x="274" y="48" text-anchor="middle" stroke="none" style="font-size:11px">checks</text>
+<path d="M400 82V168" marker-end="url(#ar)" stroke-dasharray="5 4"/><text x="408" y="130" stroke="none" style="font-size:11px">Store implements it</text>
+<path d="M530 196H578" marker-end="url(#ar)"/><text x="554" y="188" text-anchor="middle" stroke="none" style="font-size:11px">reads</text>
+<path d="M135 82V196H298" marker-end="url(#ar)"/><text x="30" y="150" stroke="none" style="font-size:11px">Search() call</text>
+</svg></div>
+
+<h2 id="flow">The main flow: search, then a precise edit</h2>
+<p>An edit needs a quote that occurs in exactly one note. Without seeing the notes, the model guessed, and a miss cost a round trip with no clue. Now the model can search first, copy text from the result, and if its quote still fails, the error carries the closest current entries.</p>
+<dl class="ctx terms">
+<dt>Memory tool</dt><dd><code>internal/memory/tool.go</code>: the tool the model calls, with <code>action</code>, <code>target</code> (<code>user</code> or <code>project</code>), <code>text</code>, <code>match</code> and <code>section</code>.</dd>
+<dt>files.Store</dt><dd>The built-in store in <code>lib/memory/files</code>; it keeps notes as bullets under <code>## Section</code> headings.</dd>
+<dt>normalize</dt><dd>Lower-cases, drops a leading bullet marker and a trailing <code>(YYYY-MM-DD)</code> date, and collapses whitespace, so wrapped lines and stored dates do not block a hit.</dd>
+<dt>closest</dt><dd>Ranks entries for the error hint: an entry containing the whole normalized quote wins, otherwise the score is the summed length of distinct shared words, ignoring common words such as "the" and "use".</dd>
+</dl>
+<dl class="ctx">
+<dt>Why it matters</dt><dd>The search path never writes, so it sits before the plan-mode check. The edit path is unchanged apart from the richer error.</dd>
+<dt>How to read it</dt><dd>Time runs downward. Red arrows are new messages. The lower pair shows a failed edit and its reply.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 360" role="img" aria-label="Search and retry flow" stroke="currentColor" fill="none">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<text x="90" y="20" text-anchor="middle" stroke="none">Model</text><text x="340" y="20" text-anchor="middle" stroke="none">Memory tool</text><text x="620" y="20" text-anchor="middle" stroke="none">files.Store</text>
+<path d="M90 30V350M340 30V350M620 30V350" stroke-dasharray="3 5" opacity=".5"/>
+<path d="M92 60H338" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="100" y="52" stroke="none" style="font-size:11px">search text="cuda"</text>
+<path d="M342 90H618" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="400" y="82" stroke="none" style="font-size:11px">Search(scope, target, query)</text>
+<path d="M618 120H342" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="400" y="112" stroke="none" style="font-size:11px">entries with sections</text>
+<path d="M338 150H92" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="100" y="142" stroke="none" style="font-size:11px">"## Gotchas\n- CUDA now works."</text>
+<path d="M92 200H338" marker-end="url(#ar2)"/><text x="100" y="192" stroke="none" style="font-size:11px">replace match="CUDA nw works"</text>
+<path d="M342 230H618" marker-end="url(#ar2)"/><text x="400" y="222" stroke="none" style="font-size:11px">Apply: find() finds 0 entries</text>
+<path d="M618 260H342" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="360" y="252" stroke="none" style="font-size:11px">rejected + closest() hints</text>
+<path d="M338 300H92" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="100" y="292" stroke="none" style="font-size:11px">"no entry … Closest current entries: …"</text>
+</svg></div>
+
+<h2 id="risks">Worth a closer look</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Questions for the author, not proven bugs.</dd>
+<dt>Why it matters</dt><dd>They are the places where the new behaviour depends on an assumption the diff does not show.</dd>
+<dt>How to read it</dt><dd>Check: worth an answer before merge. Minor: low impact. Each ends with the question to ask.</dd>
+</dl>
+<div id="risks-list"></div>
+<p style="color:var(--mut);font-size:14px">A full review (review stops, checks, inline diffs, commit list) is available on request.</p>
+</main>
+
+<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"98534b795775d9e391c820ce9521958ebac60df4","commits":5,"totals":{"files":10,"add":559,"del":21,"code":240,"test":299,"docs":20,"config":0},"dirs":[{"dir":"internal/memory","code":55,"test":193,"docs":0,"config":0},{"dir":"lib/memory/files","code":172,"test":0,"docs":0,"config":0},{"dir":"e2e/features","code":0,"test":65,"docs":0,"config":0},{"dir":"e2e","code":0,"test":41,"docs":0,"config":0},{"dir":"lib/memory","code":28,"test":0,"docs":0,"config":0},{"dir":"docs/customization","code":0,"test":0,"docs":14,"config":0},{"dir":"docs/cli","code":0,"test":0,"docs":7,"config":0},{"dir":"docs/extending-cli","code":0,"test":0,"docs":5,"config":0}],"files":{"internal/memory/search_test.go":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-7cef0a8e86f996d60880dedecdaae6c51853ac50be28c905de2b6b8dd084fa29","s":[[1,193]]},"lib/memory/files/search.go":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-2c61fabdbce1ee0cecc5d5a21799c53e0556e07f7c175e8a3e24f18eef74b6d4","s":[[1,137]]},"e2e/features/remembering_earlier_sessions.feature":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-18923515bf3c827537fee4f0ad62bdad08903d4de4eb88f704dad530c800dd03","s":[[152,201],[233,259]]},"internal/memory/tool.go":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-a441ca9d6bd0f621c91d3d26dce1a460e3375b3153c85bc36a65391c3d06e87e","s":[[22,30],[155,188],[208,220],[237,261]]},"e2e/memory_test.go":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-45ac03b3601947cdda88bf6f111db348fa51e04cfa3329050567e8b2f60eece5","s":[[132,165],[187,205]]},"lib/memory/files/files.go":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-a1c88077020fc9c625f1f1b4e16c8eeb8ac59340f78413ecb68212f28113ef8d","s":[[56,65],[271,304],[306,312],[318,325],[328,336]]},"lib/memory/memory.go":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-4366d83e4d6755c905fe8a52308b0c69e3cd4eaf971a8fcb226d7d28f24d37e5","s":[[136,142],[144,174]]},"docs/customization/memory.md":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-a927458b9a15b13797b83d3b14bf51b4484671ffa4b75b493a9eb5e4182ae269","s":[[78,94]]},"docs/cli/plan-mode.md":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-df2dff95634e488eca153e704a6eb33d7f4a3f3431685ca15023320eb95c23b1","s":[[26,35]]},"docs/extending-cli/memory-store.md":{"u":"https://github.com/makkalot/caretz/pull/44/files#diff-6644a34ea0c94dbcad7ebd864af8f6c83daf823cfc7949754b08fcb2ad258155","s":[[73,80]]}}}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+const F = JSON.parse(document.getElementById('facts').textContent);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function ref(p, l) {
+  const f = F.files[p];
+  let href = '';
+  if (f && f.s.some(r => l >= r[0] && l <= r[1])) href = f.u + 'R' + l;
+  else if (F.repo_url) href = F.repo_url + '/blob/' + F.head_full + '/' + p + '#L' + l;
+  const t = esc(p + ':' + l);
+  return href ? '<a class="ref" target="_blank" rel="noopener" href="' + esc(href) + '">' + t + '</a>' : '<code>' + t + '</code>';
+}
+const refs = r => r.map(x => ref(x[0], x[1])).join(' · ');
+
+const T = F.totals;
+document.getElementById('figs').innerHTML = [[T.files, 'files'], ['+' + T.add + ' / −' + T.del, 'lines'], [T.code, 'code lines added'], [T.test, 'test lines added'], [F.commits, 'commits']]
+  .map(x => '<div><b>' + esc(x[0]) + '</b><span>' + x[1] + '</span></div>').join('');
+
+const tot = d => d.code + d.test + d.docs + d.config;
+const max = Math.max(...F.dirs.map(tot));
+document.getElementById('bars').innerHTML = F.dirs.slice().sort((a, b) => tot(b) - tot(a)).map(d =>
+  '<div class="bar"><span class="nm">' + esc(d.dir) + '</span><div class="tr" style="width:' + (tot(d) / max * 100) + '%">' +
+  ['code', 'test', 'docs', 'config'].filter(k => d[k]).map(k => '<i class="k-' + k + '" style="width:' + (d[k] / tot(d) * 100) + '%" title="' + k + ' ' + d[k] + '"></i>').join('') +
+  '</div><span class="n">+' + tot(d) + '</span></div>').join('');
+
+const API = [
+  {id: 'tool', name: 'Memory tool (what the model sees)', sum: 'A fourth <code>action</code>, <code>search</code>, with the query in <code>text</code>; the tool description and parameter hints are reworded.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'The model can now read current memory. <code>search</code> takes a case-insensitive substring and returns each matching entry under its <code>## Section</code> heading (user entries have no heading). It sees notes saved earlier in the same session. The action is offered only when the store implements <code>memory.Searcher</code>. The description no longer says "changes apply from the next session"; it says the system prompt keeps the memory it started with. Plan mode still rejects add, replace and remove but now allows search.',
+   lang: ['json', 'json'],
+   before: `{"action": "add" | "replace" | "remove",
+ "target": "user" | "project",
+ "text": "The entry to save, for add and replace.",
+ "match": "For replace and remove: a piece of the existing
+           entry's text that no other entry contains."}
+
+# no way to read memory back
+{"action": "list", "target": "project"}   // not an action`,
+   after: `{"action": "add" | "replace" | "remove" | "search",  // search is new
+ "target": "user" | "project",
+ "text": "... For search, the substring to look for.",
+ "match": "For replace and remove, copy a case-sensitive
+           substring from exactly one current entry."}
+
+{"action": "search", "target": "project", "text": "cuda"}
+// -> "## Gotchas\\n- CUDA now\\n  works. (2026-12-24)"
+// no hit -> "No matching entries in project memory."
+{"action": "list", "target": "project"}
+// -> error: valid actions are add, replace, remove, search`,
+   r: [['internal/memory/tool.go', 25], ['internal/memory/tool.go', 167], ['internal/memory/tool.go', 211], ['docs/cli/plan-mode.md', 29]]},
+  {id: 'errors', name: 'Edit rejections for replace and remove', sum: 'When <code>match</code> hits zero or several entries, the error now lists up to three current entries.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'Rejections used to be one line. They now append <code>Closest current entries:</code> and up to three entries (each capped at 440 characters), or <code>; no close entries found</code>. The hints are ranked by a normalized substring match first, then by shared non-trivial words. The background memory reviewer receives the same text when its proposed operations are rejected.',
+   lang: ['text', 'text'],
+   before: `remove match="CUDA"
+-> 4 entries in project memory contain "CUDA"; quote more of the one you mean
+replace match="cuda driver needs updating"
+-> no entry in project memory contains "cuda driver needs updating"`,
+   after: `remove match="CUDA"
+-> 4 entries in project memory contain "CUDA"; quote more of the one you mean
+   Closest current entries:
+   ## Facts
+   - CUDA is available.
+   ## Gotchas
+   - CUDA driver needs a restart.
+   ## Decisions
+   - CUDA is the default backend.      # fourth entry is cut off
+replace match="cuda driver needs updating"
+-> no entry ... contains "cuda driver needs updating"
+   Closest current entries:
+   ## Gotchas
+   - CUDA driver needs a restart.`,
+   r: [['lib/memory/files/files.go', 331], ['lib/memory/files/files.go', 333], ['lib/memory/files/search.go', 122]]},
+  {id: 'golib', name: 'Go API: lib/memory', sum: 'New exported <code>memory.Entry</code> (with <code>Format</code>) and <code>memory.Searcher</code>; <code>files.Store</code> implements it.', tag: 'add', tl: 'Additive',
+   usage: 'A custom store opts in to the search action by adding one method. The docs ask it to match case-insensitively on the current entries of the requested scope and target, return the stored text and its section, and preserve text so the model can copy a phrase into <code>match</code>. Stores that do not implement it keep working; the tool just does not list <code>search</code>.',
+   lang: ['go', 'go'],
+   before: `type Store interface {
+	// Recall returns scope's memory as it is now. A session calls it once,
+	// when it starts.
+	Recall(ctx context.Context, scope Scope) (Recall, error)
+	Apply(ctx context.Context, scope Scope, ops []Op) error
+}`,
+   after: `// new
+type Entry struct{ Section, Text string }
+func (e Entry) Format(target Target) string // "## Section\\n" + Text
+
+// new, optional
+type Searcher interface {
+	Search(ctx context.Context, scope Scope, target Target, query string) ([]Entry, error)
+}
+
+// files.Store now has: var _ memory.Searcher = (*Store)(nil)`,
+   r: [['lib/memory/memory.go', 147], ['lib/memory/memory.go', 169], ['lib/memory/files/files.go', 62], ['docs/extending-cli/memory-store.md', 76]]},
+];
+const tagCls = {add: 't-add', chg: 't-chg', brk: 't-brk'};
+document.querySelector('#ovr tbody').innerHTML = API.map(a =>
+  '<tr><td><a href="#api-' + a.id + '">' + esc(a.name) + '</a></td><td>' + a.sum + '</td><td><span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></td></tr>').join('');
+
+const NOTES = {
+  tool: ['The search branch runs before <code>CheckOp</code> and the plan-mode check, so it is the only action that works in plan mode. Docs in <code>docs/cli/plan-mode.md</code> were updated to say so.',
+         'The tool description changed for add, replace and remove too (the "changes apply from the next session" sentence is replaced), which changes every model prompt that includes the tool.'],
+  errors: ['Rejection text now echoes memory contents (up to about 1,300 characters). It goes to the model that could already read memory through the system prompt, but it also goes to the background reviewer\'s rejection list.'],
+  golib: ['<code>Recall</code>\'s comment no longer says a session calls it once. Is that intended, given the system prompt still keeps the memory it started with?'],
+};
+document.getElementById('cards').innerHTML = API.map(a =>
+  '<div class="card" id="api-' + a.id + '"><h3>' + esc(a.name) + ' <span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></h3>' +
+  '<p>' + a.usage + '</p><div class="ba"><div class="bf"><h4>Before this PR</h4><pre><code class="language-' + a.lang[0] + '">' + esc(a.before) + '</code></pre></div>' +
+  '<div class="af"><h4>After this PR</h4><pre><code class="language-' + a.lang[1] + '">' + esc(a.after) + '</code></pre></div></div>' +
+  '<strong style="font-size:14px">Worth checking</strong><ul class="notes">' + NOTES[a.id].map(n => '<li>' + n + '</li>').join('') + '<li>' + refs(a.r) + '</li></ul></div>').join('');
+
+function shHL(src) {
+  return src.split('\n').map(line => {
+    if (/^\s*#/.test(line)) return '<span class="sh-com">' + esc(line) + '</span>';
+    let com = '', body = line;
+    const m = body.match(/^(.*?\S)(\s+#\s.*)$/);
+    if (m) { body = m[1]; com = '<span class="sh-com">' + esc(m[2]) + '</span>'; }
+    const cont = /^\s/.test(body);
+    let first = !cont;
+    const out = body.replace(/("[^"]*"|'[^']*')|(\s--?[A-Za-z][\w.-]*)|(->|<-)|(\S+)/g, (all, str, flag, arr, word) => {
+      if (str) return '<span class="sh-str">' + esc(str) + '</span>';
+      if (flag) { first = false; return esc(flag.slice(0, 1)) + '<span class="sh-flag">' + esc(flag.slice(1)) + '</span>'; }
+      if (arr) return '<span class="sh-arr">' + esc(arr) + '</span>';
+      if (first && !/^[$]$/.test(word)) { first = false; return '<span class="sh-cmd">' + esc(word) + '</span>'; }
+      return esc(word);
+    });
+    return out + com;
+  }).join('\n');
+}
+document.querySelectorAll('pre code').forEach(el => {
+  try {
+    if (el.classList.contains('language-bash')) el.innerHTML = shHL(el.textContent);
+    else if (!el.classList.contains('language-text') && window.hljs) hljs.highlightElement(el);
+  } catch (e) {}
+});
+
+const RISKS = [
+  {sev: 'Check', cls: 'check', title: 'Search silently disappears for stores that do not implement Searcher', body: 'The tool checks <code>i.store.(libmemory.Searcher)</code> with a type assertion. A store wrapped by a decorator, or any custom store, loses the action and the description text with no warning, while the new "copy match from the entry" guidance still tells the model to look at entries it cannot read. Should the description change be conditional on the capability as well?', r: [['internal/memory/tool.go', 25], ['internal/memory/tool.go', 158], ['internal/memory/tool.go', 167]]},
+  {sev: 'Check', cls: 'check', title: 'Search normalizes, but edits do not', body: 'Search lower-cases and strips bullets, dates and extra whitespace (<code>normalize</code>), while <code>find()</code> still uses a raw, case-sensitive <code>strings.Contains</code>. A model that copies the lower-cased query rather than the returned text will still hit the zero-match error. Is the closest-entry hint enough, or should replace and remove reuse the same matching?', r: [['lib/memory/files/files.go', 322], ['lib/memory/files/search.go', 20], ['lib/memory/files/search.go', 47]]},
+  {sev: 'Check', cls: 'check', title: 'Search is allowed in plan mode, ahead of argument checks', body: 'The search case returns before <code>CheckOp</code> and <code>planMode()</code>. That matches the docs, and the store reads only. Is it worth a test that search in plan mode never takes the store lock or writes? The search test sets <code>session.plan = true</code> but only checks results.', r: [['internal/memory/tool.go', 211], ['internal/memory/tool.go', 217], ['internal/memory/search_test.go', 48]]},
+  {sev: 'Minor', cls: 'minor', title: 'Hint ranking uses a hard-coded English stop-word list', body: '<code>hintWordWeight</code> scores by rune count and zeroes about 40 English words. For notes written in another language, common words still carry weight. Is English-only acceptable, and should the list live next to the tests that depend on it?', r: [['lib/memory/files/search.go', 65], ['internal/memory/search_test.go', 90]]},
+  {sev: 'Minor', cls: 'minor', title: 'Section tracking resets on a single-hash heading only', body: '<code>entries()</code> now records the latest <code>## </code> heading and clears it on <code># </code>. Notes under a <code>###</code> heading would be reported under the previous <code>##</code> section. The generated files do not use deeper headings; do hand-edited ones?', r: [['lib/memory/files/files.go', 295], ['lib/memory/files/files.go', 297]]},
+];
+document.getElementById('risks-list').innerHTML = RISKS.map(x =>
+  '<div class="risk ' + x.cls + '"><div class="sev">' + x.sev + '</div><h3>' + x.title + '</h3><p>' + x.body + '</p><p>' + refs(x.r) + '</p></div>').join('');
+</script>
+</body>
+</html>
