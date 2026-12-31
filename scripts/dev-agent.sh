@@ -8,6 +8,30 @@ cd "$root"
 client=${1:-}
 if [ "$#" -gt 0 ]; then shift; fi
 
+private_directory() {
+  local dir=$1
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+    mkdir -m 700 -- "$dir" || return
+  fi
+  if [ -L "$dir" ] || [ ! -w "$dir" ] ||
+    [ "$(find "$dir" -prune -type d -user "$UID" -perm 0700 -print)" != "$dir" ]; then
+    printf 'Codex scratch directory must be writable, owned by you and mode 0700: %s\n' "$dir" >&2
+    return 1
+  fi
+}
+
+reject_git_ancestors() {
+  local dir=$1
+  while :; do
+    if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then
+      printf 'Codex scratch directory must have no .git entry in it or its ancestors: %s\n' "$dir/.git" >&2
+      return 1
+    fi
+    [ "$dir" != / ] || break
+    dir=$(dirname -- "$dir")
+  done
+}
+
 case "$client" in
   claude)
     if [ "${CARETZ_HEADLESS:-}" = 1 ]; then
@@ -28,20 +52,31 @@ case "$client" in
   codex)
     printf '%s\n' 'Verify Codex trusts this checkout and its hooks are approved in /hooks. Untrusted project configuration disables the Caretz guards.' >&2
     if [ "${CARETZ_HEADLESS:-}" = 1 ]; then
-      export TMPDIR="$root/.caretz/tmp"
-      mkdir -p "$TMPDIR"
-      if [ -e "$TMPDIR/.git" ] || [ -L "$TMPDIR/.git" ]; then
-        printf 'Codex temporary directory must not contain a .git entry: %s\n' "$TMPDIR" >&2
+      scratch=${CARETZ_CODEX_SCRATCH_DIR:-"${root%/*}/.${root##*/}-codex-$UID"}
+      parent=$(cd -- "$(dirname -- "$scratch")" && pwd -P)
+      name=$(basename -- "$scratch")
+      if [[ "$name" == . || "$name" == .. || "$name" == / ]]; then
+        printf 'Codex scratch directory must name a dedicated directory: %s\n' "$scratch" >&2
         exit 1
       fi
-      if [ -z "${GOCACHE:-}" ]; then
-        export GOCACHE="$root/.caretz/go-cache"
-        mkdir -p "$GOCACHE"
+      scratch="${parent%/}/$name"
+      if [[ "$scratch/" == "$root/"* || "$root/" == "$scratch/"* ]]; then
+        printf 'Codex scratch directory must be separate from the checkout: %s\n' "$scratch" >&2
+        exit 1
       fi
-      # The workspace already grants write access. Adding TMPDIR as a
-      # separate sandbox root can leave a synthetic .git entry in it.
+      reject_git_ancestors "$scratch"
+      private_directory "$scratch"
+      export TMPDIR="$scratch/tmp" GOCACHE="$scratch/go-cache"
+      private_directory "$TMPDIR"
+      private_directory "$GOCACHE"
+      reject_git_ancestors "$TMPDIR"
+      reject_git_ancestors "$GOCACHE"
+      writable_roots=$(jq -cn --arg scratch "$scratch" '[$scratch]')
+      # Use a common writable parent so Codex does not mount protected
+      # placeholders directly in either Go directory.
       exec codex --sandbox workspace-write \
         -c sandbox_workspace_write.network_access=true \
+        -c "sandbox_workspace_write.writable_roots=$writable_roots" \
         -c sandbox_workspace_write.exclude_tmpdir_env_var=true "$@"
     fi
     exec codex "$@"

@@ -119,11 +119,16 @@ commits and pushes to the maintainer or orchestrator.
 
 For headless Codex, the launcher enables network access in the workspace-write
 sandbox so tests can open loopback sockets. This opens all network access,
-including external hosts. For both new and resumed runs, the launcher sets
-`TMPDIR` to the gitignored `.caretz/tmp` directory and defaults `GOCACHE` to
-the gitignored `.caretz/go-cache` directory. It creates these workspace
-directories as needed. Keep `.caretz/tmp` free of `.git` entries so memory
-tests can isolate their temporary workspaces.
+including external hosts. For both new and resumed runs, it creates a private
+directory next to the checkout named `.<checkout-name>-codex-<uid>`. Set
+`CARETZ_CODEX_SCRATCH_DIR` to use a different directory whose parent already
+exists. Choose a location separate from the checkout with no `.git` entry in
+the scratch directory or its ancestors.
+
+The launcher grants the scratch directory write access and sets `TMPDIR` and
+`GOCACHE` to its `tmp` and `go-cache` subdirectories. Linux Codex can mount
+an empty, read-only `.git` at the writable parent during a run. Memory tests
+that search ancestor directories can still see that entry.
 
 Use inline commit messages and GitHub bodies with Antigravity and Codex
 so their shell preflight can check attribution without reading files.
