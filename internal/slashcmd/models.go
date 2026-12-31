@@ -43,9 +43,10 @@ type ModelsCommand struct {
 	Choices []config.ModelChoice
 	// ChoicesFunc, when set, replaces Choices so the list reflects switches
 	// made during the session.
-	ChoicesFunc func() []config.ModelChoice
-	CurrentRef  func(*agent.AgentSession) string
-	Switcher    ModelSwitcher
+	ChoicesFunc   func() []config.ModelChoice
+	CurrentRef    func(*agent.AgentSession) string
+	ContextSource func() string
+	Switcher      ModelSwitcher
 	// RulesReport, when set, registers /modelrules to show model rules.
 	RulesReport func() string
 	// AllowModel, when set, registers /allow-model to allow a model in the
@@ -112,6 +113,11 @@ func (c ModelsCommand) Run(ctx context.Context, session *agent.AgentSession, arg
 			return Result{Message: "no available models found"}, nil
 		}
 		var b strings.Builder
+		if c.ContextSource != nil && session != nil {
+			if source := c.ContextSource(); source != "" {
+				fmt.Fprintf(&b, "context window %d tokens (%s)\n", session.ContextWindow(), source)
+			}
+		}
 		b.WriteString("available models:\n")
 		currentListed := false
 		for _, choice := range choices {

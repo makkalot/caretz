@@ -24,12 +24,12 @@ llama-server \
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Custom local | `http://127.0.0.1:8080/v1` |
 
-Leave the API token empty unless the server requires one, then enter the same
-context window used by the server. Caretz tests `/models` before saving. If the
-server is unavailable, requires authentication, uses a different URL, or has no
-loaded models, setup explains the failure and lets you retry or edit the
-connection. You can deliberately save an unverified model ID after confirming
-the warning.
+Leave the API token empty unless the server requires one. Caretz tests
+`/models` before saving. Enter the context window your server uses when
+prompted. If the server is unavailable, requires authentication, uses a
+different URL, or has no loaded models, setup explains the failure and lets you
+retry or edit the connection. You can save an unverified model ID after
+confirming the warning.
 
 Before saving, choose **Local / self-hosted** for this machine or another
 server you control, including over Tailscale. These models participate in
@@ -72,10 +72,16 @@ workspaces, or in a `--config-root` directory for a project-specific setup:
 }
 ```
 
-The 60k context size is a field-tested example, not a universal recommendation.
-Match the configured value to the server's real limit. When the other limits
-are omitted, caretz derives reserved, recent-history, and summary budgets from
-the context window; see [Compaction budgets](../config/compaction.md).
+An explicit `limit.context` takes precedence. To use the server's reported
+window, omit that setting and run `caretz models --refresh`. The refresh
+prefers llama.cpp's running context size from `/props` over the model's
+advertised capacity. Sessions use the cached window until it is updated.
+Run the refresh again after changing the server's context size. With no
+configured or cached window, caretz uses 200,000 tokens. Run `/models` in
+the terminal UI to see the effective window and its source.
+
+When the other limits are omitted, caretz derives reserved, recent-history, and
+summary budgets from the window. See [Compaction budgets](../config/compaction.md).
 
 A repository can make this model its default with a `.caretz/config.json`
 holding only `{"activeModel": "local/qwen-code"}`. A workspace config can pick

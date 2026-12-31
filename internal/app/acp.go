@@ -1408,6 +1408,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	if droppedDeny != "" {
 		switches = append(switches, droppedDeny)
 	}
+	runtimeSettings.loadContextWindow(fileConfig, runtimeSettings.ActiveModelRef, s.rt.contextDiscovery)
 	s.logInfo("%s", modelSummary(runtimeSettings, modelSource(s.rt.ExplicitModelSource, restoredSession, runtimeSettings)))
 	s.logInfo("session %s adapter=%s workspace=%s", id, adapter, cwd)
 	notices := switches
@@ -1433,6 +1434,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 			ReasoningReplay:       runtimeSettings.ReasoningReplay,
 			Protocol:              runtimeSettings.Protocol,
 			Logf:                  s.rt.Logger.Info,
+			OnContextOverflow:     runtimeSettings.contextOverflowHandler(),
 		})
 	}
 	session, err := agent.NewAgentSession(adapter, id, agent.SessionParams{
@@ -1473,7 +1475,8 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	session.SetAgentsDirs(agentsDirs)
 	session.SetSubagentModelResolver(subagentModelResolver{
-		fileConfig: fileConfig,
+		contextDiscovery: s.rt.contextDiscovery,
+		fileConfig:       fileConfig,
 		// Read the live config so rules added by /allow-model apply.
 		policyFor: func(workspace string) (config.ModelPolicy, error) {
 			return s.fileConfig().PolicyForWorkspace(workspace)
@@ -1917,6 +1920,8 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 	if err := confirmCloudModelSwitch(ctx, session, switched, &policy, s.rt.HomeConfigPath, session.WorkspaceDir(), ref, settings.BaseURL, warn); err != nil {
 		return slashcmd.ModelSwitchResult{}, err
 	}
+	settings.ActiveModelRef = ref
+	settings.loadContextWindow(switched, ref, s.rt.contextDiscovery)
 	provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
 		RequestTimeout:        s.rt.Settings.LLMTimeout,
 		DisableRequestTimeout: s.rt.Settings.LLMTimeout == 0,
@@ -1926,6 +1931,7 @@ func (s *acpServer) switchACPAgentSessionModel(ctx context.Context, session *age
 		ReasoningReplay:       settings.ReasoningReplay,
 		Protocol:              settings.Protocol,
 		Logf:                  s.rt.Logger.Info,
+		OnContextOverflow:     settings.contextOverflowHandler(),
 	})
 	if err := session.SwitchModel(provider, settings.ContextWindow, settings.ReservedTokens, settings.KeepRecentTokens, settings.SummaryTokens); err != nil {
 		return slashcmd.ModelSwitchResult{}, err

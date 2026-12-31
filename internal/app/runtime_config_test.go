@@ -106,7 +106,7 @@ func TestProbeProvidersSendsOnlyStoredKey(t *testing.T) {
 			"keyless": {Options: config.ProviderOptions{BaseURL: stringPtr(keyless.URL)}},
 		},
 	}.WithCredentials(config.Credentials{Provider: map[string]config.ProviderCredential{"keyed": {APIKey: "stored-key"}}})
-	for _, probe := range probeProviders(context.Background(), cfg, time.Second) {
+	for _, probe := range probeProviders(context.Background(), cfg, time.Second, true) {
 		if probe.Err != nil {
 			t.Fatalf("probe %s: %v", probe.Key, probe.Err)
 		}
@@ -133,7 +133,7 @@ func TestProviderProbeReasonSeparatesBadKeyFromDeniedAccess(t *testing.T) {
 		"bad":    "key rejected (HTTP 401); run caretz auth set bad",
 		"denied": "access denied (HTTP 403); check key permissions or run caretz auth set denied",
 	}
-	for _, probe := range probeProviders(context.Background(), cfg, time.Second) {
+	for _, probe := range probeProviders(context.Background(), cfg, time.Second, true) {
 		if got := providerProbeReason(probe); got != want[probe.Key] {
 			t.Fatalf("%s reason = %q, want %q", probe.Key, got, want[probe.Key])
 		}

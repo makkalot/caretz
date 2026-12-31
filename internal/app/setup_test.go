@@ -104,6 +104,41 @@ func TestSetupManualLocalFallbackWritesConfigWithoutLeakingToken(t *testing.T) {
 	}
 }
 
+func TestSetupUsesConfiguredContextWithoutProbing(t *testing.T) {
+	serverURL := useModelTestEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"qwen","meta":{"n_ctx_train":131072}}]}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	})
+	path := filepath.Join(t.TempDir(), "config.json")
+	var stdout, stderr bytes.Buffer
+	w := &setupWizard{
+		ctx: context.Background(), out: &stdout, errOut: &stderr,
+		reader: bufio.NewReader(strings.NewReader(fmt.Sprintf("1\n\n\n\n%s/v1\n\n\n4096\n\n", serverURL))),
+	}
+	if err := w.run(path); err != nil {
+		t.Fatalf("setup: %v, stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Context window [") {
+		t.Fatalf("unexpected setup output: %s", stdout.String())
+	}
+	cfg := loadSetupConfig(t, path)
+	resolved, err := cfg.Resolve()
+	if err != nil || resolved.ContextWindow != 4096 {
+		t.Fatalf("configured window = %d, err %v", resolved.ContextWindow, err)
+	}
+	cache, err := config.LoadModelCache(config.ModelCachePath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cache.ModelContext(serverURL+"/v1", "qwen"); got != 0 {
+		t.Fatalf("cached context = %d", got)
+	}
+}
+
 func TestSetupDiscoversSortedModelsAndUsesAuthorization(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer hosted-secret" {

@@ -54,10 +54,11 @@ separates the provider key from the model ID.
 
 ## Model Discovery
 
-Caretz never contacts providers at startup, so it starts instantly, even on a
-laptop away from its home server. The models each provider advertises are
-cached in `~/.config/caretz/models.json`. `caretz setup` fills the cache for
-the provider it saves, and `caretz models --refresh` asks every provider again:
+Caretz reads model lists and local context windows from
+`~/.config/caretz/models.json` at startup without contacting providers.
+`caretz setup` caches the model list for the provider it saves.
+Run `caretz models --refresh` to update model lists and
+[local context windows](../local-models/own-server.md#configure-by-hand):
 
 ```text
 home-gpu  ○ unreachable: no route to host  http://10.0.0.5:8001/v1
@@ -92,6 +93,7 @@ models until you allow a hosted one. Providers from a config root are never remo
 edit that file instead.
 
 Use `--no-model-discovery`, or `"modelDiscovery": {"enabled": false}` in a
-profile, to ignore the cache. Then configure a model under `models` or pass
+profile, to skip cached model lists and context windows. Then
+configure a model under `models` or pass
 `--model provider/model`. The `OPENAI_API_MODEL` environment override is also
 available.

@@ -11,10 +11,48 @@ import (
 )
 
 // ModelCache is the content of models.json: the model IDs each provider's
-// /models endpoint advertised when caretz setup or caretz models --refresh last
-// asked. Startup reads it instead of contacting every provider.
+// /models endpoint advertised, plus context limits learned from local servers.
 type ModelCache struct {
-	Provider map[string]CachedProviderModels `json:"provider,omitempty"`
+	Provider map[string]CachedProviderModels          `json:"provider,omitempty"`
+	Context  map[string]map[string]CachedModelContext `json:"context,omitempty"`
+}
+
+// CachedModelContext is one model's context window as a local server last
+// reported it. Window is the limit in tokens, zero when the server reported
+// none, or ModelContextForgotten after a context overflow without a limit.
+type CachedModelContext struct {
+	Window    int       `json:"window"`
+	FetchedAt time.Time `json:"fetchedAt"`
+}
+
+// ModelContextForgotten invalidates a limit while retaining its timestamp so
+// an older in-flight refresh cannot restore it.
+const ModelContextForgotten = -1
+
+// ModelContext returns the last known positive window, or zero when absent.
+func (c ModelCache) ModelContext(baseURL, model string) int {
+	return max(0, c.Context[normalizeSetupBaseURL(baseURL)][model].Window)
+}
+
+// SetModelContext records the latest observed limit.
+func (c *ModelCache) SetModelContext(baseURL, model string, window int, now time.Time) {
+	baseURL = normalizeSetupBaseURL(baseURL)
+	if c.Context == nil {
+		c.Context = make(map[string]map[string]CachedModelContext)
+	}
+	if c.Context[baseURL] == nil {
+		c.Context[baseURL] = make(map[string]CachedModelContext)
+	}
+	entries := c.Context[baseURL]
+	if !entries[model].FetchedAt.After(now) {
+		entries[model] = CachedModelContext{Window: window, FetchedAt: now.UTC()}
+	}
+}
+
+// ForgetModelContext clears the known window after an overflow without a limit.
+func (c *ModelCache) ForgetModelContext(baseURL, model string, now time.Time) {
+	// Keep a timestamp so an older in-flight probe cannot restore this entry.
+	c.SetModelContext(baseURL, model, ModelContextForgotten, now)
 }
 
 type CachedProviderModels struct {
@@ -50,6 +88,11 @@ func LoadModelCache(path string) (ModelCache, error) {
 // UpdateModelCache rewrites path after update changes the loaded cache. A
 // corrupt cache is replaced rather than blocking the update.
 func UpdateModelCache(path string, update func(*ModelCache)) error {
+	unlock, err := lockFile(path + ".lock")
+	if err != nil {
+		return fmt.Errorf("lock model cache %s: %w", path, err)
+	}
+	defer unlock()
 	cache, err := LoadModelCache(path)
 	if err != nil {
 		cache = ModelCache{}

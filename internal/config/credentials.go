@@ -167,7 +167,7 @@ func SaveProviderOAuth(path, providerKey string, oauth OAuthCredential) error {
 func UpdateProviderOAuth(path, providerKey string, update func(*OAuthCredential) (bool, error)) (OAuthCredential, error) {
 	unlock, err := lockFile(path + ".lock")
 	if err != nil {
-		return OAuthCredential{}, err
+		return OAuthCredential{}, fmt.Errorf("lock credentials %s: %w", path, err)
 	}
 	defer unlock()
 	creds, err := LoadCredentials(path)
@@ -191,18 +191,20 @@ func UpdateProviderOAuth(path, providerKey string, update func(*OAuthCredential)
 var ErrNotSignedIn = errors.New("not signed in")
 
 // lockFile takes an exclusive advisory lock on path, creating it readable
-// only by the user, and returns the function that releases it.
+// only by the user, and returns the function that releases it. It guards
+// credentials.json and models.json, so its errors name the lock file rather
+// than either one.
 func lockFile(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create credentials directory: %w", err)
+		return nil, fmt.Errorf("create lock directory: %w", err)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open credentials lock: %w", err)
+		return nil, fmt.Errorf("open lock file: %w", err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("lock credentials: %w", err)
+		return nil, fmt.Errorf("acquire lock: %w", err)
 	}
 	return func() {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)

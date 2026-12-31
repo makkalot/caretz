@@ -187,6 +187,15 @@ func eachRequestAfterCompaction(s *story.Story, check func(fakellm.Request) erro
 	return nil
 }
 
+// shrinkBudgetsOnly sets every budget except the context window, so the
+// window decides on its own whether the conversation still fits.
+func shrinkBudgetsOnly(g *story.Given) *story.Given {
+	return g.
+		Env("CARETZ_RESERVED_TOKENS", "100").
+		Env("CARETZ_KEEP_RECENT_TOKENS", "1").
+		Env("CARETZ_SUMMARY_TOKENS", "100")
+}
+
 // compactionsShrinkContext fails unless the assistant request after each run
 // of summary requests is smaller than the one before it.
 func compactionsShrinkContext(s *story.Story) error {
@@ -327,4 +336,125 @@ func summaryPromptContains(s *story.Story, n int, want ...string) error {
 		}
 	}
 	return nil
+}
+
+func TestCompactionAtTheLocalServersContextWindow(t *testing.T) {
+	s := compaction.Scenario(t, "caretz compacts at the context window my local server reports")
+	s.Describe("My local llama.cpp server runs with a 2000-token context window and reports it as n_ctx at /props. I run caretz models --refresh to cache that window, and caretz compacts once the conversation outgrows it.")
+	shrinkBudgetsOnly(s.Given().ServerReportsContextWindow(2000)).
+		Config(`{"provider":{"local":{"options":{"baseURL":"$MODEL_SERVER"}}}}`).
+		Model(story.Replies("The flow starts in auth.go")).
+		Model(story.Replies("I'll start with the token check")).
+		Model(story.Summarizes("Mapped the auth flow; fixing the token check next"))
+	s.When().
+		ConfigCommand("models", "--refresh").
+		Ask("map the authentication flow").
+		Continue("now fix the riskiest part", "-v")
+	s.Then().
+		Succeeds().
+		AskedServerForContextWindow().
+		Stderr(story.Contains("ctx=2000 (server)")).
+		Compacted().
+		Stdout(story.Contains("I'll start with the token check"))
+}
+
+func TestConfiguredContextWindowBeatsTheLocalServer(t *testing.T) {
+	s := compaction.Scenario(t, "my configured context window wins over the one my local server reports")
+	s.Describe("I refresh the cache from my local server, which reports a 2000-token context window. My configured limit.context of 1000000 still takes precedence.")
+	shrinkBudgetsOnly(s.Given().ServerReportsContextWindow(2000)).
+		Config(`{
+  "provider": {
+    "local": {
+      "options": {"baseURL": "$MODEL_SERVER"},
+      "models": {"fake-model": {"limit": {"context": 1000000}}}
+    }
+  }
+}`).
+		Model(story.Replies("The flow starts in auth.go")).
+		Model(story.Replies("I'll start with the token check"))
+	s.When().
+		ConfigCommand("models", "--refresh").
+		Ask("map the authentication flow", "-model", "local/fake-model").
+		Continue("now fix the riskiest part", "-model", "local/fake-model", "-v")
+	s.Then().
+		Succeeds().
+		AskedServerForContextWindow().
+		Stderr(story.Contains("ctx=1000000 (config)")).
+		RequestCount(2).
+		Stdout(story.Contains("I'll start with the token check"))
+}
+
+func TestNoModelDiscoveryIgnoresCachedContextWindow(t *testing.T) {
+	s := compaction.Scenario(t, "--no-model-discovery ignores my local server's cached context window")
+	s.Describe("I refresh the cache from my local server, which reports a 2000-token context window. With --no-model-discovery, caretz uses its 200000-token fallback and the conversation fits without compaction.")
+	shrinkBudgetsOnly(s.Given().ServerReportsContextWindow(2000)).
+		Config(`{"provider":{"local":{"options":{"baseURL":"$MODEL_SERVER"}}}}`).
+		Model(story.Replies("The flow starts in auth.go")).
+		Model(story.Replies("I'll start with the token check"))
+	s.When().
+		ConfigCommand("models", "--refresh").
+		Ask("map the authentication flow", "--no-model-discovery").
+		Continue("now fix the riskiest part", "--no-model-discovery", "-v")
+	s.Then().
+		Succeeds().
+		AskedServerForContextWindow().
+		Stderr(story.Contains("ctx=200000 (fallback)")).
+		RequestCount(2).
+		Stdout(story.Contains("I'll start with the token check"))
+}
+
+func TestContextSizeErrorTeachesCaretzTheWindow(t *testing.T) {
+	s := compaction.Scenario(t, "caretz remembers the context window from my local server's context-size error")
+	s.Describe("I have no cached context window, so caretz starts with its 200k default. When the server rejects a request for exceeding its 2000-token window, caretz remembers that limit, and my next sessions compact once the conversation outgrows it.")
+	shrinkBudgetsOnly(s.Given().ServerReportsNoContextWindow()).
+		Model(story.ExceedsContextWindow(2000)).
+		Model(story.Replies("The flow starts in auth.go")).
+		Model(story.Replies("I'll start with the token check")).
+		Model(story.Summarizes("Mapped the auth flow; fixing the token check next"))
+	s.When().
+		Ask("summarize every file in the repository").
+		Ask("map the authentication flow").
+		Continue("now fix the riskiest part", "-v")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("ctx=2000 (server)")).
+		DidNotAskServerForContextWindow().
+		Compacted().
+		Stdout(story.Contains("I'll start with the token check"))
+}
+
+func TestModelsRefreshPicksUpANewContextWindow(t *testing.T) {
+	s := compaction.Scenario(t, "caretz models --refresh picks up my local server's new context window")
+	s.Describe("caretz keeps using my local server's cached context window between refreshes. After I restart the server with a smaller window, caretz models --refresh asks again, so my next run uses the new window right away.")
+	s.Given().
+		ServerReportsContextWindow(4000).
+		Config(`{
+  "provider": {
+    "local": {"options": {"baseURL": "$MODEL_SERVER"}}
+  }
+}`).
+		Model(story.Replies("The flow starts in auth.go")).
+		Model(story.Replies("I'll start with the token check"))
+	s.When().
+		ConfigCommand("models", "--refresh").
+		Ask("map the authentication flow", "-v").
+		ServerRestartsWith(2000).
+		ConfigCommand("models", "--refresh").
+		Ask("now fix the riskiest part", "-v")
+	s.Then().
+		Succeeds().
+		Stderr(story.Contains("ctx=2000 (server)")).
+		Stdout(story.Contains("I'll start with the token check"))
+}
+
+func TestModelsSlashCommandShowsTheContextWindow(t *testing.T) {
+	s := compaction.Scenario(t, "/models shows the context window caretz uses and where it came from")
+	s.Describe("I want to know which context window caretz compacts at. /models prints it with its source: my config, my local server, or caretz's fallback.")
+	s.Given().ServerReportsContextWindow(2000).
+		Config(`{"provider":{"local":{"options":{"baseURL":"$MODEL_SERVER"}}}}`)
+	s.When().ConfigCommand("models", "--refresh").Ask("/models")
+	s.Then().
+		Succeeds().
+		RequestCount(0).
+		Stdout(story.Contains("context window 2000 tokens (server)"))
 }

@@ -143,6 +143,10 @@ type Part struct {
 	call      *fakellm.ToolCall
 	hang      bool
 
+	// overflow, when positive, rejects the request for exceeding an
+	// overflow-token context window; see ExceedsContextWindow.
+	overflow int
+
 	speaker string  // "the assistant" unless As names an agent
 	verb    string  // what the speaker does: "runs:", "reads \"x\""
 	doc     *string // doc string shown under the sentence
@@ -284,6 +288,13 @@ func (g *Given) Model(parts ...Part) *Given {
 			turn.Hang = true
 			continue
 		}
+		if p.overflow > 0 {
+			if len(parts) > 1 {
+				g.s.t.Fatal("story: ExceedsContextWindow must be the only part of its reply")
+			}
+			turn.Overflow = p.overflow
+			continue
+		}
 		if p.call == nil {
 			turn.Text += p.text
 			turn.Reasoning += p.reasoning
@@ -411,8 +422,10 @@ type website struct {
 	visits atomic.Int32
 }
 
-// expand replaces each website's host name with its real address.
+// expand replaces ModelServerPlaceholder with the fake model server's URL and
+// each website's host name with its real address.
 func (s *Story) expand(text string) string {
+	text = strings.ReplaceAll(text, ModelServerPlaceholder, s.LLM.URL)
 	for host, site := range s.sites {
 		text = strings.ReplaceAll(text, host, site.addr)
 	}

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -220,7 +219,8 @@ func (w *setupWizard) run(path string) error {
 		if len(verifiedModels) > 0 {
 			cachePath := config.ModelCachePath(path)
 			err := config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
-				cache.SetCachedModels(candidate.Key, candidate.BaseURL, verifiedModels, time.Now())
+				now := time.Now()
+				cache.SetCachedModels(candidate.Key, candidate.BaseURL, verifiedModels, now)
 			})
 			if err != nil {
 				_, _ = fmt.Fprintf(w.errOut, "Warning: could not cache the model list: %v\n", err)
@@ -446,18 +446,7 @@ func (w *setupWizard) discover(c config.SetupProvider) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, setupConnectionTimeout)
 	defer cancel()
-	models, err := llm.ListOpenAIModels(ctx, c.APIKey, c.BaseURL, llm.OpenAIProviderOptions{RequestTimeout: setupConnectionTimeout, MaxAttempts: 1})
-	if err != nil {
-		return nil, err
-	}
-	clean := models[:0]
-	for _, model := range models {
-		if strings.TrimSpace(model) != "" {
-			clean = append(clean, strings.TrimSpace(model))
-		}
-	}
-	sort.Strings(clean)
-	return clean, nil
+	return llm.ListOpenAIModels(ctx, c.APIKey, c.BaseURL, llm.OpenAIProviderOptions{RequestTimeout: setupConnectionTimeout, MaxAttempts: 1})
 }
 
 func setupConnectionFailure(candidate config.SetupProvider, presetKey string, err error) string {

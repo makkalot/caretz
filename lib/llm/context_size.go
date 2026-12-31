@@ -27,7 +27,7 @@ func (e ContextSizeError) Unwrap() error {
 
 var (
 	promptTokensPattern = regexp.MustCompile(`"n_prompt_tokens"\s*:\s*([0-9]+)|n_prompt_tokens[=:]\s*([0-9]+)`)
-	contextSizePattern  = regexp.MustCompile(`"n_ctx"\s*:\s*([0-9]+)|n_ctx[=:]\s*([0-9]+)`)
+	contextSizePattern  = regexp.MustCompile(`"n_ctx"\s*:\s*([0-9]+)|n_ctx[=:]\s*([0-9]+)|(?i)maximum context length is\s+([0-9]+)`)
 )
 
 func ParseContextSizeError(err error) (ContextSizeError, bool) {
@@ -40,8 +40,15 @@ func ParseContextSizeError(err error) (ContextSizeError, bool) {
 	}
 
 	text := err.Error()
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		// The formatted error may omit the server's code and numeric fields.
+		text += "\n" + apiErr.Body
+	}
 	lower := strings.ToLower(text)
 	if !strings.Contains(lower, "exceed_context_size_error") &&
+		!strings.Contains(lower, "context_length_exceeded") &&
+		!strings.Contains(lower, "maximum context length") &&
 		!strings.Contains(lower, "exceeds the available context size") &&
 		!strings.Contains(lower, "context size") {
 		return ContextSizeError{}, false

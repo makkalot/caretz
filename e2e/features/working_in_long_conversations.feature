@@ -243,3 +243,134 @@ Feature: Working in long conversations
     And the conversation the assistant received contains "<summary>\nFixing the token check; read parts 1-10"
     And the conversation the assistant received does not contain "part 1 part 1"
     And the conversation the assistant received does not contain "part 10 part 10"
+
+  # Test: TestCompactionAtTheLocalServersContextWindow (e2e/compaction_test.go)
+  Scenario: caretz compacts at the context window my local server reports
+    My local llama.cpp server runs with a 2000-token context window and reports it as n_ctx at /props. I run caretz models --refresh to cache that window, and caretz compacts once the conversation outgrows it.
+    Given my local model server reports a 2000-token context window
+    And my shell has CARETZ_RESERVED_TOKENS set to "100"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "100"
+    And my caretz config is:
+      """
+      {"provider":{"local":{"options":{"baseURL":"$MODEL_SERVER"}}}}
+      """
+    And the assistant replies "The flow starts in auth.go"
+    And the assistant replies "I'll start with the token check"
+    And the assistant summarizes the conversation as "Mapped the auth flow; fixing the token check next"
+    When I run `caretz models --refresh`
+    And I ask caretz "map the authentication flow"
+    And I continue that session with "now fix the riskiest part" with -v
+    Then caretz finishes successfully
+    And caretz asked my server for its context window
+    And caretz's error output contains "ctx=2000 (server)"
+    And caretz compacted the conversation
+    And caretz's answer contains "I'll start with the token check"
+
+  # Test: TestConfiguredContextWindowBeatsTheLocalServer (e2e/compaction_test.go)
+  Scenario: my configured context window wins over the one my local server reports
+    I refresh the cache from my local server, which reports a 2000-token context window. My configured limit.context of 1000000 still takes precedence.
+    Given my local model server reports a 2000-token context window
+    And my shell has CARETZ_RESERVED_TOKENS set to "100"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "100"
+    And my caretz config is:
+      """
+      {
+        "provider": {
+          "local": {
+            "options": {"baseURL": "$MODEL_SERVER"},
+            "models": {"fake-model": {"limit": {"context": 1000000}}}
+          }
+        }
+      }
+      """
+    And the assistant replies "The flow starts in auth.go"
+    And the assistant replies "I'll start with the token check"
+    When I run `caretz models --refresh`
+    And I ask caretz "map the authentication flow" with -model local/fake-model
+    And I continue that session with "now fix the riskiest part" with -model local/fake-model -v
+    Then caretz finishes successfully
+    And caretz asked my server for its context window
+    And caretz's error output contains "ctx=1000000 (config)"
+    And caretz contacted the assistant 2 times
+    And caretz's answer contains "I'll start with the token check"
+
+  # Test: TestNoModelDiscoveryIgnoresCachedContextWindow (e2e/compaction_test.go)
+  Scenario: --no-model-discovery ignores my local server's cached context window
+    I refresh the cache from my local server, which reports a 2000-token context window. With --no-model-discovery, caretz uses its 200000-token fallback and the conversation fits without compaction.
+    Given my local model server reports a 2000-token context window
+    And my shell has CARETZ_RESERVED_TOKENS set to "100"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "100"
+    And my caretz config is:
+      """
+      {"provider":{"local":{"options":{"baseURL":"$MODEL_SERVER"}}}}
+      """
+    And the assistant replies "The flow starts in auth.go"
+    And the assistant replies "I'll start with the token check"
+    When I run `caretz models --refresh`
+    And I ask caretz "map the authentication flow" with --no-model-discovery
+    And I continue that session with "now fix the riskiest part" with --no-model-discovery -v
+    Then caretz finishes successfully
+    And caretz asked my server for its context window
+    And caretz's error output contains "ctx=200000 (fallback)"
+    And caretz contacted the assistant 2 times
+    And caretz's answer contains "I'll start with the token check"
+
+  # Test: TestContextSizeErrorTeachesCaretzTheWindow (e2e/compaction_test.go)
+  Scenario: caretz remembers the context window from my local server's context-size error
+    I have no cached context window, so caretz starts with its 200k default. When the server rejects a request for exceeding its 2000-token window, caretz remembers that limit, and my next sessions compact once the conversation outgrows it.
+    Given my local model server does not report its context window
+    And my shell has CARETZ_RESERVED_TOKENS set to "100"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "1"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "100"
+    And my local model server rejects the next request for exceeding its 2000-token context window
+    And the assistant replies "The flow starts in auth.go"
+    And the assistant replies "I'll start with the token check"
+    And the assistant summarizes the conversation as "Mapped the auth flow; fixing the token check next"
+    When I ask caretz "summarize every file in the repository"
+    And I ask caretz "map the authentication flow"
+    And I continue that session with "now fix the riskiest part" with -v
+    Then caretz finishes successfully
+    And caretz's error output contains "ctx=2000 (server)"
+    And caretz did not ask my server for its context window
+    And caretz compacted the conversation
+    And caretz's answer contains "I'll start with the token check"
+
+  # Test: TestModelsRefreshPicksUpANewContextWindow (e2e/compaction_test.go)
+  Scenario: caretz models --refresh picks up my local server's new context window
+    caretz keeps using my local server's cached context window between refreshes. After I restart the server with a smaller window, caretz models --refresh asks again, so my next run uses the new window right away.
+    Given my local model server reports a 4000-token context window
+    And my caretz config is:
+      """
+      {
+        "provider": {
+          "local": {"options": {"baseURL": "$MODEL_SERVER"}}
+        }
+      }
+      """
+    And the assistant replies "The flow starts in auth.go"
+    And the assistant replies "I'll start with the token check"
+    When I run `caretz models --refresh`
+    And I ask caretz "map the authentication flow" with -v
+    And my local model server restarts with a 2000-token context window
+    And I run `caretz models --refresh`
+    And I ask caretz "now fix the riskiest part" with -v
+    Then caretz finishes successfully
+    And caretz's error output contains "ctx=2000 (server)"
+    And caretz's answer contains "I'll start with the token check"
+
+  # Test: TestModelsSlashCommandShowsTheContextWindow (e2e/compaction_test.go)
+  Scenario: /models shows the context window caretz uses and where it came from
+    I want to know which context window caretz compacts at. /models prints it with its source: my config, my local server, or caretz's fallback.
+    Given my local model server reports a 2000-token context window
+    And my caretz config is:
+      """
+      {"provider":{"local":{"options":{"baseURL":"$MODEL_SERVER"}}}}
+      """
+    When I run `caretz models --refresh`
+    And I ask caretz "/models"
+    Then caretz finishes successfully
+    And caretz did not contact the assistant
+    And caretz's answer contains "context window 2000 tokens (server)"

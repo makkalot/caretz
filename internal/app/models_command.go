@@ -161,12 +161,18 @@ func (c modelsCommand) refresh(ctx context.Context) int {
 		_, _ = fmt.Fprintln(c.out, "No providers configured; run caretz setup to add one.")
 		return 0
 	}
-	probes := probeProviders(ctx, cfg, c.timeout)
 	now := c.now()
+	probes := probeProviders(ctx, cfg, c.timeout, true)
 	err = config.UpdateModelCache(c.cachePath(), func(cache *config.ModelCache) {
 		for _, probe := range probes {
 			if probe.Err == nil {
-				cache.SetCachedModels(probe.Key, providerBaseURL(probe.Provider), probe.Models, now)
+				baseURL := providerBaseURL(probe.Provider)
+				cache.SetCachedModels(probe.Key, baseURL, probe.Models, now)
+				for model, window := range probe.ContextWindows {
+					if window > 0 {
+						cache.SetModelContext(baseURL, model, window, now)
+					}
+				}
 			}
 		}
 	})
@@ -255,7 +261,7 @@ func (c modelsCommand) prune(ctx context.Context) int {
 		return c.fail(err)
 	}
 	var candidates []providerProbe
-	for _, probe := range probeProviders(ctx, home, c.timeout) {
+	for _, probe := range probeProviders(ctx, home, c.timeout, false) {
 		// An HTTP error such as 401 means the server answered, so it stays.
 		if probeUnreachable(probe) {
 			candidates = append(candidates, probe)
