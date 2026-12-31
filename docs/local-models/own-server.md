@@ -25,12 +25,11 @@ llama-server \
 | Custom local | `http://127.0.0.1:8080/v1` |
 
 Leave the API token empty unless the server requires one. Caretz tests
-`/models` before saving and fills in the context window when the server reports
-it. If setup asks for a window, enter the size your server uses. If the
-server is unavailable, requires authentication, uses a different URL, or has no
-loaded models, setup explains the failure and lets you retry or edit the
-connection. You can deliberately save an unverified model ID after confirming
-the warning.
+`/models` before saving. Enter the context window your server uses when
+prompted. If the server is unavailable, requires authentication, uses a
+different URL, or has no loaded models, setup explains the failure and lets you
+retry or edit the connection. You can save an unverified model ID after
+confirming the warning.
 
 Before saving, choose **Local / self-hosted** for this machine or another
 server you control, including over Tailscale. These models participate in
@@ -73,13 +72,13 @@ workspaces, or in a `--config-root` directory for a project-specific setup:
 }
 ```
 
-An explicit `limit.context` takes precedence. Omit it to let caretz read the
-window from the local server. Caretz prefers llama.cpp's running context size
-from `/props` over the model's advertised capacity. It caches detected windows
-for ten minutes. Run `caretz models --refresh` after changing a server's context
-size to update the cache immediately. With no configured or detected window,
-caretz uses 200,000 tokens. Run `/models` in the terminal UI to see the effective
-window and its source.
+An explicit `limit.context` takes precedence. To use the server's reported
+window, omit that setting and run `caretz models --refresh`. The refresh
+prefers llama.cpp's running context size from `/props` over the model's
+advertised capacity. Sessions use the cached window until it is updated.
+Run the refresh again after changing the server's context size. With no
+configured or cached window, caretz uses 200,000 tokens. Run `/models` in
+the terminal UI to see the effective window and its source.
 
 When the other limits are omitted, caretz derives reserved, recent-history, and
 summary budgets from the window. See [Compaction budgets](../config/compaction.md).

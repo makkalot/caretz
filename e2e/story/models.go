@@ -12,8 +12,8 @@ const ModelServerPlaceholder = "$MODEL_SERVER"
 
 // ServerReportsContextWindow makes the fake model server look like a local
 // llama.cpp server running with an n-token context window, reported as n_ctx
-// at /props, and lets caretz ask for it: the harness otherwise passes
-// -no-model-discovery on every run.
+// at /props during an explicit refresh. It also enables sessions to read
+// cached context windows by dropping the harness's -no-model-discovery flag.
 func (g *Given) ServerReportsContextWindow(n int) *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, fmt.Sprintf("my local model server reports a %d-token context window", n), nil)
@@ -22,9 +22,8 @@ func (g *Given) ServerReportsContextWindow(n int) *Given {
 	return g
 }
 
-// ServerReportsNoContextWindow lets caretz ask the fake model server for its
-// context window, which it does not report, so caretz falls back to its
-// default until it learns the window another way.
+// ServerReportsNoContextWindow leaves the fake model server without context
+// metadata and enables sessions to use cached limits learned from overflows.
 func (g *Given) ServerReportsNoContextWindow() *Given {
 	g.s.t.Helper()
 	g.s.record(phaseGiven, "my local model server does not report its context window", nil)

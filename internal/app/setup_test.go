@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/makkalot/caretz/internal/config"
 )
@@ -105,13 +104,11 @@ func TestSetupManualLocalFallbackWritesConfigWithoutLeakingToken(t *testing.T) {
 	}
 }
 
-func TestSetupUsesDetectedContext(t *testing.T) {
+func TestSetupUsesConfiguredContextWithoutProbing(t *testing.T) {
 	serverURL := useModelTestEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"data":[{"id":"qwen","meta":{"n_ctx_train":131072}}]}`)
-		case "/props":
-			_, _ = io.WriteString(w, `{"default_generation_settings":{"n_ctx":32768}}`)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
@@ -120,26 +117,25 @@ func TestSetupUsesDetectedContext(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	w := &setupWizard{
 		ctx: context.Background(), out: &stdout, errOut: &stderr,
-		reader: bufio.NewReader(strings.NewReader(fmt.Sprintf("1\n\n\n\n%s/v1\n\n\n\n", serverURL))),
+		reader: bufio.NewReader(strings.NewReader(fmt.Sprintf("1\n\n\n\n%s/v1\n\n\n4096\n\n", serverURL))),
 	}
 	if err := w.run(path); err != nil {
 		t.Fatalf("setup: %v, stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Context window detected from server: 32768 tokens.") ||
-		strings.Contains(stdout.String(), "Context window [") {
+	if !strings.Contains(stdout.String(), "Context window [") {
 		t.Fatalf("unexpected setup output: %s", stdout.String())
 	}
 	cfg := loadSetupConfig(t, path)
 	resolved, err := cfg.Resolve()
-	if err != nil || resolved.ContextWindow != 0 {
-		t.Fatalf("config should leave detection enabled, got window %d, err %v", resolved.ContextWindow, err)
+	if err != nil || resolved.ContextWindow != 4096 {
+		t.Fatalf("configured window = %d, err %v", resolved.ContextWindow, err)
 	}
 	cache, err := config.LoadModelCache(config.ModelCachePath(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := cache.ModelContext(serverURL+"/v1", "qwen", time.Now()); !ok || got != 32768 {
-		t.Fatalf("cached context = %d, fresh=%t", got, ok)
+	if got := cache.ModelContext(serverURL+"/v1", "qwen"); got != 0 {
+		t.Fatalf("cached context = %d", got)
 	}
 }
 
@@ -198,7 +194,7 @@ func TestSetupConnectionFailureMessages(t *testing.T) {
 			defer server.Close()
 			candidate := config.SetupProvider{Name: "Ollama", BaseURL: server.URL, APIKey: "secret-token"}
 			w := &setupWizard{ctx: context.Background()}
-			_, _, err := w.discover(candidate, false)
+			_, err := w.discover(candidate)
 			if got := setupConnectionFailure(candidate, "ollama", err); !strings.Contains(got, tt.want) {
 				t.Fatalf("message = %q, want %q", got, tt.want)
 			} else if strings.Contains(got, "secret-token") {
@@ -212,7 +208,7 @@ func TestSetupConnectionFailureMessages(t *testing.T) {
 		t.Fatalf("timeout message = %q", got)
 	}
 	invalid := config.SetupProvider{Name: "Custom", BaseURL: "localhost:1234/v1"}
-	_, _, err := (&setupWizard{ctx: context.Background()}).discover(invalid, false)
+	_, err := (&setupWizard{ctx: context.Background()}).discover(invalid)
 	if got := setupConnectionFailure(invalid, "local", err); !strings.Contains(got, "Base URL is invalid") {
 		t.Fatalf("invalid URL message = %q", got)
 	}

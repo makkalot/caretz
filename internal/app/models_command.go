@@ -162,7 +162,7 @@ func (c modelsCommand) refresh(ctx context.Context) int {
 		return 0
 	}
 	now := c.now()
-	probes := probeProviders(ctx, cfg, c.timeout)
+	probes := probeProviders(ctx, cfg, c.timeout, true)
 	err = config.UpdateModelCache(c.cachePath(), func(cache *config.ModelCache) {
 		for _, probe := range probes {
 			if probe.Err == nil {
@@ -261,7 +261,7 @@ func (c modelsCommand) prune(ctx context.Context) int {
 		return c.fail(err)
 	}
 	var candidates []providerProbe
-	for _, probe := range probeProviders(ctx, home, c.timeout) {
+	for _, probe := range probeProviders(ctx, home, c.timeout, false) {
 		// An HTTP error such as 401 means the server answered, so it stays.
 		if probeUnreachable(probe) {
 			candidates = append(candidates, probe)

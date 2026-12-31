@@ -263,7 +263,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 	if notice != "" {
 		rt.ModelNotices = append(rt.ModelNotices, notice)
 	}
-	runtimeConfig.discoverContext(ctx, fileConfig, runtimeConfig.ActiveModelRef, rt.contextDiscovery)
+	runtimeConfig.loadContextWindow(fileConfig, runtimeConfig.ActiveModelRef, rt.contextDiscovery)
 	rt.Settings = runtimeConfig
 	if notice := hostedModelRuleNotice(fileConfig, rt.ModelPolicy, runtimeConfig.ActiveModelRef, runtimeConfig.BaseURL); notice != "" {
 		rt.ModelNotices = append(rt.ModelNotices, notice)
@@ -447,7 +447,7 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			settings.ReasoningEffort = strings.TrimSpace(reasoningEffort)
 		}
 		settings.ActiveModelRef = ref
-		settings.discoverContext(ctx, fileConfig, ref, rt.contextDiscovery)
+		settings.loadContextWindow(fileConfig, ref, rt.contextDiscovery)
 		provider := chatgptauth.NewProvider(settings.APIKey, settings.BaseURL, settings.Model, llm.OpenAIProviderOptions{
 			RequestTimeout:        runtimeConfig.LLMTimeout,
 			DisableRequestTimeout: runtimeConfig.LLMTimeout == 0,

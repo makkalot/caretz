@@ -154,7 +154,7 @@ type providerProbe struct {
 // probeProviders lists every provider's models concurrently and returns the
 // results sorted by provider key. Each provider gets only its own stored key,
 // never --api-key or OPENAI_API_KEY, which are meant for one chat endpoint.
-func probeProviders(ctx context.Context, cfg config.Config, timeout time.Duration) []providerProbe {
+func probeProviders(ctx context.Context, cfg config.Config, timeout time.Duration, discoverContext bool) []providerProbe {
 	probes := make([]providerProbe, 0, len(cfg.Provider))
 	for key, provider := range cfg.Provider {
 		probes = append(probes, providerProbe{Key: key, Provider: provider})
@@ -175,7 +175,7 @@ func probeProviders(ctx context.Context, cfg config.Config, timeout time.Duratio
 				return
 			}
 			apiKey := cmp.Or(cfg.ProviderAPIKey(probe.Key), config.NoAPIKey)
-			if cfg.IsLocalModel(probe.Key+"/", baseURL) {
+			if discoverContext && cfg.IsLocalModel(probe.Key+"/", baseURL) {
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
 				defer cancel()
 				probe.Models, probe.ContextWindows, probe.Err = llm.DiscoverOpenAIModels(probeCtx, apiKey, baseURL, llm.OpenAIProviderOptions{})
@@ -309,7 +309,7 @@ func (r subagentModelResolver) ResolveSubagentModel(ctx context.Context, request
 	}
 	settings.ActiveModelRef = ref
 	if !request.ValidateOnly {
-		settings.discoverContext(ctx, r.fileConfig, ref, r.contextDiscovery)
+		settings.loadContextWindow(r.fileConfig, ref, r.contextDiscovery)
 	}
 	if reasoningEffort := strings.TrimSpace(request.ReasoningEffort); reasoningEffort != "" {
 		settings.ReasoningEffort = reasoningEffort

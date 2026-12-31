@@ -100,8 +100,8 @@ func New(t testing.TB, baseURL, model string) *Env {
 	return e
 }
 
-// EnableModelDiscovery drops -no-model-discovery from BaseArgs, so caretz asks
-// a local model server for its context window as it does by default.
+// EnableModelDiscovery drops -no-model-discovery from BaseArgs so sessions
+// can use cached model lists and context windows.
 func (e *Env) EnableModelDiscovery() {
 	e.BaseArgs = slices.DeleteFunc(e.BaseArgs, func(arg string) bool {
 		return arg == "-no-model-discovery"

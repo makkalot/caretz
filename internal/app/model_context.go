@@ -1,17 +1,12 @@
 package app
 
 import (
-	"context"
 	"time"
 
 	"github.com/makkalot/caretz/internal/config"
-	"github.com/makkalot/caretz/lib/llm"
 )
 
-const (
-	modelContextProbeTimeout = 500 * time.Millisecond
-	fallbackContextWindow    = 200000
-)
+const fallbackContextWindow = 200000
 
 // contextSource names where a session's context window came from. It is
 // shown next to the window in model summaries and /models.
@@ -31,14 +26,13 @@ type modelContextDiscovery struct {
 	cachePath string
 	disabled  bool
 	// logf, when set, receives debug messages explaining why discovery fell
-	// back, such as a failed probe or an unreadable cache.
+	// back, such as an unreadable cache.
 	logf func(string, ...any)
 }
 
-// discoverContext resolves the context window of a local model ref that has
-// no configured window: from the model cache while fresh, otherwise by
-// probing the server. It then re-derives the default token budgets.
-func (s *runtimeSettings) discoverContext(ctx context.Context, cfg config.Config, ref string, discovery modelContextDiscovery) {
+// loadContextWindow resolves the cached window for a local model and re-derives
+// its default token budgets.
+func (s *runtimeSettings) loadContextWindow(cfg config.Config, ref string, discovery modelContextDiscovery) {
 	s.contextCachePath = ""
 	s.contextLogf = discovery.logf
 	if discovery.disabled || !cfg.IsLocalModel(ref, s.BaseURL) {
@@ -50,16 +44,7 @@ func (s *runtimeSettings) discoverContext(ctx context.Context, cfg config.Config
 	}
 	// A restored ad hoc session may have changed the model ID. Resolve the
 	// window against the final endpoint and model, including on a cache miss.
-	now := time.Now()
-	window, fresh := s.cachedContextWindow(discovery.cachePath, now)
-	if !fresh {
-		var windows map[string]int
-		window, windows = s.probeContextWindow(ctx)
-		if ctx.Err() == nil {
-			s.cacheContextWindows(discovery.cachePath, windows, window, now)
-		}
-	}
-	s.applyContextWindow(window)
+	s.applyContextWindow(s.cachedContextWindow(discovery.cachePath))
 }
 
 // logContext reports a discovery problem at debug level, so a "(fallback)"
@@ -70,48 +55,15 @@ func (s runtimeSettings) logContext(format string, args ...any) {
 	}
 }
 
-// cachedContextWindow returns the cached window for the model and whether
-// the cache entry is still fresh.
-func (s runtimeSettings) cachedContextWindow(cachePath string, now time.Time) (int, bool) {
+func (s runtimeSettings) cachedContextWindow(cachePath string) int {
 	if cachePath == "" {
-		return 0, false
+		return 0
 	}
 	cache, err := config.LoadModelCache(cachePath)
 	if err != nil {
 		s.logContext("Context window discovery: ignoring model cache: %v", err)
 	}
-	return cache.ModelContext(s.BaseURL, s.Model, now)
-}
-
-// probeContextWindow asks the server for its models' context windows. It
-// returns the model's window (zero if unreported) and every window seen.
-func (s runtimeSettings) probeContextWindow(ctx context.Context) (int, map[string]int) {
-	probeCtx, cancel := context.WithTimeout(ctx, modelContextProbeTimeout)
-	defer cancel()
-	_, windows, err := llm.DiscoverOpenAIModels(probeCtx, s.APIKey, s.BaseURL, llm.OpenAIProviderOptions{})
-	if err != nil {
-		s.logContext("Context window discovery: probing %s failed: %v", s.BaseURL, err)
-	} else if windows[s.Model] <= 0 {
-		s.logContext("Context window discovery: %s reported no context window for %s", s.BaseURL, s.Model)
-	}
-	return windows[s.Model], windows
-}
-
-// cacheContextWindows records the probed windows, including a zero for the
-// model itself so an unreported window is not probed again until it expires.
-func (s runtimeSettings) cacheContextWindows(cachePath string, windows map[string]int, window int, now time.Time) {
-	if cachePath == "" {
-		return
-	}
-	err := config.UpdateModelCache(cachePath, func(cache *config.ModelCache) {
-		windows[s.Model] = window
-		for model, size := range windows {
-			cache.SetModelContext(s.BaseURL, model, size, now)
-		}
-	})
-	if err != nil {
-		s.logContext("Context window discovery: caching probed windows failed: %v", err)
-	}
+	return cache.ModelContext(s.BaseURL, s.Model)
 }
 
 // applyContextWindow sets a server-reported window, or the fallback when the
