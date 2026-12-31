@@ -87,10 +87,6 @@ func TestProjectKeyIgnoresForgedWorktree(t *testing.T) {
 
 func TestProjectKeyWithoutGitUsesWorkspace(t *testing.T) {
 	root := realDir(t)
-	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CEILING_DIRECTORIES", root)
 	a, b := filepath.Join(root, "a-b", "c"), filepath.Join(root, "a", "b-c")
 	for _, dir := range []string{a, b} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
