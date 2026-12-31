@@ -68,8 +68,8 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 <main>
 <header>
 <p style="color:var(--mut);font-size:14px;margin:0">caretz PR #51 · <code>fix/issue-50-legacy-restore</code> vs <code>main</code> · issue #50</p>
-<h1>Old compacted sessions restore again, and about 70% of the diff is tests and tooling</h1>
-<p>caretz keeps a session as an event log and, when a conversation grows long, <em>compacts</em> it: an LLM-written summary replaces older messages. To resume a session, caretz rebuilds the model's context from that log. Sessions saved by older versions can contain event types the current code no longer knows (for example <code>ToolBatchSummaryPrompt.Created</code>), and rebuilding used to convert every event, so one stale event could stop the resume. This PR skips known obsolete events and applies the summary's cut-off before converting events. It also bundles two small unrelated changes: a git-ceiling rule for memory project keys, and headless Codex launcher settings.</p>
+<h1>Old compacted sessions restore again, and over 80% of the changed lines are tests and tooling</h1>
+<p>caretz keeps a session as an event log and, when a conversation grows long, <em>compacts</em> it: an LLM-written summary replaces older messages. To resume a session, caretz rebuilds the model's context from that log. Sessions saved by older versions can contain event types the current code no longer knows (for example <code>ToolBatchSummaryPrompt.Created</code>), and rebuilding used to convert every event, so one stale event could stop the resume. This PR skips known obsolete events and applies the summary's cut-off before converting events. It also bundles two small unrelated changes: headless Codex launcher settings (including a scratch directory outside the checkout), and four memory test cases that skip when an ancestor <code>.git</code> exists, as inside the headless Codex sandbox.</p>
 <div class="figs" id="figs"></div>
 </header>
 
@@ -84,7 +84,7 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 
 <h2 id="api">How using it changes (API before and after)</h2>
 <dl class="ctx">
-<dt>What this shows</dt><dd>Every surface the PR touches: saved sessions, one exported Go function, one environment variable, and the developer launcher script.</dd>
+<dt>What this shows</dt><dd>Every surface the PR touches: saved sessions, one exported Go function, and the developer launcher script.</dd>
 <dt>Why it matters</dt><dd>Nothing is removed or renamed. Two surfaces change behaviour for people who already use them.</dd>
 <dt>How to read it</dt><dd>Green tag: only additions. Amber tag: something that already existed now behaves differently. Left block is the base commit, right block is this PR.</dd>
 </dl>
@@ -93,7 +93,7 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 
 <h2 id="pieces">How the pieces connect</h2>
 <dl class="ctx">
-<dt>What this shows</dt><dd>The packages the context fix touches, plus the two files on disk or in the environment that they read.</dd>
+<dt>What this shows</dt><dd>The packages the context fix touches, plus the file on disk that they read.</dd>
 <dt>Why it matters</dt><dd>The "is this event obsolete?" rule now lives in one shared place (<code>lib/eventing</code>) instead of a string constant inside <code>internal/context</code> and a second list in <code>internal/app</code>.</dd>
 <dt>How to read it</dt><dd>Red outline: new or newly shared code. Dashed box: a resource outside the Go code. Arrows point from the caller to what it uses.</dd>
 </dl>
@@ -101,14 +101,11 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
 <rect x="20" y="30" width="210" height="50" rx="6"/><text x="125" y="52" text-anchor="middle" stroke="none">internal/app</text><text x="125" y="69" text-anchor="middle" stroke="none" style="font-size:11px">context_repair.go (session repair)</text>
 <rect x="280" y="30" width="230" height="50" rx="6"/><text x="395" y="52" text-anchor="middle" stroke="none">internal/context</text><text x="395" y="69" text-anchor="middle" stroke="none" style="font-size:11px">compaction.go (restore context)</text>
-<rect x="580" y="30" width="160" height="50" rx="6"/><text x="660" y="52" text-anchor="middle" stroke="none">internal/memory</text><text x="660" y="69" text-anchor="middle" stroke="none" style="font-size:11px">project key</text>
 <rect x="90" y="180" width="210" height="50" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="195" y="202" text-anchor="middle" stroke="none">lib/eventing</text><text x="195" y="219" text-anchor="middle" stroke="none" style="font-size:11px">IsObsoleteContextEventType (new)</text>
 <rect x="370" y="180" width="180" height="50" rx="6" stroke-dasharray="6 4"/><text x="460" y="202" text-anchor="middle" stroke="none">context.jsonpl</text><text x="460" y="219" text-anchor="middle" stroke="none" style="font-size:11px">saved session events</text>
-<rect x="580" y="180" width="160" height="50" rx="6" stroke-dasharray="6 4"/><text x="660" y="202" text-anchor="middle" stroke="none">GIT_CEILING_</text><text x="660" y="219" text-anchor="middle" stroke="none">DIRECTORIES</text>
 <path d="M110 80L160 178" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="40" y="135" stroke="none" style="font-size:11px">skips obsolete</text>
 <path d="M340 80L240 178" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="300" y="135" stroke="none" style="font-size:11px">skips obsolete</text>
 <path d="M440 80L450 178" marker-end="url(#ar)"/><text x="458" y="135" stroke="none" style="font-size:11px">reads events</text>
-<path d="M660 80L660 178" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="668" y="135" stroke="none" style="font-size:11px">stops parent walk</text>
 </svg></div>
 
 <h2 id="flow">The main flow: rebuilding a compacted session</h2>
@@ -148,7 +145,7 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 <p style="color:var(--mut);font-size:14px">A full review (review stops, checks, inline diffs, commit list) is available on request.</p>
 </main>
 
-<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"fd16bc9248bb73199691dbb14a96a3eb08bb4bff","commits":4,"totals":{"files":13,"add":316,"del":34,"code":63,"test":219,"docs":8,"config":26},"dirs":[{"dir":"internal/context","code":61,"test":53,"docs":0,"config":0},{"dir":"e2e","code":0,"test":109,"docs":0,"config":0},{"dir":"e2e/features","code":0,"test":53,"docs":0,"config":0},{"dir":".claude/hooks","code":0,"test":0,"docs":0,"config":27},{"dir":"scripts","code":17,"test":0,"docs":0,"config":0},{"dir":"docs/customization","code":0,"test":0,"docs":8,"config":0},{"dir":"internal/memory","code":4,"test":4,"docs":0,"config":0},{"dir":"lib/eventing","code":8,"test":0,"docs":0,"config":0},{"dir":"internal/app","code":6,"test":0,"docs":0,"config":0}],"files":{"internal/context/compaction.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-4f0993202a4964b278cc3afdc0c336eb02ebbb4e791667b7bcf4aa2930308bf9","s":[[25,30],[672,698],[700,723],[897,904],[989,994]]},"lib/eventing/event_types.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-e49594aa3792f8332391a9cf38ccf7e401fe9a56dd947b90bf99da93ecd347e0","s":[[1033,1048]]},"internal/app/context_repair.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-a2e0da1be7283524a3abb51c0324ad916f81fc344987ffb8e491e153b0476255","s":[[325,334]]},"internal/memory/memory.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-48ccb70d1f4b8004ce738f2044e8df77f34774e106643d5e6057989576707ba5","s":[[55,61],[64,70],[79,85]]},"scripts/dev-agent.sh":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-144c79dda1c42ddfecec7a70d2a1150a69ec86848f1c17ea80fabafb1d0965a0","s":[[27,49]]},"docs/customization/skills.md":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-214d1c1d15cb9c8ba299dec44034b4cf0ec85ac64359e7bea83bcf4ba3b9dd26","s":[[117,130]]},".claude/hooks/test-client-hook.sh":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-c7295c91cf020faba54cdb6b3d266bdb3d50e8b098e162f66f8acf21e7b226d0","s":[[168,174],[189,218]]},"e2e/sessions_test.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-4976da7f7ac144e9d634a71085c1c4f57bcb644dfe8b77df4badc3353efd4a4b","s":[[4,17],[68,151]]}}}</script>
+<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"06ef5ec417e6f5c0f1400c4730ebed4f9341117c","commits":7,"totals":{"files":13,"add":378,"del":35,"code":95,"test":218,"docs":13,"config":52},"dirs":[{"dir":"internal/context","code":61,"test":53,"docs":0,"config":0},{"dir":"e2e","code":0,"test":102,"docs":0,"config":0},{"dir":"e2e/features","code":0,"test":30,"docs":0,"config":0},{"dir":".claude/hooks","code":0,"test":0,"docs":0,"config":53},{"dir":"scripts","code":52,"test":0,"docs":0,"config":0},{"dir":"docs/customization","code":0,"test":0,"docs":13,"config":0},{"dir":"internal/memory","code":0,"test":4,"docs":0,"config":0},{"dir":"internal/testutil","code":0,"test":31,"docs":0,"config":0},{"dir":"lib/eventing","code":8,"test":0,"docs":0,"config":0},{"dir":"internal/app","code":6,"test":0,"docs":0,"config":0}],"files":{"internal/context/compaction.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-4f0993202a4964b278cc3afdc0c336eb02ebbb4e791667b7bcf4aa2930308bf9","s":[[25,30],[672,698],[700,723],[897,904],[989,994]]},"lib/eventing/event_types.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-e49594aa3792f8332391a9cf38ccf7e401fe9a56dd947b90bf99da93ecd347e0","s":[[1033,1048]]},"internal/app/context_repair.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-a2e0da1be7283524a3abb51c0324ad916f81fc344987ffb8e491e153b0476255","s":[[325,334]]},"scripts/dev-agent.sh":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-144c79dda1c42ddfecec7a70d2a1150a69ec86848f1c17ea80fabafb1d0965a0","s":[[11,34],[54,81]]},"docs/customization/skills.md":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-214d1c1d15cb9c8ba299dec44034b4cf0ec85ac64359e7bea83bcf4ba3b9dd26","s":[[120,132]]},".claude/hooks/test-client-hook.sh":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-c7295c91cf020faba54cdb6b3d266bdb3d50e8b098e162f66f8acf21e7b226d0","s":[[171,171],[192,242]]},"e2e/sessions_test.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-4976da7f7ac144e9d634a71085c1c4f57bcb644dfe8b77df4badc3353efd4a4b","s":[[7,7],[11,14],[71,148]]}}}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 const F = JSON.parse(document.getElementById('facts').textContent);
@@ -212,26 +209,19 @@ if eventing.IsObsoleteContextEventType(event.EventType) {
 	continue
 }`,
    r: [['lib/eventing/event_types.go', 1036], ['lib/eventing/event_types.go', 1045]]},
-  {id: 'env', name: 'Env var: GIT_CEILING_DIRECTORIES', sum: 'The memory project key now stops its parent search at a Git ceiling directory.', tag: 'chg', tl: 'Additive, behaviour change',
-   usage: 'caretz derives a project memory key from the enclosing Git repository root. A folder listed in <code>GIT_CEILING_DIRECTORIES</code> now ends that upward walk, as in Git, so a subfolder below the ceiling gets its own memory.',
-   lang: ['bash', 'bash'],
-   before: `cd ~/repo/workspaces/x
-caretz --memory "how do we deploy?"   # key comes from ~/repo (parent .git found)`,
-   after: `export GIT_CEILING_DIRECTORIES=~/repo   # new: walk stops below this folder
-cd ~/repo/workspaces/x
-caretz --memory "how do we deploy?"   # key comes from workspaces/x`,
-   r: [['internal/memory/memory.go', 67], ['internal/memory/memory.go', 82]]},
-  {id: 'launcher', name: 'Dev launcher: scripts/dev-agent.sh codex', sum: 'With <code>CARETZ_HEADLESS=1</code>, the Codex launcher now passes sandbox and network settings and sets <code>TMPDIR</code> and <code>GOCACHE</code>.', tag: 'chg', tl: 'Additive, behaviour change',
-   usage: 'For headless Codex runs the launcher enables workspace-write network access, so tests can open loopback sockets, and moves temp files and the Go cache under <code>.caretz/</code>. It exits if <code>.caretz/tmp/.git</code> exists. Interactive runs are unchanged.',
+  {id: 'launcher', name: 'Dev launcher: scripts/dev-agent.sh codex', sum: 'With <code>CARETZ_HEADLESS=1</code>, the Codex launcher now passes sandbox and network settings and sets <code>TMPDIR</code> and <code>GOCACHE</code> in a scratch directory outside the checkout.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'For headless Codex runs the launcher enables workspace-write network access, so tests can open loopback sockets, and puts temp files and the Go cache in a private scratch directory next to the checkout (override with <code>CARETZ_CODEX_SCRATCH_DIR</code>). It exits if the scratch directory is inside the checkout or has a <code>.git</code> entry in it or its ancestors. Interactive runs are unchanged. Four memory test cases that need a folder with no <code>.git</code> above it now skip when an ancestor <code>.git</code> is found, as in the headless Codex sandbox, and run in CI.',
    lang: ['bash', 'bash'],
    before: `CARETZ_HEADLESS=1 scripts/dev-agent.sh codex exec "run the tests"
 # -> codex exec "run the tests"`,
    after: `CARETZ_HEADLESS=1 scripts/dev-agent.sh codex exec "run the tests"
 # -> codex --sandbox workspace-write \\
 #      -c sandbox_workspace_write.network_access=true \\
+#      -c sandbox_workspace_write.writable_roots='["<scratch>"]' \\
 #      -c sandbox_workspace_write.exclude_tmpdir_env_var=true exec "run the tests"
-# TMPDIR=<repo>/.caretz/tmp  GOCACHE=<repo>/.caretz/go-cache (if unset)`,
-   r: [['scripts/dev-agent.sh', 30], ['scripts/dev-agent.sh', 43], ['docs/customization/skills.md', 120]]},
+# TMPDIR=<scratch>/tmp  GOCACHE=<scratch>/go-cache
+# <scratch> defaults to ../.<checkout>-codex-<uid>`,
+   r: [['scripts/dev-agent.sh', 54], ['scripts/dev-agent.sh', 77], ['docs/customization/skills.md', 120], ['internal/testutil/git.go', 12]]},
 ];
 const tagCls = {add: 't-add', chg: 't-chg', brk: 't-brk'};
 document.querySelector('#ovr tbody').innerHTML = API.map(a =>
@@ -240,7 +230,6 @@ document.querySelector('#ovr tbody').innerHTML = API.map(a =>
 const NOTES = {
   sessions: ['<code>activeToolChain && version == ActiveUserVersion</code> keeps every event at that version. Are versions unique per event in real sessions? (The e2e seed reuses version 2 for two events, though only on the legacy path.)'],
   goapi: ['The list is two hard-coded strings in an exported function. Is exporting it from <code>lib/eventing</code> intended, rather than keeping it internal to the packages that need it?'],
-  env: ['The new line checks exact string equality with the parent path, and the code does not check that the entry is absolute, though the comment says it must be. Is that enough when the ceiling is a symlink or has a trailing slash?', 'Users with the variable set globally will see memory split without any message. Worth a docs line in the memory page.'],
   launcher: ['Network access is opened for all hosts, not just loopback. Documented in <code>docs/customization/skills.md</code>, but the hook test exercising it lives under <code>.claude/hooks</code>.'],
 };
 document.getElementById('cards').innerHTML = API.map(a =>
@@ -279,9 +268,8 @@ document.querySelectorAll('pre code').forEach(el => {
 const RISKS = [
   {sev: 'Check', cls: 'check', title: 'The cut now filters on event version before conversion', body: 'The restore keeps events whose <code>Originator.Version</code> is above the summary\'s cut, plus anything at the active request\'s version. If two events can share a version, the active-request rule would keep both. Are versions guaranteed unique per event in sessions written by real runs, including old ones?', r: [['internal/context/compaction.go', 703], ['internal/context/compaction.go', 713]]},
   {sev: 'Check', cls: 'check', title: 'Two separate lists of events to skip when rebuilding context', body: 'The repair path still lists <code>TaskUpdated</code>, <code>LLMReasoningDelta</code> and others inline, while only the obsolete types go through the new helper. Should the whole "not model-visible" set live in one place so a future type cannot be added to one path and missed in the other?', r: [['internal/app/context_repair.go', 328], ['lib/eventing/event_types.go', 1036]]},
-  {sev: 'Check', cls: 'check', title: 'GIT_CEILING_DIRECTORIES changes memory identity', body: 'A user who already has the variable exported will find a subfolder\'s project memory splitting from its repository\'s memory on upgrade. The comparison is an exact string match against the parent path (no symlink resolution, no absolute-path check). Is the silent split acceptable, and should it match Git by resolving the entries?', r: [['internal/memory/memory.go', 67], ['internal/memory/memory.go', 82]]},
-  {sev: 'Check', cls: 'check', title: 'Headless Codex gets full network access', body: 'The launcher sets <code>network_access=true</code>, which is not limited to loopback. The docs say so, but should the default stay closed with an opt-in variable, given the launcher is meant for unattended runs?', r: [['scripts/dev-agent.sh', 43], ['docs/customization/skills.md', 120]]},
-  {sev: 'Minor', cls: 'minor', title: 'Unrelated changes bundled, including a check script', body: 'The Codex launcher, the memory ceiling and the hook test are separate from the session-restore fix (commits 3 and 4 of 4). The project rules ask that files under <code>.claude/</code> that judge a change are not edited unless the task is about them. Would these ship better as their own PR?', r: [['.claude/hooks/test-client-hook.sh', 192], ['internal/memory/memory.go', 82]]},
+  {sev: 'Check', cls: 'check', title: 'Headless Codex gets full network access', body: 'The launcher sets <code>network_access=true</code>, which is not limited to loopback. The docs say so, but should the default stay closed with an opt-in variable, given the launcher is meant for unattended runs?', r: [['scripts/dev-agent.sh', 77], ['docs/customization/skills.md', 120]]},
+  {sev: 'Minor', cls: 'minor', title: 'Unrelated changes bundled, including a check script', body: 'The Codex launcher, the memory test skips and the hook test are separate from the session-restore fix. The project rules ask that files under <code>.claude/</code> that judge a change are not edited unless the task is about them. Would these ship better as their own PR?', r: [['.claude/hooks/test-client-hook.sh', 192], ['scripts/dev-agent.sh', 54]]},
 ];
 document.getElementById('risks-list').innerHTML = RISKS.map(x =>
   '<div class="risk ' + x.cls + '"><div class="sev">' + x.sev + '</div><h3>' + x.title + '</h3><p>' + x.body + '</p><p>' + refs(x.r) + '</p></div>').join('');
