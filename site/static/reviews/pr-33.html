@@ -67,105 +67,105 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 <nav><a href="#where">Where it lives</a><a href="#api">Using it</a><a href="#pieces">Pieces</a><a href="#flow">Main flow</a><a href="#state">Cache entry</a><a href="#risks">Closer look</a></nav>
 <main>
 <header>
-<p style="color:var(--mut);font-size:14px;margin:0">caretz PR #33 · <code>issue-28-detect-context-window</code> vs <code>origin/main</code> · built from rebased head <code>9f7db84</code></p>
-<h1>Caretz now asks a local model server for its context window, and over half of the added lines are tests</h1>
-<p>The <em>context window</em> is how many tokens a model can hold at once. Caretz uses it to decide when to summarize ("compact") a long conversation. Before this PR, a local model (llama.cpp, vLLM, Ollama, LM Studio) with no <code>limit.context</code> in the config was assumed to have 200,000 tokens, even if the server was started with 32,768, so compaction came too late and the server rejected the request. Now caretz sends two short, read-only requests to the server (<code>GET /v1/models</code> and, for llama.cpp, <code>GET /props</code>), uses the window the server reports, remembers it for ten minutes in <code>models.json</code>, and shows the value and where it came from in <code>/models</code> and in the startup model line. An explicit config value still wins, and 200,000 stays the last fallback.</p>
+<p style="color:var(--mut);font-size:14px;margin:0">caretz PR #33 · <code>issue-28-detect-context-window</code> vs <code>origin/main</code> · built from head <code>24ff9b5</code> (the guide's own file is left out of the figures)</p>
+<h1>Caretz can now learn a local model server's context window with <code>models --refresh</code>, and over half of the added lines are tests</h1>
+<p>The <em>context window</em> is how many tokens a model can hold at once. Caretz uses it to decide when to summarize ("compact") a long conversation. Before this PR, a local model (llama.cpp, vLLM, Ollama, LM Studio) with no <code>limit.context</code> in the config was assumed to have 200,000 tokens, even if the server was started with 32,768, so compaction came too late and the server rejected the request. Now <code>caretz models --refresh</code> sends two short, read-only requests to each local server (<code>GET /v1/models</code> and, for llama.cpp, <code>GET /props</code>) and stores the window it finds in <code>models.json</code>. Nothing else talks to the server for this: startup, new sessions, <code>/models</code> switches and subagents only read the stored value, and use 200,000 when nothing is stored. The stored window has no expiry, and a context-size error from the server updates or clears it. <code>/models</code> and the startup model line show the window and where it came from. An explicit config value still wins.</p>
 <div class="figs" id="figs"></div>
 </header>
 
 <h2 id="where">Where the change lives</h2>
 <dl class="ctx">
 <dt>What this shows</dt><dd>Lines added per directory, split by kind.</dd>
-<dt>Why it matters</dt><dd>About 560 code lines carry the feature, mostly in <code>internal/app</code> (the new <code>model_context.go</code> and a rewrite of how runtime settings get their defaults) and <code>lib/llm</code> (the probe). About 665 lines are tests: unit tests plus six end-to-end scenarios against a fake server.</dd>
-<dt>How to read it</dt><dd>Each bar is one directory. Colours: blue code, green test, amber docs, grey config. Bar length is scaled to the largest directory. Thirteen directories changed, so none are grouped.</dd>
+<dt>Why it matters</dt><dd>About 470 code lines carry the feature, mostly in <code>internal/app</code> (the new <code>model_context.go</code> and a rewrite of how runtime settings get their defaults) and <code>lib/llm</code> (the probe). About 670 lines are tests: unit tests plus six end-to-end scenarios against a fake server.</dd>
+<dt>How to read it</dt><dd>Each bar is one directory. Colours: blue code, green test, amber docs, grey config. Bar length is scaled to the largest directory. Thirteen directories changed (not counting the guide itself), so none are grouped.</dd>
 </dl>
 <div class="leg"><span><i class="k-code"></i>code</span><span><i class="k-test"></i>test</span><span><i class="k-docs"></i>docs</span><span><i class="k-config"></i>config</span></div>
 <div id="bars"></div>
 
 <h2 id="api">How using it changes (API before and after)</h2>
 <dl class="ctx">
-<dt>What this shows</dt><dd>Each surface the PR touches: what a user with a local model sees at startup, <code>caretz setup</code>, the <code>/models</code> command, the <code>models.json</code> cache, and the Go library.</dd>
-<dt>Why it matters</dt><dd>Nothing is removed or renamed. The one real behaviour change is that startup, setup and subagent model resolution can now make a network call to a local server, where they made none before.</dd>
+<dt>What this shows</dt><dd>Each surface the PR touches: what a user with a local model sees at startup, the <code>/models</code> command, <code>caretz models --refresh</code> with the <code>models.json</code> cache, and the Go library.</dd>
+<dt>Why it matters</dt><dd>Nothing is removed or renamed. The only new network traffic is in <code>caretz models --refresh</code>; startup, sessions, model switches and subagents never contact the server for this. <code>caretz setup</code> and <code>caretz models --prune</code> behave as before: setup always asks for the context window on a local model, and prune does not probe for windows.</dd>
 <dt>How to read it</dt><dd>Green tag: only additions. Amber tag: something that already existed now behaves differently. Left block is the base commit, right block is this PR.</dd>
 </dl>
 <div class="scroll"><table id="ovr"><thead><tr><th>Surface</th><th>What is new</th><th>Compatibility</th></tr></thead><tbody></tbody></table></div>
+<p><strong>Unchanged on purpose:</strong> <code>caretz setup</code> still asks "Context window" for every local model and does not contact the server for it (its only edit in this PR is dropping a redundant clean-up after listing models). <code>caretz models --prune</code> still checks reachability only; it calls the shared probe code with context discovery switched off. The setup prompt is described in the <a class="ref" target="_blank" rel="noopener" href="https://github.com/makkalot/caretz/blob/24ff9b56a62cb51f787d43f56d5ee9a2a0d0c2a7/docs/local-models/own-server.md#L27">updated docs</a>.</p>
 <div id="cards"></div>
 
 <h2 id="pieces">How the pieces connect</h2>
 <dl class="ctx">
 <dt>What this shows</dt><dd>The packages that take part in discovery, and the two things outside the code: the local server and the <code>models.json</code> file.</dd>
-<dt>Why it matters</dt><dd>The probe itself lives in <code>lib/llm</code>, a public library package; the decision of when to probe, how long to trust the answer and how to turn it into token budgets lives in <code>internal/app</code>. The cache type lives in <code>internal/config</code>.</dd>
+<dt>Why it matters</dt><dd>The probe itself lives in <code>lib/llm</code>, a public library package. Only the <code>models --refresh</code> command in <code>internal/app</code> calls it; the other callers in <code>internal/app</code> only read the cache and turn the window into token budgets. The cache type lives in <code>internal/config</code>.</dd>
 <dt>How to read it</dt><dd>Red outline: new code or a new type. Dashed box: a thing outside the process. Solid arrows point from the caller to what it uses. The dashed red arrow is the recovery path: a rejected request feeds its limit back into the cache.</dd>
 </dl>
 <div class="scroll"><svg viewBox="0 0 760 340" role="img" aria-label="Package diagram" stroke="currentColor" fill="none">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--red)" stroke="none"/></marker></defs>
-<rect x="20" y="30" width="240" height="64" rx="6"/><text x="140" y="52" text-anchor="middle" stroke="none">internal/app</text><text x="140" y="70" text-anchor="middle" stroke="none" style="font-size:11px">model_context.go (new), setup.go,</text><text x="140" y="84" text-anchor="middle" stroke="none" style="font-size:11px">models_command.go, runtime_config.go</text>
-<rect x="320" y="30" width="200" height="64" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="420" y="52" text-anchor="middle" stroke="none">internal/config</text><text x="420" y="70" text-anchor="middle" stroke="none" style="font-size:11px">model_cache.go: Context map,</text><text x="420" y="84" text-anchor="middle" stroke="none" style="font-size:11px">TTLs, file lock (new)</text>
+<rect x="20" y="30" width="240" height="64" rx="6"/><text x="140" y="52" text-anchor="middle" stroke="none">internal/app</text><text x="140" y="70" text-anchor="middle" stroke="none" style="font-size:11px">model_context.go (new), runtime_config.go,</text><text x="140" y="84" text-anchor="middle" stroke="none" style="font-size:11px">models_command.go (refresh)</text>
+<rect x="320" y="30" width="200" height="64" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="420" y="52" text-anchor="middle" stroke="none">internal/config</text><text x="420" y="70" text-anchor="middle" stroke="none" style="font-size:11px">model_cache.go: Context map,</text><text x="420" y="84" text-anchor="middle" stroke="none" style="font-size:11px">no expiry, file lock (new)</text>
 <rect x="580" y="30" width="160" height="64" rx="6" stroke-dasharray="6 4"/><text x="660" y="58" text-anchor="middle" stroke="none">models.json</text><text x="660" y="76" text-anchor="middle" stroke="none" style="font-size:11px">"context" section</text>
 <rect x="320" y="200" width="200" height="64" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="420" y="222" text-anchor="middle" stroke="none">lib/llm</text><text x="420" y="240" text-anchor="middle" stroke="none" style="font-size:11px">model_metadata.go (new):</text><text x="420" y="254" text-anchor="middle" stroke="none" style="font-size:11px">DiscoverOpenAIModels</text>
 <rect x="580" y="200" width="160" height="64" rx="6" stroke-dasharray="6 4"/><text x="660" y="228" text-anchor="middle" stroke="none">local server</text><text x="660" y="246" text-anchor="middle" stroke="none" style="font-size:11px">/v1/models, /props</text>
 <rect x="20" y="260" width="240" height="52" rx="6"/><text x="140" y="282" text-anchor="middle" stroke="none">internal/slashcmd</text><text x="140" y="300" text-anchor="middle" stroke="none" style="font-size:11px">/models prints the source</text>
 <path d="M260 58H318" marker-end="url(#ar)"/><text x="289" y="50" text-anchor="middle" stroke="none" style="font-size:11px">read/write</text>
 <path d="M520 62H578" marker-end="url(#ar)"/>
-<path d="M260 94L318 210" marker-end="url(#ar)"/><text x="196" y="160" stroke="none" style="font-size:11px">DiscoverOpenAIModels</text>
+<path d="M260 94L318 210" marker-end="url(#ar)"/><text x="300" y="130" stroke="none" style="font-size:11px">models --refresh only:</text><text x="300" y="144" stroke="none" style="font-size:11px">DiscoverOpenAIModels</text>
 <path d="M520 232H578" marker-end="url(#ar)"/><text x="549" y="224" text-anchor="middle" stroke="none" style="font-size:11px">GET only</text>
 <path d="M60 94V258" marker-end="url(#ar)"/><text x="68" y="190" stroke="none" style="font-size:11px">ContextSource()</text>
 <path d="M440 200V96" marker-end="url(#arr)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="448" y="150" stroke="none" style="font-size:11px">OnContextOverflow(n)</text><text x="448" y="164" stroke="none" style="font-size:11px">limit from a failed request</text>
 </svg></div>
 
-<h2 id="flow">The main flow: finding the window at startup</h2>
-<p>Caretz builds its compaction budgets (how much to reserve for the reply, how much recent history to keep, how long a summary may be) from the context window. If the window is wrong, so is every budget. This flow runs when a local model has no configured window: at startup, when switching model with <code>/models</code>, when creating an adapter session, and when a subagent names a model.</p>
+<h2 id="flow">The main flow: refresh writes the window, sessions read it</h2>
+<p>Caretz builds its compaction budgets (how much to reserve for the reply, how much recent history to keep, how long a summary may be) from the context window. If the window is wrong, so is every budget. The window is found in two separate steps: the user runs <code>caretz models --refresh</code> once (top half of the figure), and every later start, new session, <code>/models</code> switch or subagent choice only reads what was stored (bottom half). A model with no stored window gets 200,000.</p>
 <dl class="ctx terms">
-<dt>App</dt><dd><code>runtimeSettings.discoverContext</code> in <code>internal/app/model_context.go</code>. It owns the decision and the final budgets.</dd>
+<dt>App</dt><dd>For the refresh, <code>modelsCommand.refresh</code> in <code>internal/app/models_command.go</code>. For sessions, <code>runtimeSettings.loadContextWindow</code> in <code>internal/app/model_context.go</code>, which also derives the final budgets.</dd>
 <dt>Cache</dt><dd>The <code>context</code> section of <code>~/.config/caretz/models.json</code>, read and written through <code>config.ModelCache</code>.</dd>
 <dt>lib/llm</dt><dd><code>llm.DiscoverOpenAIModels</code>. It makes the GET requests and reads whatever context field the server uses.</dd>
 <dt>Server</dt><dd>The user's local OpenAI-compatible server. llama.cpp calls its running window <code>n_ctx</code>; vLLM calls it <code>max_model_len</code>.</dd>
-<dt>Source</dt><dd>One of <code>config</code> (you set it), <code>server</code> (discovered) or <code>fallback</code> (200,000). Shown as <code>ctx=32768 (server)</code>.</dd>
+<dt>Source</dt><dd>One of <code>config</code> (you set it), <code>server</code> (read from the cache) or <code>fallback</code> (200,000). Shown as <code>ctx=32768 (server)</code>.</dd>
 </dl>
 <dl class="ctx">
-<dt>Why it matters</dt><dd>The probe has a 500 ms deadline and runs on the startup path, and a failure must never stop caretz from starting: any error means the 200,000 fallback.</dd>
-<dt>How to read it</dt><dd>Time runs downward. Red arrows are the path that produces the window; dashed arrows are replies. The <code>/props</code> step happens only when the server has exactly one model and looks like llama.cpp.</dd>
+<dt>Why it matters</dt><dd>Startup stays offline and cannot be slowed or broken by a server that is down. The price is that a window only changes when someone refreshes, because stored windows never expire.</dd>
+<dt>How to read it</dt><dd>Time runs downward. Red arrows are the refresh path that produces the window; dashed arrows are replies. The <code>/props</code> step happens only when the server has exactly one model and looks like llama.cpp. A window the server does not report is not stored, so an older value stays.</dd>
 </dl>
-<div class="scroll"><svg viewBox="0 0 760 470" role="img" aria-label="Context window discovery flow" stroke="currentColor" fill="none">
+<div class="scroll"><svg viewBox="0 0 760 500" role="img" aria-label="Context window refresh and read flow" stroke="currentColor" fill="none">
 <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
 <text x="90" y="20" text-anchor="middle" stroke="none">App</text><text x="270" y="20" text-anchor="middle" stroke="none">Cache</text><text x="470" y="20" text-anchor="middle" stroke="none">lib/llm</text><text x="670" y="20" text-anchor="middle" stroke="none">Server</text>
-<path d="M90 30V460M270 30V460M470 30V460M670 30V460" stroke-dasharray="3 5" opacity=".5"/>
-<path d="M92 60H268" marker-end="url(#ar2)"/><text x="98" y="52" stroke="none" style="font-size:11px">ModelContext(url, model)</text>
-<path d="M268 90H92" marker-end="url(#ar2)" stroke-dasharray="5 4"/><text x="98" y="82" stroke="none" style="font-size:11px">missing or stale</text>
-<path d="M92 130H468" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="280" y="122" stroke="none" style="font-size:11px">DiscoverOpenAIModels (500 ms)</text>
-<path d="M472 170H668" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="480" y="162" stroke="none" style="font-size:11px">GET /v1/models</text>
-<path d="M668 210H472" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="480" y="202" stroke="none" style="font-size:11px">ids + n_ctx / max_model_len / …</text>
-<path d="M472 250H668" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="480" y="242" stroke="none" style="font-size:11px">GET /props (llama.cpp, one model)</text>
-<path d="M668 290H472" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="480" y="282" stroke="none" style="font-size:11px">default_generation_settings.n_ctx</text>
-<path d="M468 330H92" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="280" y="322" stroke="none" style="font-size:11px">windows by model (/props wins)</text>
-<path d="M92 370H268" marker-end="url(#ar2)"/><text x="98" y="362" stroke="none" style="font-size:11px">store window + time</text>
-<path d="M92 410H140V440H92" marker-end="url(#ar2)"/><text x="148" y="430" stroke="none" style="font-size:11px">applyContextWindow: window or 200,000, then budgets</text>
+<path d="M90 30V490M270 30V490M470 30V490M670 30V490" stroke-dasharray="3 5" opacity=".5"/>
+<rect x="6" y="34" width="290" height="16" stroke="none" style="fill:var(--bg)"/><text x="10" y="46" stroke="none" style="font-size:11px;font-weight:600">caretz models --refresh (local providers only)</text>
+<path d="M92 70H468" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="280" y="62" stroke="none" style="font-size:11px">DiscoverOpenAIModels</text>
+<path d="M472 110H668" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="480" y="102" stroke="none" style="font-size:11px">GET /v1/models</text>
+<path d="M668 150H472" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="480" y="142" stroke="none" style="font-size:11px">ids + n_ctx / max_model_len / …</text>
+<path d="M472 190H668" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="480" y="182" stroke="none" style="font-size:11px">GET /props (llama.cpp, one model)</text>
+<path d="M668 230H472" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="480" y="222" stroke="none" style="font-size:11px">default_generation_settings.n_ctx</text>
+<path d="M468 270H92" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="280" y="262" stroke="none" style="font-size:11px">windows by model (/props wins)</text>
+<path d="M92 310H268" marker-end="url(#ar2)"/><text x="98" y="302" stroke="none" style="font-size:11px">store windows &gt; 0</text>
+<path d="M10 334H750" stroke-dasharray="2 4" opacity=".5"/>
+<rect x="6" y="340" width="380" height="16" stroke="none" style="fill:var(--bg)"/><text x="10" y="352" stroke="none" style="font-size:11px;font-weight:600">any later start, session, /models switch or subagent (no network)</text>
+<path d="M92 380H268" marker-end="url(#ar2)"/><text x="98" y="372" stroke="none" style="font-size:11px">ModelContext(url, model)</text>
+<path d="M268 420H92" marker-end="url(#ar2)" stroke-dasharray="5 4"/><text x="98" y="412" stroke="none" style="font-size:11px">window, or 0 if none</text>
+<path d="M92 450H140V478H92" marker-end="url(#ar2)"/><text x="148" y="468" stroke="none" style="font-size:11px">applyContextWindow: window or 200,000, then budgets</text>
 </svg></div>
 
 <h2 id="state">Lifecycle: one cache entry</h2>
-<p>Each (server URL, model) pair has one entry in the cache with a window and a timestamp. How long it is trusted depends on what it says. An entry that says "the server told me nothing" is trusted only briefly, so a server that is still loading its model is asked again soon.</p>
+<p>Each (server URL, model) pair has at most one entry in the cache, holding a window and a timestamp. An entry is never dropped by age: it changes only when a refresh or a rejected request writes to it.</p>
 <dl class="ctx terms">
-<dt>Fresh</dt><dd>A window above zero, trusted for <code>ModelContextTTL</code> (10 minutes).</dd>
-<dt>Unreported</dt><dd>Window 0: the probe worked or failed but no window was found. Trusted for <code>ModelContextMissTTL</code> (30 seconds); caretz uses the 200,000 fallback meanwhile.</dd>
-<dt>Forgotten</dt><dd>Window -1: a request failed with a context-size error that carried no number. It is never fresh, but keeps its timestamp so an older probe finishing late cannot overwrite it.</dd>
-<dt>No fresh entry</dt><dd>Missing or older than its TTL. The next start probes the server.</dd>
+<dt>No entry</dt><dd>Nothing stored for this model. Sessions use the 200,000 fallback.</dd>
+<dt>Known window</dt><dd>A window above zero, written by <code>caretz models --refresh</code> or by a context-size error that named its limit. Sessions use it as is.</dd>
+<dt>Forgotten</dt><dd>Window -1: a context-size error carried no number, so the stored window was cleared. It reads as "no window" (200,000 fallback), but keeps its timestamp so an older refresh finishing late cannot restore it.</dd>
 </dl>
 <dl class="ctx">
-<dt>Why it matters</dt><dd>A rejected request is the only signal that the cached window is wrong. If the server names its limit, the entry is replaced with it; if not, the entry is forgotten.</dd>
-<dt>How to read it</dt><dd>Solid arrows are normal transitions. Dashed red arrows are expiry and recovery. <code>caretz models --refresh</code> and <code>caretz setup</code> also write Fresh entries directly.</dd>
+<dt>Why it matters</dt><dd>A rejected request is the only automatic signal that the stored window is wrong, and it fixes the cache only for the next start. Only a refresh can put a Forgotten or missing entry back to a known window.</dd>
+<dt>How to read it</dt><dd>Solid arrows are the refresh path. Dashed red arrows are the recovery path from a rejected request. There is no arrow back to "No entry", and none for expiry.</dd>
 </dl>
-<div class="scroll"><svg viewBox="0 0 760 300" role="img" aria-label="Cache entry states" stroke="currentColor" fill="none">
+<div class="scroll"><svg viewBox="0 0 760 220" role="img" aria-label="Cache entry states" stroke="currentColor" fill="none">
 <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
-<rect x="20" y="60" width="130" height="200" rx="6"/><text x="85" y="150" text-anchor="middle" stroke="none">No fresh</text><text x="85" y="168" text-anchor="middle" stroke="none">entry</text><text x="85" y="188" text-anchor="middle" stroke="none" style="font-size:11px">missing or expired</text>
-<rect x="330" y="40" width="150" height="60" rx="6"/><text x="405" y="66" text-anchor="middle" stroke="none">Fresh</text><text x="405" y="84" text-anchor="middle" stroke="none" style="font-size:11px">window &gt; 0, 10 min</text>
-<rect x="330" y="200" width="150" height="60" rx="6"/><text x="405" y="226" text-anchor="middle" stroke="none">Unreported</text><text x="405" y="244" text-anchor="middle" stroke="none" style="font-size:11px">window 0, 30 s</text>
-<rect x="590" y="200" width="150" height="60" rx="6"/><text x="665" y="226" text-anchor="middle" stroke="none">Forgotten</text><text x="665" y="244" text-anchor="middle" stroke="none" style="font-size:11px">window -1, next run probes</text>
-<path d="M150 70H328" marker-end="url(#ar3)"/><text x="160" y="62" stroke="none" style="font-size:11px">probe reports a window</text>
-<path d="M328 92H152" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="160" y="110" stroke="none" style="font-size:11px">after 10 min</text>
-<path d="M150 220H328" marker-end="url(#ar3)"/><text x="160" y="212" stroke="none" style="font-size:11px">probe reports none</text>
-<path d="M328 248H152" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="160" y="268" stroke="none" style="font-size:11px">after 30 s</text>
-<path d="M480 90L600 198" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="530" y="130" stroke="none" style="font-size:11px">overflow, no limit given</text>
-<path d="M455 40C455 4 355 4 355 38" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="465" y="22" stroke="none" style="font-size:11px">overflow with a limit: new window</text>
+<rect x="20" y="60" width="130" height="110" rx="6"/><text x="85" y="108" text-anchor="middle" stroke="none">No entry</text><text x="85" y="128" text-anchor="middle" stroke="none" style="font-size:11px">200,000 fallback</text>
+<rect x="330" y="60" width="170" height="70" rx="6"/><text x="415" y="90" text-anchor="middle" stroke="none">Known window</text><text x="415" y="108" text-anchor="middle" stroke="none" style="font-size:11px">window &gt; 0, no expiry</text>
+<rect x="620" y="60" width="120" height="70" rx="6"/><text x="680" y="90" text-anchor="middle" stroke="none">Forgotten</text><text x="680" y="108" text-anchor="middle" stroke="none" style="font-size:11px">window -1</text>
+<path d="M150 90H328" marker-end="url(#ar3)"/><text x="160" y="82" stroke="none" style="font-size:11px">refresh finds a window</text>
+<path d="M500 85H618" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="506" y="77" stroke="none" style="font-size:11px">overflow, no limit</text>
+<path d="M620 115H502" marker-end="url(#ar3)"/><text x="540" y="132" stroke="none" style="font-size:11px">refresh</text>
+<path d="M470 60C470 22 360 22 360 58" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="480" y="36" stroke="none" style="font-size:11px">overflow with a limit, or refresh: new window</text>
 </svg></div>
 
 <h2 id="risks">Worth a closer look</h2>
@@ -178,7 +178,7 @@ svg text{fill:currentColor;font-family:inherit;font-size:13px}
 <p style="color:var(--mut);font-size:14px">A full review (review stops, checks, inline diffs, commit list) is available on request.</p>
 </main>
 
-<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"9f7db842da4c02f4092285cffbe3c6abb4a038b8","commits":3,"totals":{"files":27,"add":1249,"del":179,"code":563,"test":665,"docs":20,"config":1},"dirs":[{"dir":"internal/app","code":424,"test":171,"docs":0,"config":0,"files":10},{"dir":"lib/llm","code":194,"test":72,"docs":0,"config":0,"files":4},{"dir":"e2e","code":0,"test":120,"docs":0,"config":0,"files":1},{"dir":"e2e/features","code":0,"test":111,"docs":0,"config":0,"files":1},{"dir":"e2e/story","code":0,"test":99,"docs":0,"config":0,"files":2},{"dir":"internal/config","code":88,"test":0,"docs":0,"config":0,"files":2},{"dir":"e2e/fakellm","code":0,"test":74,"docs":0,"config":0,"files":1},{"dir":"e2e/harness","code":0,"test":23,"docs":0,"config":0,"files":1},{"dir":"docs/local-models","code":0,"test":0,"docs":19,"config":0,"files":1},{"dir":"docs/config","code":0,"test":0,"docs":12,"config":0,"files":1},{"dir":"internal/slashcmd","code":12,"test":0,"docs":0,"config":0,"files":1},{"dir":".","code":7,"test":0,"docs":0,"config":0,"files":1},{"dir":".claude/hooks","code":0,"test":0,"docs":0,"config":2,"files":1}],"files":{"internal/app/runtime_config.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-86898cb8ed6f0b73db11720253ca5d505b3125479bea5efcec839b7943dc7bc7","s":[[77,85],[111,122],[130,136],[144,154],[175,186],[241,253],[279,284],[307,316],[330,336],[1243,1249],[1251,1257],[1288,1305],[1333,1339],[1365,1376],[1407,1447]]},"internal/app/model_context.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-7da4554a6c76418b89d3b238288fb8f07b590e9b58c01911e0fb7f8dce28a4ba","s":[[1,146]]},"e2e/features/working_in_long_conversations.feature":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-8c958becd56cb5a0d4960a1b54910f866e0f87bf486e6d5def4cbdbd55a4d1b9","s":[[243,356]]},"lib/llm/openai.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-246d84ca4ece203a89dc06dc48381308bde24ddb89018344d01ea9feceef2d6c","s":[[17,38],[62,70],[298,318],[333,342],[347,355],[358,378],[380,394],[458,468]]},"lib/llm/model_metadata.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-6b275ace855527cdb0d3b2e74c6788eee95a5d28a84bafd6cbf85cb409b280de","s":[[1,86]]},"internal/config/model_cache.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-93ae4eaa65bb369c1750b634d6b3dcc8dbccb4d67ab13eee59621c8f85ce9eed","s":[[11,85],[115,125]]},"internal/app/setup.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-0bbc70cab9b035f1cf38b61b513cbed12485c68168998c347163e4a715419a63","s":[[8,13],[134,144],[147,153],[184,193],[217,225],[227,237],[450,467]]},"internal/app/runtime.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-12370fc7848722d8608e380e68140b152f095bcb1afe75f027280268162362be","s":[[85,91],[214,220],[247,253],[280,287],[721,731],[735,741],[791,802],[805,811]]},"docs/local-models/own-server.md":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-6a8ece449f180027383f58ed3a70f166fc4f18ebabc194d63053425ec5143e05","s":[[24,32],[73,88]]},"docs/config/switch-models.md":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-d46c9882fc396244e003962d6e6e76ea94cd4971f75d02df9c273bd3b18f9597","s":[[54,64],[93,99]]},"internal/slashcmd/models.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-181c054210f50bf588b7d91022038a7d4089d5331407917940e1ba29ebe0b59c","s":[[43,52],[113,123]]},"internal/app/models_command.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-225140da2d7daee64173786c3e53ce8e1d5ee754c879f010329b4d803263659c","s":[[161,178]]},"internal/app/session_runtime.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-d8a8859724a94f156892bbda4d2565c66119af35d70a9586462e2a350fdf218a","s":[[7,13],[363,384]]},"lib/llm/context_size.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-eb2082ca7b5b7d6f0d86d37d76d5db5f2e37990ed469e0db812790ffa190512d","s":[[27,33],[40,54]]},".claude/hooks/guard-checks.sh":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-a594c6c2703c4b9e5a566c16d264c1971fd8995cab878669ec1717335ed3fb40","s":[[11,17]]}}}</script>
+<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"24ff9b56a62cb51f787d43f56d5ee9a2a0d0c2a7","commits":4,"totals":{"files":28,"add":1164,"del":182,"code":472,"test":668,"docs":23,"config":1},"dirs":[{"dir":"internal/app","code":359,"test":145,"docs":0,"config":0,"files":11},{"dir":"lib/llm","code":194,"test":72,"docs":0,"config":0,"files":4},{"dir":"e2e/features","code":0,"test":131,"docs":0,"config":0,"files":1},{"dir":"e2e","code":0,"test":130,"docs":0,"config":0,"files":1},{"dir":"e2e/story","code":0,"test":98,"docs":0,"config":0,"files":2},{"dir":"e2e/fakellm","code":0,"test":74,"docs":0,"config":0,"files":1},{"dir":"internal/config","code":61,"test":0,"docs":0,"config":0,"files":2},{"dir":"docs/local-models","code":0,"test":0,"docs":26,"config":0,"files":1},{"dir":"e2e/harness","code":0,"test":23,"docs":0,"config":0,"files":1},{"dir":"docs/config","code":0,"test":0,"docs":12,"config":0,"files":1},{"dir":"internal/slashcmd","code":12,"test":0,"docs":0,"config":0,"files":1},{"dir":".","code":7,"test":0,"docs":0,"config":0,"files":1},{"dir":".claude/hooks","code":0,"test":0,"docs":0,"config":2,"files":1}],"files":{"internal/app/runtime_config.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-86898cb8ed6f0b73db11720253ca5d505b3125479bea5efcec839b7943dc7bc7","s":[[77,85],[111,122],[130,136],[144,160],[175,186],[241,253],[279,284],[307,316],[330,336],[1243,1249],[1251,1257],[1288,1305],[1333,1339],[1365,1376],[1407,1447]]},"e2e/features/working_in_long_conversations.feature":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-8c958becd56cb5a0d4960a1b54910f866e0f87bf486e6d5def4cbdbd55a4d1b9","s":[[243,376]]},"lib/llm/openai.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-246d84ca4ece203a89dc06dc48381308bde24ddb89018344d01ea9feceef2d6c","s":[[17,38],[62,70],[298,318],[333,342],[347,355],[358,378],[380,394],[458,468]]},"internal/app/model_context.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-7da4554a6c76418b89d3b238288fb8f07b590e9b58c01911e0fb7f8dce28a4ba","s":[[1,98]]},"lib/llm/model_metadata.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-6b275ace855527cdb0d3b2e74c6788eee95a5d28a84bafd6cbf85cb409b280de","s":[[1,86]]},"internal/config/model_cache.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-93ae4eaa65bb369c1750b634d6b3dcc8dbccb4d67ab13eee59621c8f85ce9eed","s":[[11,58],[88,98]]},"docs/local-models/own-server.md":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-6a8ece449f180027383f58ed3a70f166fc4f18ebabc194d63053425ec5143e05","s":[[24,35],[72,87]]},"internal/app/runtime.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-12370fc7848722d8608e380e68140b152f095bcb1afe75f027280268162362be","s":[[85,91],[214,220],[247,253],[280,287],[721,731],[735,741],[791,802],[805,811]]},"internal/app/setup.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-0bbc70cab9b035f1cf38b61b513cbed12485c68168998c347163e4a715419a63","s":[[8,13],[219,226],[446,452]]},"docs/config/switch-models.md":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-d46c9882fc396244e003962d6e6e76ea94cd4971f75d02df9c273bd3b18f9597","s":[[54,64],[93,99]]},"internal/app/models_command.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-225140da2d7daee64173786c3e53ce8e1d5ee754c879f010329b4d803263659c","s":[[161,178],[261,267]]},"internal/slashcmd/models.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-181c054210f50bf588b7d91022038a7d4089d5331407917940e1ba29ebe0b59c","s":[[43,52],[113,123]]},"internal/app/session_runtime.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-d8a8859724a94f156892bbda4d2565c66119af35d70a9586462e2a350fdf218a","s":[[7,13],[363,384]]},"lib/llm/context_size.go":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-eb2082ca7b5b7d6f0d86d37d76d5db5f2e37990ed469e0db812790ffa190512d","s":[[27,33],[40,54]]},".claude/hooks/guard-checks.sh":{"u":"https://github.com/makkalot/caretz/pull/33/files#diff-a594c6c2703c4b9e5a566c16d264c1971fd8995cab878669ec1717335ed3fb40","s":[[11,17]]}}}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 const F = JSON.parse(document.getElementById('facts').textContent);
@@ -205,8 +205,8 @@ document.getElementById('bars').innerHTML = F.dirs.slice().sort((a, b) => tot(b)
   '</div><span class="n">+' + tot(d) + '</span></div>').join('');
 
 const API = [
-  {id: 'startup', name: 'Startup and context window of a local model', sum: 'A local model with no <code>limit.context</code> gets the window its server reports, not 200,000.', tag: 'chg', tl: 'Additive, behaviour change',
-   usage: 'If the selected model is local (a provider with <code>"local": true</code>, or a loopback or private-network URL) and has no configured window, caretz asks the server, caching the answer for 10 minutes. Priority is config, flag or environment first, then the server\'s running window, then its advertised maximum, then 200,000. The reserved, recent-history and summary budgets are derived from the discovered window and capped so they stay below it. The probe also runs on <code>/models</code> switches, adapter sessions and subagent model choices. <code style="white-space:nowrap">--no-model-discovery</code> now also turns the probe off.',
+  {id: 'startup', name: 'Startup and context window of a local model', sum: 'A local model with no <code>limit.context</code> uses the window stored by <code>models --refresh</code>, not always 200,000.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'If the selected model is local (a provider with <code>"local": true</code>, or a loopback or private-network URL) and has no configured window, caretz reads the window stored in <code>models.json</code>. It makes no network request for this. Priority is config, flag or environment first, then the stored window, then 200,000. The reserved, recent-history and summary budgets are derived from the stored window and capped so they stay below it. The same cache read happens on <code>/models</code> switches, adapter and ACP sessions and subagent model choices. The stored window never expires. <code style="white-space:nowrap">--no-model-discovery</code> makes caretz ignore stored windows (and cached model lists) too.',
    lang: ['json', 'json'],
    before: `// ~/.config/caretz/config.json: no limit.context
 "qwen-code": {}
@@ -216,13 +216,13 @@ const API = [
 // server rejects the request`,
    after: `// same config, no limit.context
 "qwen-code": {}
-// startup does GET /v1/models and GET /props (500 ms)
-//   ctx=32768 (server)
+// after: caretz models --refresh
+//   ctx=32768 (server)      // read from models.json
 // limit.context 60000 still wins:
 //   ctx=60000 (config)
-// server silent or unreachable:
+// never refreshed, nothing stored:
 //   ctx=200000 (fallback)`,
-   r: [['internal/app/model_context.go', 41], ['internal/app/runtime.go', 724], ['internal/app/runtime_config.go', 1420], ['docs/config/switch-models.md', 96]]},
+   r: [['internal/app/model_context.go', 35], ['internal/app/runtime.go', 728], ['internal/app/runtime_config.go', 1426], ['docs/config/switch-models.md', 96]]},
   {id: 'models', name: '/models and the startup model line', sum: '<code>/models</code> prints the effective window and its source; the model summary shows <code>(config)</code>, <code>(server)</code> or <code>(fallback)</code>.', tag: 'chg', tl: 'Additive, behaviour change',
    usage: 'Inside the terminal UI, <code>/models</code> now starts with a line such as <code>context window 32768 tokens (server)</code>. The model summary that caretz prints at startup (<code>ctx=...</code>) gains the same suffix, so anything that matches the old text exactly needs to allow it. The source follows model switches within the session.',
    lang: ['text', 'text'],
@@ -238,19 +238,8 @@ context window 32768 tokens (server)     # new line
 available models:
 * local/qwen-code`,
    r: [['internal/slashcmd/models.go', 116], ['internal/app/runtime_config.go', 80]]},
-  {id: 'setup', name: 'caretz setup (local server)', sum: 'Setup skips the "Context window" question when the server reports one.', tag: 'chg', tl: 'Additive, behaviour change',
-   usage: 'For a local provider, setup tests the connection with the new probe instead of a plain model list. When it finds a window it prints it, saves nothing about it in <code>config.json</code>, and records it in the cache; otherwise it asks as before. A provider the user then marks as hosted saves the detected window into the config.',
-   lang: ['bash', 'bash'],
-   before: `caretz setup
-# ... Connection successful; found 1 model(s).
-# Context window [32768]: _     # always asked`,
-   after: `caretz setup
-# ... Connection successful; found 1 model(s).
-# Context window detected from server: 32768 tokens.
-# (asked only when the server reports none)`,
-   r: [['internal/app/setup.go', 187], ['internal/app/setup.go', 220], ['docs/local-models/own-server.md', 27]]},
-  {id: 'cache', name: 'models.json cache and caretz models --refresh', sum: 'A new <code>context</code> section in <code>models.json</code>; <code>--refresh</code> fills it for local providers.', tag: 'add', tl: 'Additive',
-   usage: 'The cache keeps one entry per server URL and model with the window and fetch time. <code>caretz models --refresh</code> now probes local providers for windows as well as model lists, which is the way to pick up a changed <code>-c</code> value before the 10 minutes pass. Writes to the file now take a lock file next to it.',
+  {id: 'cache', name: 'caretz models --refresh and the models.json cache', sum: '<code>--refresh</code> now also probes local servers and stores their windows in a new <code>context</code> section of <code>models.json</code>.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'This is the only place that asks a server for its window. For each local provider, <code>caretz models --refresh</code> asks for the model list and the windows, and stores every window above zero next to the list; a window the server does not report leaves any older entry alone. The cache keeps one entry per server URL and model with the window and a timestamp, and entries never expire, so run the refresh again after changing the server\'s <code>-c</code>. <code>caretz models --prune</code> does not probe for windows. Writes to the file now take a lock file next to it.',
    lang: ['json', 'json'],
    before: `{
   "provider": {
@@ -264,10 +253,10 @@ available models:
   "context": {                       // new
     "http://127.0.0.1:8080/v1": {
       "qwen-code": {"window": 32768, "fetchedAt": "..."}
-    }          // 0 = unreported, -1 = forgotten
+    }          // -1 = cleared by an overflow with no limit
   }
 }`,
-   r: [['internal/config/model_cache.go', 16], ['internal/config/model_cache.go', 42], ['internal/app/models_command.go', 169]]},
+   r: [['internal/config/model_cache.go', 16], ['internal/config/model_cache.go', 30], ['internal/app/models_command.go', 173], ['internal/app/runtime_config.go', 178]]},
   {id: 'golib', name: 'Go API: lib/llm and caretz.ModelOptions', sum: 'New <code>llm.DiscoverOpenAIModels</code> and an <code>OnContextOverflow</code> callback on both option structs.', tag: 'add', tl: 'Additive',
    usage: '<code>DiscoverOpenAIModels</code> returns model IDs plus a window per model, refuses redirects, and sends only GET requests; the caller sets the deadline on the context. <code>OnContextOverflow(n)</code> is called when a chat request fails with a context-size error, with the limit the server named or 0. The error parser also recognises OpenAI-style <code>context_length_exceeded</code> and "maximum context length is N" text now. Library users who build a client get the callback through <code>ModelOptions</code>.',
    lang: ['go', 'go'],
@@ -284,18 +273,18 @@ ids, windows, err :=
 OnContextOverflow: func(limit int) {
     // limit is 0 when the server named none
 },`,
-   r: [['lib/llm/model_metadata.go', 51], ['lib/llm/openai.go', 67], ['lib/llm/openai.go', 461], ['lib/llm/context_size.go', 30]]},
+   r: [['lib/llm/model_metadata.go', 51], ['lib/llm/openai.go', 67], ['lib/llm/openai.go', 463], ['lib/llm/context_size.go', 50]]},
 ];
 const tagCls = {add: 't-add', chg: 't-chg', brk: 't-brk'};
 document.querySelector('#ovr tbody').innerHTML = API.map(a =>
   '<tr><td><a href="#api-' + a.id + '">' + esc(a.name) + '</a></td><td>' + a.sum + '</td><td><span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></td></tr>').join('');
 
 const NOTES = {
-  startup: ['Startup was network-free for providers before; the docs sentence saying so was removed. A silent or down server costs up to 500 ms per start, because an unreported answer is cached for only 30 seconds.',
-            'The probe sends the provider\'s API key to the server, but only for models classed as local. <code>DiscoverOpenAIModels</code> refuses redirects, so a key is not forwarded.'],
+  startup: ['Startup stays offline. A user who never runs <code>caretz models --refresh</code> keeps the 200,000 default, exactly as before this PR.',
+            'A stored window never expires, so a server restarted with a different <code>-c</code> is not noticed until the next refresh (or an overflow error).'],
   models: ['Scripts that match the exact old <code>ctx=</code> text in stderr will need updating; the e2e scenarios in <code>working_in_long_conversations.feature</code> now assert the suffix.'],
-  setup: ['A saved config no longer records the window the server reported, so a later server restart with a different <code>-c</code> is followed automatically. Intended?'],
-  cache: ['<code>UpdateModelCache</code> now takes a lock file, and the shared lock helper\'s error messages lost their "credentials" wording in <code>credentials.go</code>.'],
+  cache: ['The probe sends the provider\'s API key to the server, but only for providers classed as local. <code>DiscoverOpenAIModels</code> refuses redirects, so a key is not forwarded.',
+          '<code>UpdateModelCache</code> now takes a lock file, and the shared lock helper\'s error messages lost their "credentials" wording in <code>credentials.go</code>.'],
   golib: ['<code>OnContextOverflow</code> on the public <code>caretz.ModelOptions</code> is new API surface for library users. Is that deliberate, or only plumbing for the app?'],
 };
 document.getElementById('cards').innerHTML = API.map(a =>
@@ -330,12 +319,12 @@ document.querySelectorAll('pre code').forEach(el => {
 });
 
 const RISKS = [
-  {sev: 'Medium', cls: 'medium', title: 'A network probe now sits on the startup path', body: 'Startup, <code>/models</code> switches, adapter sessions and subagent resolution each call <code>discoverContext</code> with a 500 ms deadline. A server that is down or answers without a window is cached as "unreported" and re-asked after 30 seconds. The docs line "never contacts providers at startup" was removed. Is up to 500 ms per start (and per subagent with a different model) acceptable, and should a failed probe back off longer?', r: [['internal/app/model_context.go', 12], ['internal/config/model_cache.go', 45], ['docs/config/switch-models.md', 57]]},
-  {sev: 'Check', cls: 'check', title: 'An overflow updates the cache but not the running session', body: '<code>contextOverflowHandler</code> only writes the limit (or forgets the entry) in <code>models.json</code>. The session that hit the error keeps its window and budgets until the next start. The e2e scenario covers the next run. Should the live session also shrink its window, so the retry compacts correctly?', r: [['internal/app/model_context.go', 129], ['lib/llm/openai.go', 461]]},
+  {sev: 'Check', cls: 'check', title: 'The window is only as fresh as the last manual refresh', body: 'Nothing refreshes a stored window by itself, and entries never expire. A user who changes the server\'s context size and does not run <code>caretz models --refresh</code> keeps compacting at the old value. The refresh also skips windows the server does not report, so an old value survives a server that stops reporting one. Is a hint at startup (for example when the source is <code>fallback</code> for a local model) worth adding, and should a refresh clear a stored window that the server no longer reports?', r: [['internal/app/model_context.go', 35], ['internal/app/models_command.go', 173], ['docs/local-models/own-server.md', 75]]},
+  {sev: 'Check', cls: 'check', title: 'An overflow fixes the cache but not the running session', body: '<code>contextOverflowHandler</code> only writes the limit (or clears the entry) in <code>models.json</code>. The session that hit the error keeps its window and budgets. When the server names no limit the entry is cleared, which reads back as the 200,000 fallback, so the next start repeats the same failure until someone refreshes. Should the live session also shrink its window, and should a cleared entry be reported to the user?', r: [['internal/app/model_context.go', 81], ['lib/llm/openai.go', 463]]},
   {sev: 'Check', cls: 'check', title: 'Unrelated change: two e2e directories leave the guard hook list', body: '<code>guard-checks.sh</code> no longer asks for approval when someone edits <code>e2e/harness/*</code> or <code>e2e/story/*</code>. This PR edits those directories, but the hook change stays in the repo afterwards and weakens a protection for later work. Should it be a separate, explicitly approved PR?', r: [['.claude/hooks/guard-checks.sh', 14]]},
   {sev: 'Check', cls: 'check', title: 'Settings resolution was reordered and now overwrites with zeros', body: 'The <code>CARETZ_*</code> environment overrides moved after model resolution, and <code>overlayResolvedModelConfig</code> now assigns the four window and budget fields even when they are 0, where it used to skip them. The e2e tests cover the main cases, but can a value set by an earlier layer now be reset to 0 by a model entry without limits?', r: [['internal/app/runtime_config.go', 1291], ['internal/app/runtime_config.go', 1368]]},
-  {sev: 'Check', cls: 'check', title: 'Budget clamps apply only to discovered windows', body: '<code>deriveContextBudgets</code> caps reserved at a quarter, recent history at half and summary at the reserve, but only when the source is <code>server</code>. A configured or fallback window keeps the 8,192-token floors. A user who configures <code>limit.context: 8000</code> still gets reserved and recent budgets larger than the window. Is the asymmetry deliberate?', r: [['internal/app/runtime_config.go', 1420]]},
-  {sev: 'Minor', cls: 'minor', title: 'Lock file now guards every cache write', body: '<code>UpdateModelCache</code> creates <code>models.json.lock</code> and fails if it cannot, which never happened before for setup and <code>models --refresh</code>. In a read-only or unusual config directory those commands now error out. Is a failed lock worth blocking a cache write?', r: [['internal/config/model_cache.go', 118]]},
+  {sev: 'Check', cls: 'check', title: 'Budget clamps apply only to windows read from the cache', body: '<code>deriveContextBudgets</code> caps reserved at a quarter, recent history at half and summary at the reserve, but only when the source is <code>server</code>. A configured or fallback window keeps the 8,192-token floors. A user who configures <code>limit.context: 8000</code> still gets reserved and recent budgets larger than the window. Is the asymmetry deliberate?', r: [['internal/app/runtime_config.go', 1426]]},
+  {sev: 'Minor', cls: 'minor', title: 'Lock file now guards every cache write', body: '<code>UpdateModelCache</code> creates <code>models.json.lock</code> and fails if it cannot, which never happened before for setup and <code>models --refresh</code>. In a read-only or unusual config directory those commands now error out. Is a failed lock worth blocking a cache write?', r: [['internal/config/model_cache.go', 91]]},
   {sev: 'Known', cls: 'minor', title: 'Only llama.cpp is checked against a real response shape', body: 'The PR description says fixtures were verified for llama.cpp only. The other field names (<code>max_model_len</code>, <code>context_length</code>, <code>max_context_length</code>) come from the code and docs of other servers. Can someone confirm vLLM, Ollama and LM Studio output, or should the docs name which servers are supported?', r: [['lib/llm/model_metadata.go', 9], ['lib/llm/model_metadata.go', 28]]},
 ];
 document.getElementById('risks-list').innerHTML = RISKS.map(x =>
