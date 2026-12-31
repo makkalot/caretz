@@ -25,7 +25,6 @@ const (
 	tokenEstimateMinCalibration     = 0.5
 	tokenEstimateMaxCalibration     = 2.0
 	tokenEstimateDownwardDecay      = 0.5
-	obsoleteCheckpointEventType     = "Checkpoint.Created"
 	summaryPromptBudgetNumerator    = 9
 	summaryPromptBudgetDenominator  = 10
 	summaryPromptMinReservedTokens  = 1024
@@ -673,9 +672,26 @@ func (cm *CompactionManager) rawContext(originatorID string) (rawView, error) {
 	if err != nil {
 		return rawView{}, err
 	}
+	meta, ok := summaryEventMetadata(lastSummaryEvent)
+	activeToolChain := ok && meta.CompactionScope == activeToolChainScope && meta.ActiveUserVersion > 0
+	savedCut := ok && meta.CoversThroughVersion > 0 && (activeToolChain || meta.CompactionScope == conversationScope)
+	if lastSummaryEvent != nil && !savedCut {
+		return cm.legacyRawContext(lastSummaryEvent, summary, validSummaryEvents, meta, ok)
+	}
+
 	allEvents, err := cm.contextStore.GetAllContextEvents(originatorID)
 	if err != nil {
 		return rawView{}, err
+	}
+	if savedCut {
+		var retainedEvents []*types.Event
+		for _, event := range allEvents {
+			version := event.Originator.Version
+			if version > meta.CoversThroughVersion || (activeToolChain && version == meta.ActiveUserVersion) {
+				retainedEvents = append(retainedEvents, event)
+			}
+		}
+		allEvents = retainedEvents
 	}
 	items, err := versionedConversationMessages(allEvents)
 	if err != nil {
@@ -684,36 +700,24 @@ func (cm *CompactionManager) rawContext(originatorID string) (rawView, error) {
 	if lastSummaryEvent == nil {
 		return rawView{items: items, summaryAt: -1}, nil
 	}
-	after := func(version uint64) []versionedMessage {
-		var out []versionedMessage
-		for _, item := range items {
-			if item.event.Originator.Version > version {
-				out = append(out, item)
-			}
-		}
-		return out
-	}
-
-	meta, ok := summaryEventMetadata(lastSummaryEvent)
-	switch {
-	case ok && meta.CompactionScope == activeToolChainScope && meta.ActiveUserVersion > 0 && meta.CoversThroughVersion > 0:
+	if activeToolChain {
 		// [active request][summary][steps after the cut]
-		kept := after(meta.CoversThroughVersion)
 		if idx := findVersionedMessageIndex(items, meta.ActiveUserVersion); idx >= 0 {
-			kept = append([]versionedMessage{items[idx]}, kept...)
+			active := items[idx]
+			if meta.ActiveUserVersion <= meta.CoversThroughVersion {
+				items = slices.Delete(items, idx, idx+1)
+			}
+			kept := slices.Insert(items, 0, active)
 			return rawView{items: kept, summary: summary, summaryAt: 1, scope: activeToolChainScope}, nil
 		}
-		return rawView{items: kept, summary: summary, summaryAt: 0, scope: activeToolChainScope}, nil
-	case ok && meta.CompactionScope == conversationScope && meta.CoversThroughVersion > 0:
-		// [recent turns kept before the summary][summary][newer messages]
-		kept := after(meta.CoversThroughVersion)
-		at := 0
-		for at < len(kept) && kept[at].event.Originator.Version < lastSummaryEvent.Originator.Version {
-			at++
-		}
-		return rawView{items: kept, summary: summary, summaryAt: at, scope: conversationScope}, nil
+		return rawView{items: items, summary: summary, summaryAt: 0, scope: activeToolChainScope}, nil
 	}
-	return cm.legacyRawContext(lastSummaryEvent, summary, validSummaryEvents, meta, ok)
+	// [recent turns kept before the summary][summary][newer messages]
+	at := 0
+	for at < len(items) && items[at].event.Originator.Version < lastSummaryEvent.Originator.Version {
+		at++
+	}
+	return rawView{items: items, summary: summary, summaryAt: at, scope: conversationScope}, nil
 }
 
 // legacyRawContext rebuilds the context of a summary written without a saved
@@ -893,7 +897,8 @@ func versionedConversationMessages(events []*types.Event) ([]versionedMessage, e
 		switch e.EventType {
 		case eventing.SummaryPromptCreated, eventing.LLMAgentSummaryResponseCreated, eventing.TaskUpdatedCreated, eventing.TaskSnapshotCreated:
 			continue
-		case obsoleteCheckpointEventType:
+		}
+		if eventing.IsObsoleteContextEventType(e.EventType) {
 			continue
 		}
 		msg, err := eventing.EventToLLMMessage(e)
@@ -983,8 +988,6 @@ func conversationMessages(events []*types.Event) ([]llm.Message, error) {
 	for _, e := range events {
 		switch e.EventType {
 		case eventing.SummaryPromptCreated, eventing.LLMAgentSummaryResponseCreated, eventing.TaskUpdatedCreated, eventing.TaskSnapshotCreated:
-			continue
-		case obsoleteCheckpointEventType:
 			continue
 		}
 		conversationEvents = append(conversationEvents, e)

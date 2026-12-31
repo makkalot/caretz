@@ -168,7 +168,7 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   fi
 )
 
-# Capture launcher arguments without starting Antigravity.
+# Capture launcher arguments without starting the clients.
 (
   exec() {
     printf '%s\n' "$@"
@@ -189,5 +189,56 @@ CARETZ_HEADLESS=1 expect codex bash "$input" 2 'in-place sed'
   status=0
   output=$(bash "$launcher" agy) || status=$?
   [[ "$status" == 12 && -z "$output" ]]
+  unset -f jq
+
+  mkdir -p "$repo/scripts"
+  cp "$launcher" "$repo/scripts/dev-agent.sh"
+  launcher="$repo/scripts/dev-agent.sh"
+  fixture=$(cd "$fixture" && pwd -P)
+
+  exec() {
+    printf '%s\n' "$TMPDIR" "${GOCACHE:-}" "$@"
+    exit 0
+  }
+  export -f exec
+  output=$(TMPDIR="$fixture" GOCACHE="$fixture/cache" CARETZ_HEADLESS=0 bash "$launcher" codex)
+  [[ "$output" == "$fixture"$'\n'"$fixture/cache"$'\ncodex' ]]
+
+  status=0
+  output=$(CARETZ_CODEX_SCRATCH_DIR="$repo/scratch" CARETZ_HEADLESS=1 bash "$launcher" codex exec 2>&1) || status=$?
+  [[ "$status" == 1 && "$output" == *'must be separate from the checkout'* ]]
+
+  mkdir -p "$fixture/enclosing/.git"
+  status=0
+  output=$(CARETZ_CODEX_SCRATCH_DIR="$fixture/enclosing/scratch" CARETZ_HEADLESS=1 bash "$launcher" codex exec 2>&1) || status=$?
+  [[ "$status" == 1 && "$output" == *"$fixture/enclosing/.git"* && ! -e "$fixture/enclosing/scratch" ]]
+
+  # Inside a Codex sandbox the test fixture may already have a synthetic
+  # .git ancestor. Run the rejection checks above even in that environment.
+  parent=$(cd "$fixture" && pwd -P)
+  while :; do
+    if [[ -e "$parent/.git" || -L "$parent/.git" ]]; then
+      printf 'Skipping successful headless launch checks under %s/.git\n' "${parent%/}"
+      exit 0
+    fi
+    [[ "$parent" != / ]] || break
+    parent=$(dirname "$parent")
+  done
+
+  scratch="$fixture/.repo-codex-$UID"
+  for args in 'exec' 'exec resume'; do
+    read -r -a subcommand <<<"$args"
+    output=$(CARETZ_CODEX_SCRATCH_DIR= TMPDIR="$fixture" GOCACHE="$fixture/cache" CARETZ_HEADLESS=1 bash "$launcher" codex "${subcommand[@]}" "test prompt")
+    expected=$(printf '%s\n' "$scratch/tmp" "$scratch/go-cache" codex --sandbox workspace-write \
+      -c sandbox_workspace_write.network_access=true \
+      -c "sandbox_workspace_write.writable_roots=[\"$scratch\"]" \
+      -c sandbox_workspace_write.exclude_tmpdir_env_var=true "${subcommand[@]}" "test prompt")
+    [[ "$output" == "$expected" && -w "$scratch/tmp" && -w "$scratch/go-cache" ]]
+    [[ "$(find "$scratch" -type d -perm 0700 | wc -l)" -eq 3 ]]
+  done
+
+  scratch="$fixture/custom scratch"
+  output=$(CARETZ_CODEX_SCRATCH_DIR="$scratch" CARETZ_HEADLESS=1 bash "$launcher" codex exec "test prompt")
+  [[ "$output" == "$scratch/tmp"$'\n'"$scratch/go-cache"$'\n'codex$'\n'* ]]
 )
 printf 'Hook adapter checks passed.\n'

@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PR #51: restore legacy compacted sessions</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14171c,#e8ebf0);--mut:light-dark(#5b6472,#9aa3b2);--line:light-dark(#d9dde3,#2a313c);--card:light-dark(#f5f6f8,#161b22);--red:#e6261f;--blue:light-dark(#0a5cff,#6a9bff);--amber:#ffb400;--green:#00a05a}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:24px 20px 80px}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.15;margin:8px 0 12px}
+h2{font-size:24px;margin:48px 0 10px;scroll-margin-top:60px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:var(--card);padding:1px 5px;border-radius:4px}
+nav{display:none}
+@media(min-width:900px){nav{display:flex;gap:18px;position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 20px;z-index:5;font-size:14px;justify-content:center}nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--ink)}}
+.figs{display:flex;flex-wrap:wrap;gap:12px 32px;margin:18px 0}
+.figs div{min-width:90px}.figs b{display:block;font-size:28px;line-height:1.1}.figs span{font-size:13px;color:var(--mut)}
+dl.ctx{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:6px 16px;margin:0 0 16px;padding:12px 14px;background:var(--card);border-radius:8px}
+dl.ctx dt{font-size:14px;font-weight:600;color:var(--mut)}dl.ctx dd{margin:0}
+@media(max-width:600px){dl.ctx{grid-template-columns:minmax(0,1fr)}}
+.bar{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr) 70px;gap:10px;align-items:center;margin:5px 0;font-size:14px}
+.bar .nm{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
+.bar .tr{display:flex;height:16px}.bar .tr i{display:block;height:100%}
+.bar .n{color:var(--mut);text-align:right}
+.leg{font-size:13px;color:var(--mut);display:flex;gap:14px;margin:8px 0}.leg i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}
+.k-code{background:var(--blue)}.k-test{background:var(--green)}.k-docs{background:var(--amber)}.k-config{background:#8b94a3}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:0 0 20px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+td code{white-space:nowrap}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.t-add{color:var(--green)}.t-chg{color:#b07800}.t-brk{color:var(--red)}
+:root[data-theme=dark] .t-chg{color:var(--amber)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .t-chg{color:var(--amber)}}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 18px}
+.card h3{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ba{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:12px 0}
+@media(max-width:760px){.ba{grid-template-columns:minmax(0,1fr)}}
+.ba h4{margin:0 0 4px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+pre{margin:0;padding:12px;background:var(--card);border-radius:0 0 8px 8px;overflow:auto;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;border-top:3px solid #8b94a3}
+.ba .af pre{border-top-color:var(--green)}
+pre code{font:inherit;background:none;padding:0}
+.hljs-comment,.sh-com{color:var(--mut);font-style:italic}
+.hljs-keyword,.hljs-type{color:var(--blue)}
+.hljs-string,.sh-str{color:light-dark(#0a7a45,#4cd694)}
+.hljs-number,.hljs-literal,.hljs-built_in{color:light-dark(#c62828,#ff7b72)}
+.hljs-attr,.hljs-attribute,.sh-flag{color:light-dark(#8a5a00,#ffcf4d)}
+.hljs-title,.hljs-title.function_{font-weight:600}
+.sh-cmd{font-weight:700}.sh-arr{color:var(--mut)}
+ul.notes{margin:8px 0 0;padding-left:20px}ul.notes li{margin:4px 0}
+a.ref{font-family:ui-monospace,monospace;font-size:12.5px;color:var(--blue);overflow-wrap:anywhere;white-space:normal}
+.risk{border-left:4px solid var(--line);padding:4px 0 4px 14px;margin:0 0 20px}
+.risk .sev{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.risk.medium{border-left-color:var(--red)}.risk.medium .sev{color:var(--red)}
+.risk.check{border-left-color:var(--amber)}.risk.minor{border-left-color:#8b94a3}
+.risk h3{margin:2px 0 4px}
+svg{width:100%;height:auto;max-width:760px;display:block;margin:8px 0;color:var(--ink)}
+svg text{fill:currentColor;font-family:inherit;font-size:13px}
+.scroll{overflow-x:auto}
+</style>
+<meta name="description" content="Visual review of caretz PR #51">
+</head>
+<body>
+<nav><a href="#where">Where it lives</a><a href="#api">Using it</a><a href="#pieces">Pieces</a><a href="#flow">Main flow</a><a href="#risks">Closer look</a></nav>
+<main>
+<header>
+<p style="color:var(--mut);font-size:14px;margin:0">caretz PR #51 · <code>fix/issue-50-legacy-restore</code> vs <code>main</code> · issue #50</p>
+<h1>Old compacted sessions restore again, and over 80% of the changed lines are tests and tooling</h1>
+<p>caretz keeps a session as an event log and, when a conversation grows long, <em>compacts</em> it: an LLM-written summary replaces older messages. To resume a session, caretz rebuilds the model's context from that log. Sessions saved by older versions can contain event types the current code no longer knows (for example <code>ToolBatchSummaryPrompt.Created</code>), and rebuilding used to convert every event, so one stale event could stop the resume. This PR skips known obsolete events and applies the summary's cut-off before converting events. It also bundles two small unrelated changes: headless Codex launcher settings (including a scratch directory outside the checkout), and four memory test cases that skip when an ancestor <code>.git</code> exists, as inside the headless Codex sandbox.</p>
+<div class="figs" id="figs"></div>
+</header>
+
+<h2 id="where">Where the change lives</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Lines added per directory, split by kind.</dd>
+<dt>Why it matters</dt><dd>The fix itself is about 60 lines in <code>internal/context</code> and <code>lib/eventing</code>. The rest is tests, an e2e story and developer tooling.</dd>
+<dt>How to read it</dt><dd>Each bar is one directory. Colours: blue code, green test, amber docs, grey config. Bar length is scaled to the largest directory.</dd>
+</dl>
+<div class="leg"><span><i class="k-code"></i>code</span><span><i class="k-test"></i>test</span><span><i class="k-docs"></i>docs</span><span><i class="k-config"></i>config</span></div>
+<div id="bars"></div>
+
+<h2 id="api">How using it changes (API before and after)</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Every surface the PR touches: saved sessions, one exported Go function, and the developer launcher script.</dd>
+<dt>Why it matters</dt><dd>Nothing is removed or renamed. Two surfaces change behaviour for people who already use them.</dd>
+<dt>How to read it</dt><dd>Green tag: only additions. Amber tag: something that already existed now behaves differently. Left block is the base commit, right block is this PR.</dd>
+</dl>
+<table id="ovr"><thead><tr><th>Surface</th><th>What is new</th><th>Compatibility</th></tr></thead><tbody></tbody></table>
+<div id="cards"></div>
+
+<h2 id="pieces">How the pieces connect</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The packages the context fix touches, plus the file on disk that they read.</dd>
+<dt>Why it matters</dt><dd>The "is this event obsolete?" rule now lives in one shared place (<code>lib/eventing</code>) instead of a string constant inside <code>internal/context</code> and a second list in <code>internal/app</code>.</dd>
+<dt>How to read it</dt><dd>Red outline: new or newly shared code. Dashed box: a resource outside the Go code. Arrows point from the caller to what it uses.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 270" role="img" aria-label="Package diagram" stroke="currentColor" fill="none">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="20" y="30" width="210" height="50" rx="6"/><text x="125" y="52" text-anchor="middle" stroke="none">internal/app</text><text x="125" y="69" text-anchor="middle" stroke="none" style="font-size:11px">context_repair.go (session repair)</text>
+<rect x="280" y="30" width="230" height="50" rx="6"/><text x="395" y="52" text-anchor="middle" stroke="none">internal/context</text><text x="395" y="69" text-anchor="middle" stroke="none" style="font-size:11px">compaction.go (restore context)</text>
+<rect x="90" y="180" width="210" height="50" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="195" y="202" text-anchor="middle" stroke="none">lib/eventing</text><text x="195" y="219" text-anchor="middle" stroke="none" style="font-size:11px">IsObsoleteContextEventType (new)</text>
+<rect x="370" y="180" width="180" height="50" rx="6" stroke-dasharray="6 4"/><text x="460" y="202" text-anchor="middle" stroke="none">context.jsonpl</text><text x="460" y="219" text-anchor="middle" stroke="none" style="font-size:11px">saved session events</text>
+<path d="M110 80L160 178" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="40" y="135" stroke="none" style="font-size:11px">skips obsolete</text>
+<path d="M340 80L240 178" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="300" y="135" stroke="none" style="font-size:11px">skips obsolete</text>
+<path d="M440 80L450 178" marker-end="url(#ar)"/><text x="458" y="135" stroke="none" style="font-size:11px">reads events</text>
+</svg></div>
+
+<h2 id="flow">The main flow: rebuilding a compacted session</h2>
+<p>When you resume a session, caretz does not replay every message. It finds the latest summary event and rebuilds the context as the summary plus the messages after it. A summary can record a <em>saved cut</em>, the last event version it covers, so everything up to that version can be ignored.</p>
+<dl class="ctx terms">
+<dt>summary event</dt><dd>The assistant-written summary stored in <code>context.jsonpl</code>, with metadata (<code>summaryMetadata</code>).</dd>
+<dt>saved cut</dt><dd><code>CoversThroughVersion</code> in that metadata, for the conversation scope or the active-tool-chain scope. Summaries from older versions lack it.</dd>
+<dt>active request</dt><dd>In the active-tool-chain scope, the user message (<code>ActiveUserVersion</code>) that started the running tool chain. It stays in context in front of the summary.</dd>
+<dt>legacyRawContext</dt><dd>The existing fallback that rebuilds context from a summary without a saved cut. This PR sends such summaries to it before anything else.</dd>
+<dt>obsolete event</dt><dd>An event type from an old version that carries no model-visible content: <code>Checkpoint.Created</code> and <code>ToolBatchSummaryPrompt.Created</code>.</dd>
+</dl>
+<dl class="ctx">
+<dt>Why it matters</dt><dd>Previously every event in the log was converted to a message first and the cut was applied afterwards, so a stale event inside the already-summarized range was still converted. Now the cut comes first.</dd>
+<dt>How to read it</dt><dd>Time runs downward. Red boxes are the steps this PR adds or reorders; the right-hand box is the unchanged legacy path.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 440" role="img" aria-label="Restore flow" stroke="currentColor" fill="none">
+<rect x="150" y="10" width="360" height="44" rx="6"/><text x="330" y="37" text-anchor="middle" stroke="none">Find latest summary event and its metadata</text>
+<rect x="150" y="84" width="360" height="44" rx="6"/><text x="330" y="111" text-anchor="middle" stroke="none">Does the summary have a saved cut?</text>
+<rect x="560" y="84" width="190" height="44" rx="6"/><text x="655" y="104" text-anchor="middle" stroke="none">legacyRawContext</text><text x="655" y="120" text-anchor="middle" stroke="none" style="font-size:11px">unchanged fallback</text>
+<rect x="150" y="164" width="360" height="44" rx="6"/><text x="330" y="191" text-anchor="middle" stroke="none">Load all context events</text>
+<rect x="150" y="242" width="360" height="52" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="330" y="264" text-anchor="middle" stroke="none">Keep only events after the cut</text><text x="330" y="282" text-anchor="middle" stroke="none" style="font-size:11px">plus the active request, if any</text>
+<rect x="150" y="318" width="360" height="52" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="330" y="340" text-anchor="middle" stroke="none">Skip obsolete event types, convert the rest</text><text x="330" y="358" text-anchor="middle" stroke="none" style="font-size:11px">to messages</text>
+<rect x="150" y="392" width="360" height="40" rx="6"/><text x="330" y="417" text-anchor="middle" stroke="none">Insert the summary, return the context</text>
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<path d="M330 54V82M330 128V162M330 208V240M330 294V316M330 370V390" marker-end="url(#ar2)"/>
+<path d="M510 106H558" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="520" y="98" stroke="none" style="font-size:11px">no</text>
+<text x="340" y="150" stroke="none" style="font-size:11px">yes</text>
+</svg></div>
+
+<h2 id="risks">Worth a closer look</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Questions for the author, not proven bugs.</dd>
+<dt>Why it matters</dt><dd>They are the places where the new behaviour depends on an assumption the diff does not show.</dd>
+<dt>How to read it</dt><dd>Check: worth an answer before merge. Minor: low impact. Each ends with the question to ask.</dd>
+</dl>
+<div id="risks-list"></div>
+<p style="color:var(--mut);font-size:14px">A full review (review stops, checks, inline diffs, commit list) is available on request.</p>
+</main>
+
+<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"06ef5ec417e6f5c0f1400c4730ebed4f9341117c","commits":7,"totals":{"files":13,"add":378,"del":35,"code":95,"test":218,"docs":13,"config":52},"dirs":[{"dir":"internal/context","code":61,"test":53,"docs":0,"config":0},{"dir":"e2e","code":0,"test":102,"docs":0,"config":0},{"dir":"e2e/features","code":0,"test":30,"docs":0,"config":0},{"dir":".claude/hooks","code":0,"test":0,"docs":0,"config":53},{"dir":"scripts","code":52,"test":0,"docs":0,"config":0},{"dir":"docs/customization","code":0,"test":0,"docs":13,"config":0},{"dir":"internal/memory","code":0,"test":4,"docs":0,"config":0},{"dir":"internal/testutil","code":0,"test":31,"docs":0,"config":0},{"dir":"lib/eventing","code":8,"test":0,"docs":0,"config":0},{"dir":"internal/app","code":6,"test":0,"docs":0,"config":0}],"files":{"internal/context/compaction.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-4f0993202a4964b278cc3afdc0c336eb02ebbb4e791667b7bcf4aa2930308bf9","s":[[25,30],[672,698],[700,723],[897,904],[989,994]]},"lib/eventing/event_types.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-e49594aa3792f8332391a9cf38ccf7e401fe9a56dd947b90bf99da93ecd347e0","s":[[1033,1048]]},"internal/app/context_repair.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-a2e0da1be7283524a3abb51c0324ad916f81fc344987ffb8e491e153b0476255","s":[[325,334]]},"scripts/dev-agent.sh":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-144c79dda1c42ddfecec7a70d2a1150a69ec86848f1c17ea80fabafb1d0965a0","s":[[11,34],[54,81]]},"docs/customization/skills.md":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-214d1c1d15cb9c8ba299dec44034b4cf0ec85ac64359e7bea83bcf4ba3b9dd26","s":[[120,132]]},".claude/hooks/test-client-hook.sh":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-c7295c91cf020faba54cdb6b3d266bdb3d50e8b098e162f66f8acf21e7b226d0","s":[[171,171],[192,242]]},"e2e/sessions_test.go":{"u":"https://github.com/makkalot/caretz/pull/51/files#diff-4976da7f7ac144e9d634a71085c1c4f57bcb644dfe8b77df4badc3353efd4a4b","s":[[7,7],[11,14],[71,148]]}}}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+const F = JSON.parse(document.getElementById('facts').textContent);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function ref(p, l) {
+  const f = F.files[p];
+  let href = '';
+  if (f && f.s.some(r => l >= r[0] && l <= r[1])) href = f.u + 'R' + l;
+  else if (F.repo_url) href = F.repo_url + '/blob/' + F.head_full + '/' + p + '#L' + l;
+  const t = esc(p + ':' + l);
+  return href ? '<a class="ref" target="_blank" rel="noopener" href="' + esc(href) + '">' + t + '</a>' : '<code>' + t + '</code>';
+}
+const refs = r => r.map(x => ref(x[0], x[1])).join(' · ');
+
+// header figures
+const T = F.totals;
+document.getElementById('figs').innerHTML = [[T.files, 'files'], ['+' + T.add + ' / −' + T.del, 'lines'], [T.code, 'code lines added'], [T.test, 'test lines added'], [F.commits, 'commits']]
+  .map(x => '<div><b>' + esc(x[0]) + '</b><span>' + x[1] + '</span></div>').join('');
+
+// bars
+const tot = d => d.code + d.test + d.docs + d.config;
+const max = Math.max(...F.dirs.map(tot));
+document.getElementById('bars').innerHTML = F.dirs.slice().sort((a, b) => tot(b) - tot(a)).map(d =>
+  '<div class="bar"><span class="nm">' + esc(d.dir) + '</span><div class="tr" style="width:' + (tot(d) / max * 100) + '%">' +
+  ['code', 'test', 'docs', 'config'].filter(k => d[k]).map(k => '<i class="k-' + k + '" style="width:' + (d[k] / tot(d) * 100) + '%" title="' + k + ' ' + d[k] + '"></i>').join('') +
+  '</div><span class="n">+' + tot(d) + '</span></div>').join('');
+
+// API
+const API = [
+  {id: 'sessions', name: 'Saved sessions (context.jsonpl)', sum: 'Resuming or repairing a compacted session no longer trips over obsolete or unknown events saved by older versions.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'The file format is unchanged. What changes is how it is read: events covered by the latest summary are dropped before conversion, and <code>ToolBatchSummaryPrompt.Created</code> is skipped like <code>Checkpoint.Created</code>. Session repair filters the same way.',
+   lang: ['text', 'text'],
+   before: `context.jsonpl (older version wrote it)
+  OldUnknownEvent.Created
+  summary "Earlier summary"
+  summary "The token check is fixed"
+  ToolBatchSummaryPrompt.Created   # not on the skip list
+  user "Check the integration tag"
+
+resume -> every event converted first,
+          then the cut applied`,
+   after: `context.jsonpl (same file)
+  OldUnknownEvent.Created          # before the cut: never converted
+  summary "Earlier summary"
+  summary "The token check is fixed"
+  ToolBatchSummaryPrompt.Created   # skipped as obsolete
+  user "Check the integration tag"
+
+resume -> cut applied first, obsolete
+          types skipped, rest converted`,
+   r: [['internal/context/compaction.go', 675], ['internal/context/compaction.go', 703], ['internal/app/context_repair.go', 328]]},
+  {id: 'goapi', name: 'Go API: lib/eventing', sum: 'One new exported function, <code>IsObsoleteContextEventType</code>, replaces literal strings in three callers.', tag: 'add', tl: 'Additive',
+   usage: 'Code that rebuilds model context can ask whether a stored event type is a known leftover. <code>EventsToLLMMessages</code> uses it too. The private constant <code>obsoleteCheckpointEventType</code> in <code>internal/context</code> is gone.',
+   lang: ['go', 'go'],
+   before: `// each caller compared a literal
+if event.EventType == "Checkpoint.Created" {
+	continue
+}`,
+   after: `// shared helper (also true for "ToolBatchSummaryPrompt.Created")
+if eventing.IsObsoleteContextEventType(event.EventType) {
+	continue
+}`,
+   r: [['lib/eventing/event_types.go', 1036], ['lib/eventing/event_types.go', 1045]]},
+  {id: 'launcher', name: 'Dev launcher: scripts/dev-agent.sh codex', sum: 'With <code>CARETZ_HEADLESS=1</code>, the Codex launcher now passes sandbox and network settings and sets <code>TMPDIR</code> and <code>GOCACHE</code> in a scratch directory outside the checkout.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'For headless Codex runs the launcher enables workspace-write network access, so tests can open loopback sockets, and puts temp files and the Go cache in a private scratch directory next to the checkout (override with <code>CARETZ_CODEX_SCRATCH_DIR</code>). It exits if the scratch directory is inside the checkout or has a <code>.git</code> entry in it or its ancestors. Interactive runs are unchanged. Four memory test cases that need a folder with no <code>.git</code> above it now skip when an ancestor <code>.git</code> is found, as in the headless Codex sandbox, and run in CI.',
+   lang: ['bash', 'bash'],
+   before: `CARETZ_HEADLESS=1 scripts/dev-agent.sh codex exec "run the tests"
+# -> codex exec "run the tests"`,
+   after: `CARETZ_HEADLESS=1 scripts/dev-agent.sh codex exec "run the tests"
+# -> codex --sandbox workspace-write \\
+#      -c sandbox_workspace_write.network_access=true \\
+#      -c sandbox_workspace_write.writable_roots='["<scratch>"]' \\
+#      -c sandbox_workspace_write.exclude_tmpdir_env_var=true exec "run the tests"
+# TMPDIR=<scratch>/tmp  GOCACHE=<scratch>/go-cache
+# <scratch> defaults to ../.<checkout>-codex-<uid>`,
+   r: [['scripts/dev-agent.sh', 54], ['scripts/dev-agent.sh', 77], ['docs/customization/skills.md', 120], ['internal/testutil/git.go', 12]]},
+];
+const tagCls = {add: 't-add', chg: 't-chg', brk: 't-brk'};
+document.querySelector('#ovr tbody').innerHTML = API.map(a =>
+  '<tr><td><a href="#api-' + a.id + '">' + esc(a.name) + '</a></td><td>' + a.sum + '</td><td><span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></td></tr>').join('');
+
+const NOTES = {
+  sessions: ['<code>activeToolChain && version == ActiveUserVersion</code> keeps every event at that version. Are versions unique per event in real sessions? (The e2e seed reuses version 2 for two events, though only on the legacy path.)'],
+  goapi: ['The list is two hard-coded strings in an exported function. Is exporting it from <code>lib/eventing</code> intended, rather than keeping it internal to the packages that need it?'],
+  launcher: ['Network access is opened for all hosts, not just loopback. Documented in <code>docs/customization/skills.md</code>, but the hook test exercising it lives under <code>.claude/hooks</code>.'],
+};
+document.getElementById('cards').innerHTML = API.map(a =>
+  '<div class="card" id="api-' + a.id + '"><h3>' + esc(a.name) + ' <span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></h3>' +
+  '<p>' + a.usage + '</p><div class="ba"><div class="bf"><h4>Before this PR</h4><pre><code class="language-' + a.lang[0] + '">' + esc(a.before) + '</code></pre></div>' +
+  '<div class="af"><h4>After this PR</h4><pre><code class="language-' + a.lang[1] + '">' + esc(a.after) + '</code></pre></div></div>' +
+  '<strong style="font-size:14px">Worth checking</strong><ul class="notes">' + NOTES[a.id].map(n => '<li>' + n + '</li>').join('') + '<li>' + refs(a.r) + '</li></ul></div>').join('');
+
+// highlighting
+function shHL(src) {
+  return src.split('\n').map(line => {
+    if (/^\s*#/.test(line)) return '<span class="sh-com">' + esc(line) + '</span>';
+    let com = '', body = line;
+    const m = body.match(/^(.*?\S)(\s+#\s.*)$/);
+    if (m) { body = m[1]; com = '<span class="sh-com">' + esc(m[2]) + '</span>'; }
+    const cont = /^\s/.test(body);
+    let first = !cont;
+    const out = body.replace(/("[^"]*"|'[^']*')|(\s--?[A-Za-z][\w.-]*)|(->|<-)|(\S+)/g, (all, str, flag, arr, word) => {
+      if (str) return '<span class="sh-str">' + esc(str) + '</span>';
+      if (flag) { first = false; return esc(flag.slice(0, 1)) + '<span class="sh-flag">' + esc(flag.slice(1)) + '</span>'; }
+      if (arr) return '<span class="sh-arr">' + esc(arr) + '</span>';
+      if (first && !/^[$]$/.test(word)) { first = false; return '<span class="sh-cmd">' + esc(word) + '</span>'; }
+      return esc(word);
+    });
+    return out + com;
+  }).join('\n');
+}
+document.querySelectorAll('pre code').forEach(el => {
+  try {
+    if (el.classList.contains('language-bash')) el.innerHTML = shHL(el.textContent);
+    else if (!el.classList.contains('language-text') && window.hljs) hljs.highlightElement(el);
+  } catch (e) {}
+});
+
+// risks
+const RISKS = [
+  {sev: 'Check', cls: 'check', title: 'The cut now filters on event version before conversion', body: 'The restore keeps events whose <code>Originator.Version</code> is above the summary\'s cut, plus anything at the active request\'s version. If two events can share a version, the active-request rule would keep both. Are versions guaranteed unique per event in sessions written by real runs, including old ones?', r: [['internal/context/compaction.go', 703], ['internal/context/compaction.go', 713]]},
+  {sev: 'Check', cls: 'check', title: 'Two separate lists of events to skip when rebuilding context', body: 'The repair path still lists <code>TaskUpdated</code>, <code>LLMReasoningDelta</code> and others inline, while only the obsolete types go through the new helper. Should the whole "not model-visible" set live in one place so a future type cannot be added to one path and missed in the other?', r: [['internal/app/context_repair.go', 328], ['lib/eventing/event_types.go', 1036]]},
+  {sev: 'Check', cls: 'check', title: 'Headless Codex gets full network access', body: 'The launcher sets <code>network_access=true</code>, which is not limited to loopback. The docs say so, but should the default stay closed with an opt-in variable, given the launcher is meant for unattended runs?', r: [['scripts/dev-agent.sh', 77], ['docs/customization/skills.md', 120]]},
+  {sev: 'Minor', cls: 'minor', title: 'Unrelated changes bundled, including a check script', body: 'The Codex launcher, the memory test skips and the hook test are separate from the session-restore fix. The project rules ask that files under <code>.claude/</code> that judge a change are not edited unless the task is about them. Would these ship better as their own PR?', r: [['.claude/hooks/test-client-hook.sh', 192], ['scripts/dev-agent.sh', 54]]},
+];
+document.getElementById('risks-list').innerHTML = RISKS.map(x =>
+  '<div class="risk ' + x.cls + '"><div class="sev">' + x.sev + '</div><h3>' + x.title + '</h3><p>' + x.body + '</p><p>' + refs(x.r) + '</p></div>').join('');
+</script>
+</body>
+</html>

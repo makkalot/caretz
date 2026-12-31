@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/makkalot/caretz/internal/sessiontools"
+	"github.com/makkalot/caretz/internal/testutil"
 	"github.com/makkalot/caretz/lib/llm"
 	libmemory "github.com/makkalot/caretz/lib/memory"
 )
@@ -87,6 +88,9 @@ func TestProjectKeyIgnoresForgedWorktree(t *testing.T) {
 
 func TestProjectKeyWithoutGitUsesWorkspace(t *testing.T) {
 	root := realDir(t)
+	if reason := testutil.NoGitSkipReason(t, root); reason != "" {
+		t.Skip(reason)
+	}
 	a, b := filepath.Join(root, "a-b", "c"), filepath.Join(root, "a", "b-c")
 	for _, dir := range []string{a, b} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

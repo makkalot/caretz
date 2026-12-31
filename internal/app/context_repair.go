@@ -325,8 +325,10 @@ func filterModelContextEvents(events []*types.Event) []*types.Event {
 			eventing.TaskSnapshotCreated,
 			eventing.LLMReasoningDeltaCreated,
 			eventing.LLMRequestRetryScheduled,
-			eventing.CompactionCompletedCreated,
-			"Checkpoint.Created":
+			eventing.CompactionCompletedCreated:
+			continue
+		}
+		if eventing.IsObsoleteContextEventType(e.EventType) {
 			continue
 		}
 		out = append(out, e)

@@ -15,6 +15,8 @@ import (
 // featuresDir holds the .feature files generated from the story tests.
 const featuresDir = "features"
 
+var skippedNoGitMemoryScenario bool
+
 func TestMain(m *testing.M) {
 	cleanup, err := harness.BuildBinary()
 	if err != nil {
@@ -34,12 +36,15 @@ func TestMain(m *testing.M) {
 
 // syncFeatures regenerates the .feature files when CARETZ_E2E_UPDATE_FEATURES
 // is set, and otherwise checks they are current. The check needs every story
-// to have run, so it is skipped when -run or -skip narrows the tests.
+// to have run, so it is skipped when scenarios did not run.
 func syncFeatures() error {
 	if os.Getenv("CARETZ_E2E_UPDATE_FEATURES") != "" {
+		if skippedNoGitMemoryScenario {
+			return fmt.Errorf("cannot regenerate feature files while no-git memory scenarios are skipped")
+		}
 		return story.WriteFeatures(featuresDir)
 	}
-	if flag.Lookup("test.run").Value.String() != "" || flag.Lookup("test.skip").Value.String() != "" {
+	if skippedNoGitMemoryScenario || flag.Lookup("test.run").Value.String() != "" || flag.Lookup("test.skip").Value.String() != "" {
 		return nil
 	}
 	return story.CheckFeatures(featuresDir)

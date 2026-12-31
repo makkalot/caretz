@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/makkalot/caretz/e2e/story"
+	"github.com/makkalot/caretz/internal/testutil"
 )
 
 var memoryPlacesFeature = story.NewFeature("Which memory a workspace uses",
@@ -45,12 +46,19 @@ type memoryCase struct {
 	setup    func(*story.Given)
 	from, to string
 	shared   bool
+	noGit    bool
 	// between runs after the fact is saved, before the session in to.
 	between func(*story.When)
 }
 
 func runMemoryCase(t *testing.T, c memoryCase, w where) {
 	t.Helper()
+	if c.noGit {
+		if reason := testutil.NoGitSkipReason(t, t.TempDir()); reason != "" {
+			skippedNoGitMemoryScenario = true
+			t.Skip(reason)
+		}
+	}
 	s := memoryPlacesFeature.Scenario(t, c.name+", config "+w.name)
 	if c.describe != "" {
 		s.Describe(c.describe)
@@ -123,6 +131,7 @@ var memoryCases = []memoryCase{
 		name:  "a subfolder of a folder outside git has its own memory",
 		setup: func(g *story.Given) { g.Folder("notes/2026") },
 		from:  "notes", to: "notes/2026", shared: false,
+		noGit: true,
 	},
 	{
 		name:  "a plain folder inside a git repository is part of the repository",
@@ -174,6 +183,7 @@ func TestMemoryConfigRootKeepsProjectsApart(t *testing.T) {
 		describe: "A config root only changes where memory is kept; each project still gets its own.",
 		setup:    func(g *story.Given) { g.Folder("a").Folder("b") },
 		from:     "a", to: "b", shared: false,
+		noGit: true,
 	}, where{"with --config-root", true})
 }
 

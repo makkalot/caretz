@@ -1033,10 +1033,16 @@ func EventToLLMMessage(event *types.Event) (llm.Message, error) {
 	}
 }
 
+// IsObsoleteContextEventType reports whether a legacy event can be ignored
+// when rebuilding model context.
+func IsObsoleteContextEventType(eventType string) bool {
+	return eventType == "Checkpoint.Created" || eventType == "ToolBatchSummaryPrompt.Created"
+}
+
 func EventsToLLMMessages(events []*types.Event) ([]llm.Message, error) {
 	var messages []llm.Message
 	for _, event := range events {
-		if event.EventType == TaskUpdatedCreated || event.EventType == TaskSnapshotCreated || event.EventType == "Checkpoint.Created" {
+		if event.EventType == TaskUpdatedCreated || event.EventType == TaskSnapshotCreated || IsObsoleteContextEventType(event.EventType) {
 			continue
 		}
 		msg, err := EventToLLMMessage(event)
