@@ -3,6 +3,7 @@ package tools
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ func TestTruncateLine(t *testing.T) {
 		{"over limit", strings.Repeat("x", 600), 500, strings.Repeat("x", 500) + "... [truncated]"},
 		{"empty string", "", 100, ""},
 		{"one char over", "abcde", 4, "abcd... [truncated]"},
+		{"multibyte characters", "é日🙂!", 3, "é日🙂... [truncated]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -32,66 +34,34 @@ func TestTruncateLine(t *testing.T) {
 	}
 }
 
-func TestTruncateHead(t *testing.T) {
-	tests := []struct {
-		name        string
-		input       string
-		maxBytes    int
-		wantTrunc   bool
-		wantContent string
-	}{
-		{
-			name:      "short output unchanged",
-			input:     "short\n",
-			maxBytes:  100,
-			wantTrunc: false,
-		},
-		{
-			name:        "truncated at line boundary",
-			input:       "line1\nline2\nline3\n",
-			maxBytes:    10,
-			wantTrunc:   true,
-			wantContent: "line1\n",
-		},
-		{
-			name:      "empty input",
-			input:     "",
-			maxBytes:  100,
-			wantTrunc: false,
-		},
-		{
-			name:      "input exactly at limit",
-			input:     "12345",
-			maxBytes:  5,
-			wantTrunc: false,
-		},
-		{
-			name:      "no newlines in input - falls back to raw cutoff",
-			input:     strings.Repeat("x", 100),
-			maxBytes:  50,
-			wantTrunc: true,
-		},
-		{
-			name:        "newline exactly at maxBytes boundary",
-			input:       "12345\n67890\n",
-			maxBytes:    6,
-			wantTrunc:   true,
-			wantContent: "12345\n",
-		},
+// Only caretz's own saved output is left out, not a project folder that happens
+// to be called tool-output.
+func TestGrepFallbackSkipsOnlyCaretzsSavedOutput(t *testing.T) {
+	workspace := t.TempDir()
+	for _, rel := range []string{"src/tool-output/a.txt", ".caretz/tool-output/cli/b.txt"} {
+		path := filepath.Join(workspace, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("needle\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, truncated := TruncateHead(tt.input, tt.maxBytes)
-			if truncated != tt.wantTrunc {
-				t.Errorf("TruncateHead truncated=%v, want %v", truncated, tt.wantTrunc)
-			}
-			if truncated && len(got) > tt.maxBytes {
-				t.Errorf("TruncateHead output %d bytes > limit %d", len(got), tt.maxBytes)
-			}
-			if tt.wantContent != "" && got != tt.wantContent {
-				t.Errorf("TruncateHead output = %q, want %q", got, tt.wantContent)
-			}
-		})
+	search := func(path string) string {
+		t.Helper()
+		out, err := exec.Command("sh", "-c", grepFallbackCommand(GrepToolArguments{Pattern: "needle"}, path, DefaultGrepLimit)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("grep: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	if out := search(workspace); !strings.Contains(out, "a.txt") || strings.Contains(out, "b.txt") {
+		t.Fatalf("searching the project found:\n%s\nwant only a.txt", out)
+	}
+	for _, path := range []string{".caretz", ".caretz/tool-output"} {
+		if out := search(filepath.Join(workspace, path)); !strings.Contains(out, "b.txt") {
+			t.Fatalf("searching %s found:\n%s\nwant b.txt", path, out)
+		}
 	}
 }
 

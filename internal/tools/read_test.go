@@ -1,11 +1,13 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestFormatReadOutput(t *testing.T) {
@@ -140,6 +142,66 @@ func TestFormatReadOutput_ByteCap(t *testing.T) {
 		if offsetStr == "0" || offsetStr == "" {
 			t.Errorf("offset value should be > 0, got %q", offsetStr)
 		}
+	}
+}
+
+func TestReadPagesPastLongLines(t *testing.T) {
+	longLine := strings.Repeat("é", 15000)
+	for _, tc := range []struct {
+		name, content string
+		offset, total int
+	}{
+		{"first", longLine + "\nafter", 1, 2},
+		{"middle", "before\n" + longLine + "\nafter", 2, 3},
+		{"last", "before\n" + longLine, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			const path = "big.txt"
+			if err := os.WriteFile(filepath.Join(workspace, path), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			registry := &Registry{WorkspaceDir: workspace}
+			page := func(offset int) string {
+				t.Helper()
+				call := makeToolCall("Read", "page", map[string]any{"file_path": path, "offset": offset})
+				got, err := registry.HandleToolCallContext(context.Background(), call)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Content != FormatReadOutput([]byte(tc.content), path, offset, 0) {
+					t.Fatal("Read handler output differs from formatter")
+				}
+				return got.Content
+			}
+			if tc.offset > 1 && !strings.Contains(page(1), "offset=2") {
+				t.Fatal("first page did not advance to the oversized line")
+			}
+			got := page(tc.offset)
+			for _, want := range []string{fmt.Sprintf("%d: éé", tc.offset), fmt.Sprintf("Line %d is 30000 bytes", tc.offset), "cut -c"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("long line result is missing %q", want)
+				}
+			}
+			if !utf8.ValidString(got) {
+				t.Error("long line result split a UTF-8 rune")
+			}
+			if tc.offset == tc.total {
+				if strings.Contains(got, "Use offset=") {
+					t.Error("last line offered a continuation")
+				}
+			} else {
+				if !strings.Contains(got, fmt.Sprintf("offset=%d", tc.offset+1)) {
+					t.Error("long line result did not advance the offset")
+				}
+				if next := page(tc.offset + 1); !strings.Contains(next, fmt.Sprintf("%d: after", tc.offset+1)) {
+					t.Fatalf("next page = %q", next)
+				}
+			}
+		})
 	}
 }
 

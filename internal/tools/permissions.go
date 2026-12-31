@@ -228,34 +228,6 @@ func containsPath(paths []string, target string) bool {
 	return false
 }
 
-func (r *Registry) permissionGranted(capability, target string) bool {
-	if r == nil {
-		return false
-	}
-	read, write, network := r.permissionTargets()
-	if capability == PermissionNetwork {
-		for _, allowed := range network {
-			if allowed == target {
-				return true
-			}
-		}
-		return false
-	}
-	roots := read
-	if capability == PermissionPathWrite {
-		roots = write
-	}
-	for _, root := range roots {
-		if abs, err := filepath.Abs(root); err == nil {
-			root = canonicalApprovalPath(abs)
-		}
-		if target == root || filepathHasPrefix(target, root) {
-			return true
-		}
-	}
-	return false
-}
-
 func (r *Registry) permissionTargets() (read, write, network []string) {
 	if r == nil {
 		return nil, nil, nil
@@ -293,19 +265,27 @@ func WithPermissionGrant(ctx context.Context, capability, target string, recursi
 }
 
 func permissionGranted(ctx context.Context, capability, target string) bool {
+	return len(grantedRoots(ctx, capability, target)) > 0
+}
+
+// grantedRoots returns what the user approved that covers target. Path checks
+// need the approved root itself: treating target as its own root would trust
+// every directory between the two.
+func grantedRoots(ctx context.Context, capability, target string) []string {
 	if ctx == nil {
-		return false
+		return nil
 	}
 	if capability == PermissionNetwork {
 		canonical, err := canonicalNetworkTarget(target)
 		if err != nil {
-			return false
+			return nil
 		}
 		target = canonical
 	} else if capability != PermissionSandboxOff {
 		target = canonicalApprovalPath(target)
 	}
 	grants, _ := ctx.Value(permissionGrantsKey{}).([]permissionGrant)
+	var roots []string
 	for _, grant := range grants {
 		if grant.Capability != capability {
 			continue
@@ -315,10 +295,10 @@ func permissionGranted(ctx context.Context, capability, target string) bool {
 			root = filepath.Clean(root)
 		}
 		if target == root || grant.Recursive && filepathHasPrefix(target, root) {
-			return true
+			roots = append(roots, root)
 		}
 	}
-	return false
+	return roots
 }
 
 func permissionTargets(ctx context.Context, capability string) []string {

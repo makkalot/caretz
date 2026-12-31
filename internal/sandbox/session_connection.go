@@ -7,6 +7,7 @@ import (
 	"io"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // sessionConnection owns one supervisor generation. Old callbacks cannot send
@@ -141,20 +142,44 @@ func (c *sessionConnection) cancel(target uint64) (sessionResponse, error) {
 // synchronizedOutput allows cancellation to snapshot output without waiting for
 // descendants to close inherited pipes.
 type synchronizedOutput struct {
-	mu   sync.Mutex
-	data []byte
+	mu        sync.Mutex
+	data      []byte
+	truncated bool
 }
 
 func (b *synchronizedOutput) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := len(p)
-	if left := sandboxMaxOutput - len(b.data); left > 0 {
-		if len(p) > left {
-			p = p[:left]
-		}
-		b.data = append(b.data, p...)
+	if left := sandboxMaxOutput - len(b.data); len(p) > left {
+		p = p[:left]
+		b.truncated = true
 	}
+	b.data = append(b.data, p...)
 	return n, nil
 }
-func (b *synchronizedOutput) String() string { b.mu.Lock(); defer b.mu.Unlock(); return string(b.data) }
+func (b *synchronizedOutput) snapshot() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	data := b.data
+	if b.truncated {
+		// Avoid expanding a clipped rune into replacement bytes when the
+		// supervisor encodes an already full buffer as JSON.
+		data = trimClippedRune(data)
+	}
+	return string(data), b.truncated
+}
+
+// trimClippedRune drops a rune cut off at the end of data. Other invalid bytes
+// stay, so clipped binary output isn't lost.
+func trimClippedRune(data []byte) []byte {
+	for start := len(data) - 1; start >= 0 && start > len(data)-utf8.UTFMax; start-- {
+		if utf8.RuneStart(data[start]) {
+			if !utf8.FullRune(data[start:]) {
+				return data[:start]
+			}
+			break
+		}
+	}
+	return data
+}

@@ -17,8 +17,16 @@ type Feature struct {
 	Name        string
 	Description string
 
+	trusted   bool
 	mu        sync.Mutex
 	scenarios []*scenarioRecord
+}
+
+// InTrustedProject starts each of the feature's scenarios in a project I
+// already trust, for features about the files a project brings.
+func (f *Feature) InTrustedProject() *Feature {
+	f.trusted = true
+	return f
 }
 
 var (
@@ -46,6 +54,9 @@ func (f *Feature) Scenario(t testing.TB, name string) *Story {
 	f.mu.Unlock()
 	s := New(t)
 	s.rec = rec
+	if f.trusted {
+		s.Given().Trust(".")
+	}
 	return s
 }
 

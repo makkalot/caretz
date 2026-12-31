@@ -230,6 +230,7 @@ func TestMemoryPeerBotApartFromProject(t *testing.T) {
 	s.Given().
 		Config(noReview).
 		GitRepo(".").
+		Trust(".").
 		File(".caretz/agents/reviewer.md", peerBot).
 		Model(story.Calls("Memory", rememberDeploy)).
 		Model(story.Replies("Saved")).
@@ -273,6 +274,7 @@ func TestMemoryConfinedPeerBotUsesTheProjectsFolder(t *testing.T) {
 	s.Given().
 		Config(noReview).
 		GitRepo(".").
+		Trust(".").
 		File(".caretz/agents/reviewer.md", reviewerBot).
 		Model(story.Calls("Memory", rememberDeploy)).
 		Model(story.Replies("Saved"))

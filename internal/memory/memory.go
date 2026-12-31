@@ -32,7 +32,7 @@ func Scope(workspace string, owner libmemory.Owner) libmemory.Scope {
 // is the readable path plus a short hash, so two paths that read the same
 // once their separators are replaced still get different keys.
 func ProjectKey(workspace string) string {
-	root := projectRoot(workspace)
+	root := ProjectRoot(workspace)
 	sum := sha256.Sum256([]byte(root))
 	var b strings.Builder
 	for _, r := range root {
@@ -53,9 +53,10 @@ func ProjectKey(workspace string) string {
 	return name + "-" + hex.EncodeToString(sum[:4])
 }
 
-// projectRoot finds the folder that identifies workspace's project: the main
-// checkout of the git repository that contains it, or workspace itself.
-func projectRoot(workspace string) string {
+// ProjectRoot finds the folder that identifies workspace's project: the main
+// checkout of the git repository that contains it, or workspace itself. Memory
+// and workspace trust are both kept per project.
+func ProjectRoot(workspace string) string {
 	dir := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
@@ -70,10 +71,14 @@ func projectRoot(workspace string) string {
 				return current
 			}
 			if info.Mode().IsRegular() {
-				if main := linkedWorktreeMain(marker); main != "" {
-					return main
+				gitDir := WorktreeGitDir(marker)
+				switch {
+				case gitDir == "":
+					return current
+				case filepath.Base(gitDir) == ".git":
+					return filepath.Dir(gitDir)
 				}
-				return current
+				return gitDir
 			}
 		}
 		parent := filepath.Dir(current)
@@ -84,11 +89,16 @@ func projectRoot(workspace string) string {
 	}
 }
 
-// linkedWorktreeMain returns the main checkout of the linked worktree whose
-// .git file is marker, or "" when marker isn't one. The repository must point
-// back at marker, so a .git file a cloned repository ships can't claim
-// another project's memory.
-func linkedWorktreeMain(marker string) string {
+// WorktreeGitDir returns the git directory of the repository that the linked
+// worktree with the .git file marker belongs to, or "" when marker isn't one.
+// The repository itself must hold the worktree's data and point back at marker,
+// so a .git file that a downloaded folder ships can't claim another project's
+// memory, the trust the user gave it, or write access to it. Use this for
+// every decision that depends on such a file.
+func WorktreeGitDir(marker string) string {
+	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
 	data, err := os.ReadFile(marker)
 	if err != nil {
 		return ""
@@ -121,8 +131,10 @@ func linkedWorktreeMain(marker string) string {
 	if err != nil {
 		return ""
 	}
-	if filepath.Base(commonDir) == ".git" {
-		return filepath.Dir(commonDir)
+	// Git keeps a linked worktree's data in the repository's own worktrees
+	// folder. Data anywhere else may come from the folder making the claim.
+	if filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
+		return ""
 	}
 	return commonDir
 }

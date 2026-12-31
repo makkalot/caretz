@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -262,15 +263,11 @@ func writeStream(w http.ResponseWriter, turn Turn, includeUsage bool) {
 	}
 }
 
+// splitChunks cuts between characters, because half of one can't be sent as JSON.
 func splitChunks(s string) []string {
-	const size = 8
 	var parts []string
-	for len(s) > size {
-		parts = append(parts, s[:size])
-		s = s[size:]
-	}
-	if s != "" {
-		parts = append(parts, s)
+	for chars := range slices.Chunk([]rune(s), 8) {
+		parts = append(parts, string(chars))
 	}
 	return parts
 }

@@ -187,10 +187,10 @@ func TestWithProtectedPathsMakesFilesReadOnly(t *testing.T) {
 	base := (&Registry{WorkspaceDir: workspace}).WithSandboxConfig(sandbox.Config{})
 	protected := base.WithProtectedPaths("evidence/verify.sh", "")
 	path := filepath.Join(workspace, "evidence", "verify.sh")
-	if ok, _ := protected.isPathWritable(path, workspace); ok {
+	if _, reason := protected.writablePath(t.Context(), path, workspace); reason == "" {
 		t.Fatal("protected path is writable")
 	}
-	if ok, _ := base.isPathWritable(path, workspace); !ok {
+	if _, reason := base.writablePath(t.Context(), path, workspace); reason != "" {
 		t.Fatal("protection leaked into the parent registry")
 	}
 	if !sandbox.PathContains(protected.sandboxConfig.ReadOnlyPaths[len(protected.sandboxConfig.ReadOnlyPaths)-1], path) {

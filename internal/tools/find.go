@@ -104,14 +104,9 @@ func (r *Registry) handleFindToolCall(ctx context.Context, findTool llm.ToolCall
 	resultCount := len(relativized)
 	output := strings.Join(relativized, "\n")
 
-	output, byteTruncated := TruncateHead(output, MaxToolOutputBytes)
-
 	var notices []string
 	if resultCount >= limit {
 		notices = append(notices, fmt.Sprintf("[%d results limit reached. Use limit=%d for more, or refine pattern]", limit, limit*2))
-	}
-	if byteTruncated {
-		notices = append(notices, "[Output truncated at 50KB limit]")
 	}
 	if len(notices) > 0 {
 		output += "\n" + strings.Join(notices, "\n")

@@ -32,7 +32,7 @@ func (p *Policy) ForAgent(path string, hooks json.RawMessage, subagent bool) (po
 		return p, ""
 	}
 	if p == nil || p.agentHooks[path] != string(compactJSON(hooks)) {
-		return p, fmt.Sprintf("hooks in %s skipped: they aren't trusted, or changed since caretz started; workspace agent hooks need --trust-workspace-hooks", path)
+		return p, fmt.Sprintf("hooks in %s skipped: they aren't trusted, or changed since caretz started; workspace agent hooks need --trust-workspace", path)
 	}
 	clone := p.clone()
 	seen := map[string]bool{}

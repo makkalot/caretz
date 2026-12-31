@@ -98,16 +98,18 @@ assistant, so use async hooks only for side effects such as notifications.
 
 Hooks in your home config, or in a `--config-root` config, run as written.
 Hooks in a workspace `.caretz/config.json` or `.claude/settings.json` come
-with the repository, so they don't run until you trust them:
+with the repository, so they don't run until you
+[trust the project](trust.md). In a terminal caretz asks; elsewhere, run it
+once with the flag:
 
 ```sh
-caretz --trust-workspace-hooks
+caretz --trust-workspace
 ```
 
-This records the current hooks and `allow` rules in
-`~/.config/caretz/trust.json`. If they change, caretz skips them again and
-warns until you rerun with the flag. The assistant can't edit these settings
-files: they are read-only to its tools.
+This trusts the project's hooks, `allow` rules, and config as they are now.
+If they change, caretz asks again, or skips them with a warning when nobody
+can answer. The
+assistant can't edit these settings files: they are read-only to its tools.
 
 Hooks from every file add up; a later file can't remove one.
 `disableAllHooks: true` turns them all off, but from a workspace file only

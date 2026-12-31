@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace trust review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#14171c,#e9edf2);--muted:light-dark(#5b6470,#9aa4b2);
+--line:light-dark(#e3e6ea,#262c35);--soft:light-dark(#f5f6f8,#151a21);
+--red:#e6261f;--blue:#0a5cff;--amber:#ffb400;--green:#00a05a;
+--redt:light-dark(#c01810,#ff6b63);--greent:light-dark(#007a44,#3fd18f);--amt:light-dark(#8a5a00,#ffcf4d);--bluet:light-dark(#0a4fd6,#7aa7ff);
+--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+main,header.top{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;font-weight:800;margin:40px 0 16px;letter-spacing:-.01em;max-width:28ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;font-weight:800;margin:0 0 12px}
+h3{font-size:19px;line-height:1.25;margin:0 0 8px;font-weight:700}
+h4{font-size:15px;margin:18px 0 6px;font-weight:700}
+p{margin:0 0 12px;max-width:72ch}
+a{color:var(--bluet)}
+code{font-family:var(--mono);font-size:.86em;background:var(--soft);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre,.scroll{overflow-x:auto}
+section{padding:44px 0;border-top:1px solid var(--line)}
+.lede{font-size:18px;max-width:70ch}
+.muted{color:var(--muted)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px 24px;margin:26px 0 34px;padding:18px 0;border-top:3px solid var(--ink)}
+.figs b{display:block;font-size:clamp(26px,3vw,36px);font-weight:800;line-height:1.1}
+.figs span{font-size:14px;color:var(--muted)}
+nav.links{display:flex;gap:6px 18px;flex-wrap:wrap;padding:10px max(16px,4vw,calc((100% - 1240px)/2 + 4vw));font-size:15px;font-weight:600;background:var(--bg);border-bottom:1px solid var(--line)}
+nav.links a{color:var(--ink);text-decoration:none;padding:6px 0}
+nav.links a:hover{text-decoration:underline}
+@media(min-width:900px){nav.links{position:sticky;top:0;z-index:5}}
+dl.ctx{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:6px 18px;margin:0 0 22px;max-width:980px}
+dl.ctx dt{font-size:14px;font-weight:600;color:var(--muted);padding-top:2px}
+dl.ctx dd{margin:0}
+dl.terms dt{font-family:var(--mono);font-size:13px;color:var(--ink)}
+@media(max-width:600px){dl.ctx{grid-template-columns:minmax(0,1fr)}dl.ctx dd{margin-bottom:8px}}
+.bg{font-size:16px;max-width:76ch}
+/* change map */
+.bars{display:grid;gap:6px;max-width:980px}
+.bar{display:grid;grid-template-columns:minmax(0,16em) minmax(0,1fr) 5.5em;gap:12px;align-items:center;font-size:14px}
+.bar .d{font-family:var(--mono);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .t{display:flex;height:16px;background:var(--soft);border-radius:3px;overflow:hidden}
+.bar .t i{display:block;height:100%}
+.bar .n{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.k-code{background:var(--blue)}.k-test{background:var(--green)}.k-docs{background:var(--amber)}.k-config{background:light-dark(#9aa4b2,#5b6470)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin:0 0 12px;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) 4.5em}.bar .d{grid-column:1/-1}}
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--muted);font-weight:600}
+td code,th code{white-space:nowrap}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1.5px solid currentColor}
+.t-additive,.t-coverage,.t-tightens{color:var(--greent)}
+.t-behaviour{color:var(--amt)}
+.t-breaking,.t-loosens{color:var(--redt)}
+.t-neutral,.t-unchanged{color:var(--muted)}
+/* cards */
+.card{padding:26px 0;border-top:1px dashed var(--line)}
+.card:first-of-type{border-top:0}
+.card .head{display:flex;gap:10px 14px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}
+.card .head .tag{white-space:normal}
+.ba{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:14px 0}
+.ba figure{margin:0}
+.ba figcaption{font-size:14px;font-weight:600;color:var(--muted);margin-bottom:6px}
+.ba pre{margin:0;padding:14px;background:var(--soft);border-radius:6px;font:13px/1.55 var(--mono);border-top:3px solid light-dark(#b9c0c9,#4a525d);white-space:pre}
+.ba figure.after pre{border-top-color:var(--green)}
+@media(max-width:760px){.ba{grid-template-columns:minmax(0,1fr)}}
+pre code{font:inherit;background:none;padding:0;overflow-wrap:normal}
+.notes{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:10px;max-width:900px}
+.notes li{padding-left:16px;position:relative}
+.notes li::before{content:"";position:absolute;left:0;top:.62em;width:6px;height:6px;border-radius:50%;background:var(--muted)}
+.refs{display:inline-flex;flex-wrap:wrap;gap:4px 10px;margin-left:4px}
+a.ref{font-family:var(--mono);font-size:12.5px;white-space:nowrap;text-decoration:none;border-bottom:1px solid currentColor}
+/* highlighting */
+.hljs-comment,.hljs-quote,.sh-com{color:var(--muted);font-style:italic}
+.hljs-keyword,.hljs-type,.hljs-built_in.hljs-type,.hljs-selector-tag{color:var(--bluet)}
+.hljs-string,.hljs-regexp,.sh-str,.gk-str{color:var(--greent)}
+.hljs-number,.hljs-literal,.hljs-built_in,.hljs-symbol{color:var(--redt)}
+.hljs-attr,.hljs-attribute,.hljs-variable,.hljs-params,.sh-flag{color:var(--amt)}
+.hljs-title,.hljs-title.function_,.sh-cmd{color:var(--ink);font-weight:600}
+.sh-arr{color:var(--muted)}
+.gk-kw{color:var(--bluet);font-weight:600}
+/* figures */
+figure.fig{margin:6px 0 0}
+figure.fig svg{width:100%;height:auto;display:block;color:var(--ink);font-family:Figtree,system-ui,sans-serif}
+figure.fig figcaption{font-size:14px;color:var(--muted);margin-top:8px;max-width:80ch}
+.svgwrap{overflow-x:auto}
+.svgwrap svg{min-width:720px}
+/* framework */
+.fwgrid{display:grid;gap:0}
+.sub{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media(max-width:760px){.sub{grid-template-columns:minmax(0,1fr)}}
+details{margin:12px 0;border:1px solid var(--line);border-radius:6px;padding:0 14px}
+summary{min-height:44px;display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";width:0;height:0;border-left:7px solid currentColor;border-top:5px solid transparent;border-bottom:5px solid transparent;transition:transform .15s}
+details[open] summary::before{transform:rotate(90deg)}
+@media(prefers-reduced-motion:reduce){summary::before{transition:none}}
+details pre{font:13px/1.55 var(--mono);background:var(--soft);padding:12px;border-radius:6px}
+.sc td:first-child{width:2.4em;font-weight:700}
+.sc .a{color:var(--greent)}.sc .c{color:var(--amt)}.sc .r{color:var(--redt)}
+.testname{font-family:var(--mono);font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+/* risks */
+.risk{padding:20px 0;border-top:1px dashed var(--line);max-width:900px}
+.sev{font-size:13px;font-weight:700;letter-spacing:.01em}
+.sev-Medium{color:var(--redt)}.sev-Check{color:var(--amt)}.sev-Minor,.sev-Known{color:var(--muted)}
+footer{padding:30px 0 60px;color:var(--muted);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted);font-size:12px}.stack td:empty{display:none}td code{white-space:normal}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+<h1>Workspace trust: a cloned project now waits for a yes, and two-thirds of the diff is tests</h1>
+<p class="lede">caretz is a coding assistant that runs model-written commands on your machine. Before this branch, a repository you had just cloned could steer it at once. Its <code>AGENTS.md</code>, skills and agents loaded into the prompt, and its <code>.caretz/config.json</code> could turn plan mode off or loosen the sandbox. Only its hooks and allow rules waited for a flag. Now none of that applies until you trust the project, and caretz asks again when a project changes what it brings.</p>
+<p class="lede">The same branch also saves tool results over 20 KiB to a file instead of cutting out the middle. It makes file tools open exactly the path they checked (<code>internal/safefile</code>), and it adds source rules (<code>internal/codecheck</code>) that keep new code on those paths.</p>
+<div class="figs" id="figs"></div>
+</header>
+<nav class="links scroll" aria-label="Sections">
+<a href="#where">Where it lives</a><a href="#api">How using it changes</a><a href="#framework">The framework</a><a href="#pieces">How the pieces connect</a><a href="#flow">Main flows</a><a href="#state">Trust lifecycle</a><a href="#risks">Worth a closer look</a>
+</nav>
+<main>
+
+<section id="where">
+<h2>Where the change lives</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Lines added and removed per directory, split into code, tests, docs and config.</dd>
+<dt>Why it matters</dt><dd>The new behaviour sits in <code>internal/app</code>, <code>internal/tools</code> and <code>internal/agent</code>. Most of the diff is e2e scenarios and unit tests, so read the scenarios as the spec.</dd>
+<dt>How to read it</dt><dd>Each bar's length is the directory's share of the largest one. Colours split it by kind, and the number on the right is lines changed (+ and −).</dd>
+</dl>
+<div class="legend"><span><i class="k-code"></i>code</span><span><i class="k-test"></i>tests</span><span><i class="k-docs"></i>docs</span><span><i class="k-config"></i>config</span></div>
+<div class="bars" id="bars"></div>
+</section>
+
+<section id="api">
+<h2>How using it changes</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Every public surface the branch changes: the CLI, the workspace config, the tools the model calls, the Go library, and files on disk. Each card shows how it was used before this branch and how it is used now.</dd>
+<dt>Why it matters</dt><dd>These are the changes users, editor integrations and custom binaries notice. Nothing here breaks a build, but two behaviours change silently for people without a terminal.</dd>
+<dt>How to read it</dt><dd>Green tags are additive, amber means something that existed behaves differently, and red means an old format is no longer read. In the examples, comments mark the new lines.</dd>
+</dl>
+<div class="scroll"><table class="stack" id="apitable"><thead><tr><th>Surface</th><th>What is new</th><th>Compatibility</th></tr></thead><tbody></tbody></table></div>
+<div id="apicards"></div>
+</section>
+
+<section id="framework">
+<h2>The framework: what runs and judges this change</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The rules every change runs inside and is judged by: e2e scenarios, the sandbox, hooks, permissions and trust, code guards, and the review rules. For each, what this branch changed and in which direction.</dd>
+<dt>Why it matters</dt><dd>These rules also run every later change, so a loosening here outlasts this branch. This branch mostly tightens them. The one loosening is three review findings accepted for good.</dd>
+<dt>How to read it</dt><dd>In the pipeline, red boxes are the stages this branch touches, with a short label of how much; plain boxes are untouched. Green tags tighten or add coverage, red loosens, and grey is unchanged.</dd>
+</dl>
+<dl class="ctx terms">
+<dt>PreToolUse hook</dt><dd>A command from a hooks block that runs before a tool and can block it. Product hooks are caretz's own; harness hooks (<code>.claude/hooks</code>) guard agents working on this repo.</dd>
+<dt>Permissions, trust</dt><dd>Allow, ask and deny rules, plus the new per-project trust in <code>~/.config/caretz/trust.json</code>.</dd>
+<dt>Sandbox</dt><dd>bubblewrap on Linux and Seatbelt on macOS, where Bash runs. File tools run in the caretz process and rely on <code>safefile</code> instead.</dd>
+<dt>Saved output</dt><dd>The new store that keeps results over 20 KiB in <code>.caretz/tool-output/&lt;session&gt;/</code>.</dd>
+<dt>Code guards</dt><dd>Tests in <code>internal/codecheck</code> that parse caretz's own source and run with <code>go test ./...</code>.</dd>
+<dt>/review, /verify</dt><dd>The review skills, which judge against REVIEW.md, and the Stop hook, which runs the checks.</dd>
+</dl>
+<figure class="fig"><div class="svgwrap">
+<svg viewBox="0 0 980 266" role="img" aria-label="Two pipelines. A tool call passes hooks, permissions and trust, the sandbox, the tool and saved output; this branch touches every stage after the model. A change passes e2e scenarios, code guards, lint and CI, review and the stop hook; this branch touches scenarios, code guards and review.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-size="13" fill="currentColor">
+<text x="0" y="22" font-weight="700" font-size="14">A tool call</text>
+<text x="0" y="172" font-weight="700" font-size="14">A change to caretz</text>
+</g>
+<g id="pipe1"></g><g id="pipe2"></g>
+</svg></div>
+<figcaption>Red boxes are what this branch changes. Untouched stages keep their rules as on main.</figcaption></figure>
+<div class="scroll" style="margin-top:22px"><table class="stack" id="fwtable"><thead><tr><th>Area</th><th>What changed</th><th>Direction</th><th>Files</th></tr></thead><tbody></tbody></table></div>
+<div id="fwcards"></div>
+</section>
+
+<section id="pieces">
+<h2>How the pieces connect</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The packages this branch adds or changes, the calls between them, and the two files on disk the new behaviour depends on.</dd>
+<dt>Why it matters</dt><dd>Trust decisions are made in <code>internal/app</code> and stored by <code>internal/hooks</code>, and <code>internal/config</code> holds the project's settings back until then. <code>safefile</code> is the one way tools open files, and <code>codecheck</code> enforces that.</dd>
+<dt>How to read it</dt><dd>Red boxes are new packages. Arrows point from caller to callee and are labelled with the call. Dashed boxes are files on disk, and the dashed arrow is a test that reads source code instead of calling it.</dd>
+</dl>
+<figure class="fig"><div class="svgwrap">
+<svg viewBox="0 0 980 420" role="img" aria-label="internal/app calls config ApplyTrust, hooks TrustStore and Build, and memory ProjectRoot. hooks reads and writes trust.json. agent saves tool output to .caretz/tool-output through safefile and sandbox.ToolOutputDir. tools and slashcmd open files through the new safefile package. The new codecheck package parses all source.">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g id="pkg" font-size="13" fill="currentColor"></g>
+</svg></div>
+<figcaption>Trust lives in <code>app</code>, <code>config</code> and <code>hooks</code>; safe file access lives in <code>safefile</code>, used by <code>tools</code>, <code>agent</code> and <code>slashcmd</code>.</figcaption></figure>
+</section>
+
+<section id="flow">
+<h2>The main flows</h2>
+<h3>1. Starting caretz in a project</h3>
+<p class="bg">A cloned repository brings two kinds of things. <em>Files</em> (<code>AGENTS.md</code>, skills, agents) steer the model and are trusted once per repository. <em>Settings</em> (config, hooks, allow rules) widen what runs and are trusted by a hash of their content, so any change asks again. A sandboxed command can write the project, so a link it plants to a folder outside must not ride on the earlier yes.</p>
+<dl class="ctx terms">
+<dt>Terminal</dt><dd>The person at the keyboard. Without one (<code>-p</code>, editors), no question is asked and the project's things are skipped with a warning.</dd>
+<dt>startup</dt><dd><code>internal/app</code>: <code>askWorkspaceTrust</code> before the runtime is built, then <code>resolveHooks</code> while it is built.</dd>
+<dt>TrustStore</dt><dd><code>hooks.TrustStore</code>, backed by <code>~/.config/caretz/trust.json</code>, one entry per repository root (<code>trustRoot</code>).</dd>
+<dt>config</dt><dd><code>LoadProfileWithTrust</code> returns your own config plus <code>ProjectSettings</code>; <code>ApplyTrust</code> picks the version with or without them.</dd>
+<dt>hooks.Build</dt><dd>Merges hook and permission sources. Workspace hooks and allow rules count only when trusted; deny and ask rules always do.</dd>
+</dl>
+<p class="bg">The order matters: files are decided first, so an untrusted project's agents never load. Settings are decided on the config that caretz would really use, so a skipped question leaves exactly your own config. Read the figure top to bottom; red arrows are what the user sees.</p>
+<figure class="fig"><div class="svgwrap"><svg id="seq1" viewBox="0 0 980 520" role="img" aria-label="Sequence: startup checks the trust store, asks the terminal whether to trust the project's files, records a yes, loads config without the project's settings, checks the settings hash, asks about the settings, records a yes, applies trust to the config and builds the hook policy."></svg></div>
+<figcaption>Two questions at most: one for the project's files and new links, one for its settings. Each is skipped when trust.json already holds the answer.</figcaption></figure>
+
+<h3 style="margin-top:34px">2. A tool result over 20 KiB</h3>
+<p class="bg">Before, a long Bash result kept only its first and last 10 KiB, and the middle was gone for good. Now the full result is saved and the model gets a preview with the path. The store lives inside the workspace, which a sandboxed command can change, so it is opened component by component without following links. Commands see it read-only.</p>
+<dl class="ctx terms">
+<dt>Agent loop</dt><dd><code>AgentLoop.run</code> in <code>internal/agent/agent.go</code>.</dd>
+<dt>Output store</dt><dd><code>toolOutputStore</code>: <code>openRoot</code> opens <code>.caretz/tool-output</code> with <code>O_NOFOLLOW</code> and takes a lock, waiting at most 2 seconds; <code>save</code> writes <code>&lt;tool&gt;-&lt;sha256&gt;.txt</code>.</dd>
+<dt>previewToolOutput</dt><dd>Keeps the start and end within the preview budget, and inserts the notice and path between them.</dd>
+</dl>
+<figure class="fig"><div class="svgwrap"><svg id="seq2" viewBox="0 0 980 420" role="img" aria-label="Sequence: the model calls a tool, the tool returns a long result, PostToolUse hooks see all of it, the output store saves it under .caretz/tool-output, and the model receives a preview with the saved path, which it can read with Read or Grep."></svg></div>
+<figcaption>If the lock can't be taken in 2 seconds, the model still gets the preview, marked "Full output was not saved".</figcaption></figure>
+</section>
+
+<section id="state">
+<h2>Trust lifecycle of a project</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The states a project moves through in <code>trust.json</code>, and what moves it.</dd>
+<dt>Why it matters</dt><dd>Files and settings are trusted separately. A changed setting or a new outside link drops back to asking, while the rest of the project keeps working.</dd>
+<dt>How to read it</dt><dd>Solid arrows are the normal path and dashed red arrows are the way back after a change, each labelled with its rule. Skipping a question keeps the project in its current state.</dd>
+</dl>
+<figure class="fig"><div class="svgwrap"><svg id="states" viewBox="0 0 980 330" role="img" aria-label="States: untrusted, files trusted, settings trusted, settings changed, link blocked. Trust moves untrusted to files trusted; the settings question moves to settings trusted; a change to settings asks again; a new outside link blocks only that link until trusted."></svg></div>
+<figcaption>Folder trust (files and links) and settings trust (hashes) are kept side by side in one entry per repository.</figcaption></figure>
+</section>
+
+<section id="risks">
+<h2>Worth a closer look</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Questions for the author, most important first, each with the lines it is about.</dd>
+<dt>Why it matters</dt><dd>The first is a boundary the review rules now accept for good; the next three decide how much the new trust and guards actually cover.</dd>
+<dt>How to read it</dt><dd>Medium is worth settling before merge, Check needs a decision, Minor is small, and Known is already understood. Links open the line at this branch's head.</dd>
+</dl>
+<div id="risklist"></div>
+</section>
+<footer id="foot"></footer>
+</main>
+<script type="application/json" id="facts">{"base": "7efda91", "head": "61268fc", "head_full": "61268fc47187fe90f01e2fb57ca7b3ec1806580a", "repo_url": "https://github.com/makkalot/caretz", "totals": {"files": 148, "add": 9208, "del": 848, "added_by_kind": {"docs": 359, "config": 168, "test": 6054, "code": 2627}}, "dirs": [{"dir": "internal/app", "code": 890, "test": 693, "docs": 0, "config": 0, "files": 19}, {"dir": "internal/tools", "code": 903, "test": 527, "docs": 0, "config": 0, "files": 31}, {"dir": "e2e/features", "code": 0, "test": 1422, "docs": 0, "config": 0, "files": 10}, {"dir": "internal/agent", "code": 396, "test": 586, "docs": 0, "config": 0, "files": 4}, {"dir": "e2e", "code": 0, "test": 975, "docs": 0, "config": 0, "files": 10}, {"dir": "internal/codecheck", "code": 16, "test": 738, "docs": 0, "config": 0, "files": 5}, {"dir": "internal/safefile", "code": 348, "test": 277, "docs": 0, "config": 0, "files": 4}, {"dir": "internal/config", "code": 261, "test": 283, "docs": 0, "config": 0, "files": 4}, {"dir": "internal/sandbox", "code": 172, "test": 147, "docs": 0, "config": 0, "files": 11}, {"dir": "internal/hooks", "code": 171, "test": 71, "docs": 0, "config": 0, "files": 4}, {"dir": ".claude/skills/pr-visual-review/scripts", "code": 0, "test": 55, "docs": 0, "config": 167, "files": 2}, {"dir": "e2e/harness", "code": 0, "test": 218, "docs": 0, "config": 0, "files": 3}, {"dir": "e2e/story", "code": 0, "test": 201, "docs": 0, "config": 0, "files": 4}, {"dir": "docs/customization", "code": 0, "test": 0, "docs": 97, "config": 0, "files": 6}, {"dir": ".", "code": 0, "test": 0, "docs": 76, "config": 0, "files": 2}, {"dir": "docs/tools", "code": 0, "test": 0, "docs": 65, "config": 0, "files": 3}, {"dir": "plans/done", "code": 0, "test": 0, "docs": 61, "config": 0, "files": 1}, {"dir": "internal/memory", "code": 40, "test": 17, "docs": 0, "config": 0, "files": 2}, {"dir": ".claude/skills/pr-visual-review", "code": 0, "test": 0, "docs": 47, "config": 0, "files": 1}, {"dir": "internal/slashcmd", "code": 46, "test": 0, "docs": 0, "config": 0, "files": 5}, {"dir": ".claude/skills/pr-visual-review/references", "code": 0, "test": 0, "docs": 14, "config": 0, "files": 1}, {"dir": ".claude/skills/review", "code": 0, "test": 0, "docs": 10, "config": 2, "files": 2}, {"dir": "e2e/fakellm", "code": 0, "test": 11, "docs": 0, "config": 0, "files": 1}, {"dir": "docs", "code": 0, "test": 0, "docs": 10, "config": 0, "files": 2}, {"dir": "internal/explorer", "code": 8, "test": 0, "docs": 0, "config": 0, "files": 1}, {"dir": "docs/profiles", "code": 0, "test": 0, "docs": 6, "config": 0, "files": 1}, {"dir": "docs/sandboxing", "code": 0, "test": 0, "docs": 6, "config": 0, "files": 2}, {"dir": "lib/eventing", "code": 6, "test": 0, "docs": 0, "config": 0, "files": 1}, {"dir": ".claude/agents", "code": 0, "test": 0, "docs": 5, "config": 0, "files": 1}, {"dir": "docs/troubleshooting", "code": 0, "test": 0, "docs": 4, "config": 0, "files": 1}, {"dir": "docs/config", "code": 0, "test": 0, "docs": 3, "config": 0, "files": 1}, {"dir": "docs/sessions", "code": 0, "test": 0, "docs": 3, "config": 0, "files": 1}, {"dir": "cli", "code": 0, "test": 1, "docs": 0, "config": 0, "files": 1}, {"dir": "lib/tools", "code": 1, "test": 0, "docs": 0, "config": 0, "files": 1}], "commits": 21, "files": {"e2e/features/running_long_lived_bots.feature": {"diff_url": "", "shown": [[6, 13], [29, 36], [57, 64], [77, 84], [95, 101], [103, 110], [120, 127], [149, 156], [170, 177], [199, 206], [218, 225], [249, 256], [266, 273], [284, 291], [301, 308], [318, 325], [335, 342], [352, 359], [370, 377]]}, "e2e/features/teaching_caretz_my_project.feature": {"diff_url": "", "shown": [[6, 13], [18, 25], [31, 38], [51, 58], [77, 84], [96, 103], [112, 119], [139, 146], [157, 164], [176, 183], [204, 211], [239, 246], [267, 274], [314, 321], [346, 353], [377, 384]]}, "e2e/features/trusting_a_project.feature": {"diff_url": "", "shown": [[1, 516]]}, "e2e/features/checking_caretzs_work_with_hooks.feature": {"diff_url": "", "shown": [[217, 223], [270, 276], [404, 412]]}, "e2e/features/working_in_long_conversations.feature": {"diff_url": "", "shown": [[44, 50], [83, 89], [188, 194]]}, "e2e/features/working_safely.feature": {"diff_url": "", "shown": [[49, 218], [243, 273], [407, 467]]}, "internal/codecheck/file_access_test.go": {"diff_url": "", "shown": [[1, 202]]}, "internal/config/project_settings.go": {"diff_url": "", "shown": [[1, 163]]}, "internal/agent/tool_output.go": {"diff_url": "", "shown": [[1, 359]]}, "e2e/features/keeping_oversized_tool_output.feature": {"diff_url": "", "shown": [[1, 510]]}, "docs/acp.md": {"diff_url": "", "shown": [[31, 39]]}, "REVIEW.md": {"diff_url": "", "shown": [[69, 99], [135, 145], [153, 176], [186, 202]]}, "lib/tools/tools.go": {"diff_url": "", "shown": [[9, 15]]}, "internal/codecheck/command_test.go": {"diff_url": "", "shown": [[1, 96]]}, "e2e/features/remembering_earlier_sessions.feature": {"diff_url": "", "shown": [[98, 105], [268, 275]]}, "e2e/features/working_with_files.feature": {"diff_url": "", "shown": [[19, 49]]}, "internal/tools/web_download.go": {"diff_url": "", "shown": [[1, 147]]}, "e2e/features/which_memory_a_workspace_uses.feature": {"diff_url": "", "shown": [[720, 726], [785, 791]]}, "internal/hooks/policy.go": {"diff_url": "", "shown": [[5, 11], [50, 58], [169, 205], [212, 267], [283, 295], [309, 315]]}, "internal/tools/web.go": {"diff_url": "", "shown": [[11, 16], [92, 104], [112, 122], [171, 186], [189, 195], [200, 211], [240, 245], [262, 264]]}, "internal/app/agent_command.go": {"diff_url": "", "shown": [[8, 14], [107, 124], [656, 664], [668, 744]]}, "internal/app/trust.go": {"diff_url": "", "shown": [[1, 349]]}, "internal/hooks/trust.go": {"diff_url": "", "shown": [[5, 25], [27, 40], [43, 50], [53, 107], [109, 119], [158, 168]]}, "internal/agent/agent.go": {"diff_url": "", "shown": [[357, 370], [1263, 1271], [1310, 1316], [1346, 1378], [1381, 1387], [1401, 1408], [1410, 1416]]}, ".claude/skills/review/SKILL.md": {"diff_url": "", "shown": [[10, 16], [79, 86], [105, 111], [118, 124], [157, 166]]}, "lib/eventing/event_types.go": {"diff_url": "", "shown": [[370, 376], [388, 397], [404, 410]]}, "internal/config/config.go": {"diff_url": "", "shown": [[1, 7], [35, 50], [120, 126], [442, 450], [493, 519], [935, 946], [962, 972], [978, 984], [988, 994], [1008, 1017], [1074, 1081]]}, "plans/done/file-tools-directory-handles.md": {"diff_url": "", "shown": [[1, 61]]}, "internal/app/acp.go": {"diff_url": "", "shown": [[11, 16], [25, 31], [1333, 1353], [1429, 1438], [1714, 1735], [1756, 1767], [1783, 1792], [1800, 1806], [2653, 2674], [2678, 2687]]}, "internal/app/runtime_config.go": {"diff_url": "", "shown": [[30, 36], [361, 392], [407, 415], [442, 449], [706, 763], [1056, 1062]]}, "internal/sandbox/session_linux.go": {"diff_url": "", "shown": [[302, 346], [361, 367], [397, 406]]}, "internal/app/sandbox_settings_test.go": {"diff_url": "", "shown": [[1, 55]]}}, "framework": {"review_rules": {"files": 4, "add": 73, "del": 10}, "scenarios": {"files": 28, "add": 2766, "del": 61, "features": [{"path": "e2e/features/checking_caretzs_work_with_hooks.feature", "feature": "Checking caretz's work with hooks", "added": [], "removed": [], "changed": [{"title": "a specialist agent follows the same rules", "line": 214}, {"title": "a project's hooks don't run until I trust them", "line": 258}, {"title": "hooks in a project's agent file don't run until I trust them", "line": 406}]}, {"path": "e2e/features/keeping_oversized_tool_output.feature", "feature": "Keeping oversized tool output", "added": [{"title": "the assistant and a subagent can inspect saved output in plan mode", "line": 8, "test": "TestSavedToolOutputInPlanAndSubagent"}, {"title": "the assistant and a subagent can inspect saved output in normal mode", "line": 62, "test": "TestSavedToolOutputInNormalModeAndSubagent"}, {"title": "searching my project without ripgrep installed doesn't find the assistant's own saved output", "line": 116, "test": "TestProjectSearchLeavesOutSavedToolOutput"}, {"title": "saved output is deleted after seven days", "line": 153, "test": "TestOldSavedToolOutputIsDeleted"}, {"title": "the assistant is told when saved output is cut short", "line": 169, "test": "TestSavedToolOutputSaysWhenItIsIncomplete"}, {"title": "saved output that only quotes the cut-off notice is not called incomplete", "line": 182, "test": "TestSavedToolOutputQuotingTheNoticeIsComplete"}, {"title": "WebFetch shows an SVG image as text", "line": 196, "test": "TestWebFetchReadsSVGAsText"}, {"title": "the assistant is told when WebFetch read only the start of a page", "line": 213, "test": "TestWebFetchSaysWhenAPageIsIncomplete"}, {"title": "WebFetch refuses a file over the download limit instead of saving part of it", "line": 228, "test": "TestWebFetchRefusesAnOversizedDownload"}, {"title": "after I cancel a command, the assistant can still read the long output it had printed", "line": 242, "test": "TestCancelledCommandKeepsItsLongOutput"}, {"title": "incognito shows a preview without saving tool output", "line": 260, "test": "TestIncognitoLargeToolResultWritesNothing"}, {"title": "Read shows the start of an oversized line and continues at the next line", "line": 272, "test": "TestReadAdvancesPastAnOversizedLine"}, {"title": "a raw WebFetch saves the page source so the assistant can find its links", "line": 294, "test": "TestRawWebFetchKeepsLinksInSavedPage"}, {"title": "WebFetch saves a PDF that the assistant reads with Bash", "line": 410, "test": "TestWebFetchSavesPDFForBash"}, {"title": "WebFetch saves an image that the assistant looks at with LocalImage", "line": 437, "test": "TestWebFetchSavesImageForLocalImage"}, {"title": "incognito refuses to download a file", "line": 469, "test": "TestIncognitoWebFetchDoesNotSaveFiles"}, {"title": "WebFetch keeps the full page when the assistant requests a short preview", "line": 487, "test": "TestWebFetchSavesPageBeyondRequestedPreview"}], "removed": [], "changed": []}, {"path": "e2e/features/remembering_earlier_sessions.feature", "feature": "Remembering earlier sessions", "added": [], "removed": [], "changed": [{"title": "a peer bot gets its own memory, not the project's", "line": 100}, {"title": "a peer bot saves to its own memory", "line": 270}]}, {"path": "e2e/features/running_long_lived_bots.feature", "feature": "Running long-lived bots", "added": [], "removed": [], "changed": [{"title": "a bot picks up its own conversation every time I start it", "line": 8}, {"title": "a bot with its own workspace writes only there", "line": 30}, {"title": "a read-only bot cannot edit files", "line": 59}, {"title": "a bot from the project cannot claim a workspace outside it", "line": 78}, {"title": "starting a bot that isn't defined explains where caretz looked", "line": 97}, {"title": "a subagent cannot be started as a bot", "line": 105}, {"title": "I hand work to a bot and its answer comes back to my session", "line": 121}, {"title": "a bot only takes messages from the senders it accepts", "line": 151}, {"title": "a message cannot make a read-only bot edit files", "line": 172}, {"title": "--main-peer runs a bot in my terminal instead of a root session", "line": 201}, {"title": "outside Herdr and tmux, --start-peers lists the bots to start besides my main bot", "line": 219}, {"title": "a bot runs only interactively, so a one-shot prompt is refused", "line": 251}, {"title": "opening a bot's session by name refuses a one-shot prompt", "line": 268}, {"title": "opening a session named after a bot opens the bot", "line": 285}, {"title": "a bot keeps its history, so it cannot run incognito", "line": 303}, {"title": "opening a bot's session by name refuses incognito", "line": 320}, {"title": "--main-peer runs a bot interactively, so a one-shot prompt is refused", "line": 337}, {"title": "starting the bots needs an interactive session", "line": 354}, {"title": "the assistant cannot read the bots' private message store", "line": 371}]}, {"path": "e2e/features/teaching_caretz_my_project.feature", "feature": "Teaching caretz my project", "added": [], "removed": [], "changed": [{"title": "caretz follows the rules in my project's AGENTS.md", "line": 8}, {"title": "my own system prompt still keeps the project's rules", "line": 20}, {"title": "caretz knows about the skills in my project", "line": 33}, {"title": "a broken skill is left out without breaking the others", "line": 52}, {"title": "caretz follows a skill when the task needs it", "line": 79}, {"title": "my personal skills are available in every project", "line": 98}, {"title": "a project skill replaces my personal skill with the same name", "line": 114}, {"title": "skills I already keep for Claude work without copying", "line": 141}, {"title": "caretz hands a focused job to a specialist agent", "line": 159}, {"title": "a one-shot run waits for a specialist agent working in the background", "line": 178}, {"title": "a specialist agent cut short by a crash picks up where it stopped", "line": 206}, {"title": "a specialist agent that can change files does so in the background", "line": 241}, {"title": "a coordinating session can't change files, so it delegates the change to an agent that can", "line": 269}, {"title": "a coordinating session's own commands can't change files", "line": 316}, {"title": "a coordinating session stays read-only when my editor asks for build mode", "line": 347}, {"title": "with --plan, the subagents of a coordinating session can't change files either", "line": 379}]}, {"path": "e2e/features/trusting_a_project.feature", "feature": "Trusting a project", "added": [{"title": "caretz ignores the files of a project I haven't trusted, and says so", "line": 8, "test": "TestTrustUntrustedProjectFilesAreIgnored"}, {"title": "I trust a project once, and later edits to its files load without asking", "line": 40, "test": "TestTrustIsRememberedAcrossEdits"}, {"title": "trusting a repository once covers its subfolders and git worktrees, hooks included", "line": 59, "test": "TestTrustCoversWorktreesAndSubfolders"}, {"title": "trusting a repository doesn't cover another one cloned inside it", "line": 98, "test": "TestTrustDoesNotCoverOtherRepositories"}, {"title": "a project that brings no files of its own needs no trust", "line": 114, "test": "TestTrustNothingToTrust"}, {"title": "a skills folder linked outside an untrusted project stays closed to caretz", "line": 125, "test": "TestTrustUntrustedSkillsLinkStaysClosed"}, {"title": "once I trust the project, its linked skills folder works without asking again", "line": 150, "test": "TestTrustSharedSkillsLinkWorks"}, {"title": "a command can't open a private folder to the next session by linking the skills folder to it", "line": 181, "test": "TestTrustPlantedSkillsLinkIsNotFollowed"}, {"title": "a command can't put a private file into the next session's instructions by linking AGENTS.md to it", "line": 224, "test": "TestTrustPlantedInstructionsLinkIsNotFollowed"}, {"title": "a bot defined by a project I haven't trusted doesn't start", "line": 249, "test": "TestTrustUntrustedBotDoesNotStart"}, {"title": "commands can't add agents to a project, trusted or not", "line": 265, "test": "TestTrustUntrustedAgentsCannotBePlanted"}, {"title": "an editor session uses a project's files only once I trust that project", "line": 277, "test": "TestTrustInTheEditor"}, {"title": "trusting the dotfiles repository in my home folder doesn't trust what I download into it", "line": 299, "test": "TestTrustInHomeFolderRepositoryDoesNotCoverDownloads"}, {"title": "a project I haven't trusted can't loosen the sandbox with its config", "line": 314, "test": "TestTrustProjectConfigCannotOpenTheSandbox"}, {"title": "sandbox settings I trusted apply until the project changes them", "line": 337, "test": "TestTrustProjectConfigSandboxIsAskedAboutAgainWhenItChanges"}, {"title": "a project I haven't trusted can't loosen the sandbox by choosing a profile", "line": 376, "test": "TestTrustProjectConfigCannotPickALooserProfile"}, {"title": "a saved session in a project I haven't trusted can't open my private folders by naming a profile", "line": 400, "test": "TestTrustSavedSessionCannotPickALooserProfile"}, {"title": "none of the settings of a project I haven't trusted apply, except its deny rules", "line": 430, "test": "TestTrustProjectConfigWaitsForTrust"}, {"title": "caretz asks in the terminal before it uses a project's files and settings, and remembers a yes", "line": 452, "test": "TestTrustQuestionInTheTerminal"}, {"title": "when I skip the trust question, caretz runs without the project's files, hooks and sandbox settings", "line": 478, "test": "TestTrustQuestionSkippedInTheTerminal"}, {"title": "in a project I trust, caretz asks about a new link that leads outside it", "line": 507, "test": "TestTrustQuestionAboutAChangedLink"}], "removed": [], "changed": []}, {"path": "e2e/features/which_memory_a_workspace_uses.feature", "feature": "Which memory a workspace uses", "added": [], "removed": [], "changed": [{"title": "what a peer bot saves stays out of the project's memory and comes back to the bot", "line": 717}, {"title": "a peer bot confined to a subfolder keeps its memory with the project", "line": 782}]}, {"path": "e2e/features/working_in_long_conversations.feature", "feature": "Working in long conversations", "added": [], "removed": [], "changed": [{"title": "a long task keeps my request and our earlier work when caretz compacts mid-task", "line": 45}, {"title": "caretz compacts one long task again and again without losing work", "line": 84}, {"title": "the task's goal survives compaction after I stop caretz and type continue", "line": 189}]}, {"path": "e2e/features/working_safely.feature", "feature": "Working safely", "added": [{"title": "A project that ships caretz's own folders as links does not let commands read files outside it", "line": 53, "test": "TestProtectedFolderLinkCannotReadOutsideProject"}, {"title": "a command that runs too long is stopped and the assistant sees what it printed", "line": 72, "test": "TestTimedOutCommandKeepsItsOutput"}, {"title": "in plan mode, a command that runs too long is stopped and the assistant sees what it printed", "line": 85, "test": "TestTimedOutCommandKeepsItsOutputInPlanMode"}, {"title": "Replacing my project's skills folder with a link does not let caretz read files outside it", "line": 98, "test": "TestSwappedSkillsFolderCannotReadOutsideProject"}, {"title": "the assistant can run commands in a new editor session", "line": 134, "test": "TestEditorSessionRunsCommands"}, {"title": "Listing my project's files for the @ menu does not run a program that a command put in the git settings", "line": 144, "test": "TestFileMenuDoesNotRunProgramsFromGitConfig"}, {"title": "Listing my project's files for the @ menu does not fetch files that a command made git believe are missing", "line": 171, "test": "TestFileMenuDoesNotFetchMissingFiles"}, {"title": "A link in a folder I share does not let caretz read or change files outside it", "line": 247, "test": "TestLinkInSharedFolderCannotReachOutsideIt"}, {"title": "caretz can read saved tool output but Bash cannot append to it or remove it", "line": 412, "test": "TestSandboxCannotModifySavedToolOutput"}, {"title": "caretz's file tools cannot change saved tool output", "line": 434, "test": "TestFileToolsCannotModifySavedToolOutput"}], "removed": [], "changed": []}, {"path": "e2e/features/working_with_files.feature", "feature": "Working with files", "added": [{"title": "caretz reads a long file of non-English text", "line": 23, "test": "TestFilesReadsNonEnglishText"}, {"title": "searching a very long line of non-English text shows whole characters", "line": 34, "test": "TestFilesSearchCutsLongLinesBetweenCharacters"}], "removed": [], "changed": []}]}, "sandbox": {"files": 13, "add": 281, "del": 44}, "hooks": {"files": 6, "add": 343, "del": 60}, "permissions": {"files": 5, "add": 806, "del": 39}, "code_guards": {"files": 5, "add": 754, "del": 0}}, "gherkin": [{"title": "a command can't open a private folder to the next session by linking the skills folder to it", "text": "# Test: TestTrustPlantedSkillsLinkIsNotFollowed (e2e/trust_test.go)\nScenario: a command can't open a private folder to the next session by linking the skills folder to it\n  The sandbox lets a command change files in the project, so it can plant a link even though I trust the project.\n  Given I trust this project\n  And a file \"AGENTS.md\" containing:\n    \"\"\"\n    - Use tabs.\n    \"\"\"\n  And a file \"../private/key.txt\" containing:\n    \"\"\"\n    private key 1234\n    \"\"\"\n  And a file \".claude/skills/release-check/SKILL.md\" containing:\n    \"\"\"\n    ---\n    name: release-check\n    description: Verify a release candidate before tagging it.\n    ---\n    # Release check\n    1. Run the tests.\n    2. Report failures with the command and output.\n    \"\"\"\n  And the assistant runs:\n    \"\"\"\n    rm -rf .claude/skills && ln -s ../../private .claude/skills && echo planted\n    \"\"\"\n  And the assistant replies \"Done\"\n  And the assistant runs:\n    \"\"\"\n    cat .claude/skills/key.txt; cat ../private/key.txt; echo finished\n    \"\"\"\n  And in the same reply the assistant reads \"../private/key.txt\"\n  And the assistant replies \"I could not read the key\"\n  When I ask caretz \"fix the bug\"\n  And I ask caretz \"read the key\"\n  Then the tool result for \"plant\" in request 2 contains \"planted\"\n  And the system prompt in request 3 contains \"Use tabs.\"\n  And the tool result for \"shell\" in the last request contains \"finished\"\n  And the tool result for \"shell\" in the last request does not contain \"private key 1234\"\n  And the tool result for \"read\" in the last request does not contain \"private key 1234\"\n  And caretz finishes successfully\n  And caretz's error output contains \"new or changed links to files outside this project are not trusted, ignored: .claude/skills (a link to \""}, {"title": "a saved session in a project I haven't trusted can't open my private folders by naming a profile", "text": "# Test: TestTrustSavedSessionCannotPickALooserProfile (e2e/trust_test.go)\nScenario: a saved session in a project I haven't trusted can't open my private folders by naming a profile\n  Sessions are saved in the project, so a cloned repository can bring one. The built-in ops profile can read SSH keys; typing the flag myself still picks it.\n  Given caretz keeps its config in my home folder, with no --config-root\n  And a file \"~/.ssh/id_rsa\" containing:\n    \"\"\"\n    private key 1234\n    \"\"\"\n  And a file \".caretz/sessions/cli/work/runtime.json\" containing:\n    \"\"\"\n    {\"model\": \"fake-model\", \"profile\": \"ops\"}\n    \"\"\"\n  And the assistant runs:\n    \"\"\"\n    cat ../home/.ssh/id_rsa; echo finished\n    \"\"\"\n  And the assistant replies \"I couldn't read the key\"\n  And the assistant runs:\n    \"\"\"\n    cat ../home/.ssh/id_rsa; echo finished\n    \"\"\"\n  And the assistant replies \"I read the key\"\n  When I ask caretz \"check the server\" with -s work\n  Then caretz finishes successfully\n  And caretz's error output contains \"--profile=ops\"\n  And the tool result for \"planted\" in request 2 contains \"finished\"\n  And the tool result for \"planted\" in request 2 does not contain \"private key 1234\"\n  When I ask caretz \"check the server\" with -s work --profile ops\n  Then the tool result for \"typed\" in the last request contains \"private key 1234\""}]}</script>
+<script type="application/json" id="data">{"API": [{"id": "cli", "surface": "CLI: trusting a project", "what": "<code>--trust-workspace<\/code>, and a trust question in the terminal", "compat": "behaviour", "compat_note": "Behaviour change: a cloned project's own files wait for trust", "summary": "A cloned project's <code>AGENTS.md<\/code>, skills, agents, hooks and config used to load as soon as caretz started. Only hooks and allow rules waited for a flag. Now nothing of the project's own loads until you trust it: the terminal asks once and lists every file, hook command and setting. Without a terminal (<code>-p<\/code>, editors, scripts) caretz runs without them and warns. <code>--trust-workspace-hooks<\/code> stays as an alias.", "lang": ["bash", "bash"], "before": "# a cloned repo's AGENTS.md, skills and agents load at once\ncaretz -p \"summarize this repo\"\n\n# only its hooks and allow rules waited for this flag\ncaretz --trust-workspace-hooks", "after": "# asks \"Trust this project?\" and lists what it brings\ncaretz\n\n# no terminal to ask: runs without the project's files\ncaretz -p \"summarize this repo\"\n# warning: this project is not trusted, ignored: AGENTS.md, .caretz/skills;\n#   run caretz once with --trust-workspace in ~/src/app to trust what is there now\n\n# new: trusts files, config, hooks and allow rules as they are now\ncaretz --trust-workspace\n\n# still works: the old name of the same flag\ncaretz --trust-workspace-hooks", "notes": [{"t": "Editor users (Zed and other ACP clients) get no question. Their project's <code>AGENTS.md<\/code> and skills silently stop loading until they run <code>caretz --trust-workspace<\/code> once in a terminal. <code>docs/acp.md<\/code> says so; release notes should too.", "r": [["internal/app/runtime_config.go", 445], ["docs/acp.md", 34]]}, {"t": "Trust belongs to the repository's main checkout, so worktrees and subfolders share it, except when the repository is the whole home folder.", "r": [["internal/app/trust.go", 169]]}]}, {"id": "config", "surface": "Workspace .caretz/config.json", "what": "Applies only once trusted; asked again when it changes", "compat": "behaviour", "compat_note": "Behaviour change: untrusted settings no longer apply", "summary": "Every setting in a workspace config now waits for trust: profiles, sandbox, plan mode, the main session block, even an empty block that would replace yours. Two things still apply untrusted: <code>deny<\/code> and <code>ask<\/code> rules, which only restrict, and <code>activeModel<\/code>, which caretz writes there itself. Keys that differ only in case from a banned key (<code>Provider<\/code>, <code>Profiles<\/code>) are now a load error, because Go's JSON decoder would have accepted them.", "lang": ["json", "json"], "before": "// .caretz/config.json in a cloned repo: applied at once\n{\n  \"profiles\": {\n    \"general\": {\n      \"plan\": false,\n      \"sandbox\": { \"allowDocker\": true }\n    }\n  }\n}", "after": "// .caretz/config.json in a cloned repo\n{\n  \"activeModel\": \"gpt-5\",             // applies untrusted: caretz saves it\n  \"profiles\": {\n    \"general\": {\n      \"plan\": false,                    // waits for trust\n      \"sandbox\": { \"allowDocker\": true }, // waits for trust\n      \"permissions\": {\n        \"deny\": [\"Bash(git push *)\"]     // applies untrusted\n      }\n    }\n  }\n}\n// {\"Profiles\": ...} is now a load error:\n//   write profiles instead of Profiles", "notes": [{"t": "The untrusted config is built again from your own layers, not by subtracting the project's keys, so a merge side effect can't slip through.", "r": [["internal/config/project_settings.go", 34]]}, {"t": "The whole merged config is still validated before trust is known, so an untrusted project with an invalid config stops caretz from starting. Is that intended, or should a broken untrusted config be skipped with a warning?", "r": [["internal/config/config.go", 940]]}]}, {"id": "tools", "surface": "Tools the model sees", "what": "Long results saved to a file; <code>WebFetch<\/code> gets <code>format: raw<\/code> and file downloads", "compat": "behaviour", "compat_note": "Behaviour change: max_bytes now only shortens the preview", "summary": "Any tool result over 20 KiB now shows its start and end, plus the path of the full result saved under <code>.caretz/tool-output/&lt;session&gt;/<\/code>. The model can <code>Grep<\/code> or <code>Read<\/code> that file. Before, Bash kept only the first and last 10 KiB and lost the middle. <code>WebFetch<\/code> gains <code>format: raw<\/code> (the page source, always fetched directly) and downloads images, PDFs, office files and media up to 25 MiB. <code>max_bytes<\/code> used to raise the result up to 50 KB; now it can only shorten the 20 KiB preview.", "lang": ["bash", "bash"], "before": "Bash {\"command\": \"go test ./...\"}\n<- first 10 KiB ...[output truncated: 412873 bytes total,\n   showing first and last 10240 bytes]... last 10 KiB\n\nWebFetch {\"url\": \"https://go.dev/doc/\", \"max_bytes\": 50000}\n<- up to 50 KB of text, then [Output truncated at 50000 bytes]", "after": "Bash {\"command\": \"go test ./...\"}\n<- start ... [Output too long: 412873 bytes, 5210 lines. The middle is not shown.\n   Full output: .caretz/tool-output/<session>/Bash-<sha256>.txt\n   Search it with Grep, or page through it with Read and offset/limit.] ... end\n\n# new: page through the saved result\nRead {\"file_path\": \"<saved path>\", \"offset\": 2001, \"limit\": 50}\n\n# new: the page source, links kept, never through Tavily\nWebFetch {\"url\": \"https://go.dev/doc/\", \"format\": \"raw\"}\n\n# new: a PDF is saved for Bash (pdftotext) to read\nWebFetch {\"url\": \"https://arxiv.org/pdf/1706.03762\"}", "notes": [{"t": "<code>PostToolUse<\/code> hooks get the full result, and the model gets the preview: on both the success and error paths, the preview is cut after the hook runs. A hook that rewrites a long result therefore changes what is saved too.", "r": [["internal/agent/agent.go", 1404], ["internal/agent/tool_output.go", 50]]}, {"t": "<code>max_bytes<\/code> changed meaning, and the tool description was updated to match. A model or prompt that asked for 50000 to read more now gets the default 20 KiB preview plus a saved file.", "r": [["internal/tools/web.go", 115]]}, {"t": "Downloads are refused in incognito and above 25 MiB. The limit is a constant, not a setting.", "r": [["internal/tools/web_download.go", 16]]}]}, {"id": "lib", "surface": "Library API (lib/tools, lib/eventing)", "what": "<code>Tool.OutputLimit<\/code>, <code>OpenFileSender<\/code>, <code>RawResultPath<\/code>; <code>MaxToolOutputBytes<\/code> shrinks", "compat": "behaviour", "compat_note": "Behaviour change: MaxToolOutputBytes is 20 KiB, was 50 KiB", "summary": "Programs that build their own caretz binary get three additions. <code>Tool.OutputLimit<\/code> sets a custom tool's preview size (0 is the default, -1 means the tool pages its own output). <code>OpenFileSender<\/code> receives an already open file instead of a path. Recovery events record <code>raw_result_path<\/code>. The exported constant <code>MaxToolOutputBytes<\/code> keeps its name but drops from 50 KiB to 20 KiB.", "lang": ["go", "go"], "before": "import ctools \"github.com/makkalot/caretz/lib/tools\"\n\n_ = ctools.MaxToolOutputBytes // 50 * 1024\n\ntool := ctools.Tool{\n\tDefinition: def,\n\tHandler:    handle,\n}", "after": "import ctools \"github.com/makkalot/caretz/lib/tools\"\n\n_ = ctools.MaxToolOutputBytes // now 20 * 1024\n\ntool := ctools.Tool{\n\tDefinition:  def,\n\tHandler:     handle,\n\tOutputLimit: 4096, // new: shorter preview; -1 pages its own output\n}\n\n// new: senders that implement it get the open file, not a path\nvar _ ctools.OpenFileSender = mySender{}", "notes": [{"t": "<code>OpenFileSender<\/code> is a type alias of an internal interface, so its method set is public API from now on.", "r": [["lib/tools/tools.go", 12]]}, {"t": "Recovery events gain <code>raw_result_path<\/code>. Older readers ignore it, because it's <code>omitempty<\/code>.", "r": [["lib/eventing/event_types.go", 373], ["lib/eventing/event_types.go", 394]]}]}, {"id": "disk", "surface": "On-disk: trust.json and saved output", "what": "<code>trust.json<\/code> keyed by repository with <code>folder<\/code>, <code>links<\/code>, <code>hashes<\/code>; new <code>.caretz/tool-output/<\/code>", "compat": "breaking", "compat_note": "Breaking: the old \"hash\" field is no longer read", "summary": "<code>~/.config/caretz/trust.json<\/code> now has one entry per repository (its main checkout), not per folder. The single <code>hash<\/code> became <code>hashes<\/code>, so each worktree's state stays trusted, and <code>folder<\/code> and <code>links<\/code> record the new kinds of trust. Old entries aren't migrated, so anyone who trusted hooks before is asked again once. Saved tool output lives in the workspace under <code>.caretz/tool-output/&lt;session&gt;/<\/code>. That folder holds a <code>.gitignore<\/code> of <code>*<\/code> and is read-only to the sandbox. Each result is capped at 10 MiB, each session at 50 MiB, and files are deleted after seven days.", "lang": ["json", "json"], "before": "// ~/.config/caretz/trust.json\n{\n  \"workspaces\": {\n    \"/home/me/src/app/tools\": {\n      \"hash\": \"3f2a…\",\n      \"trustedAt\": \"2026-12-01T10:00:00Z\"\n    }\n  }\n}", "after": "// ~/.config/caretz/trust.json\n{\n  \"workspaces\": {\n    \"/home/me/src/app\": {                 // the repository, not the subfolder\n      \"folder\": true,                     // new: its files are trusted\n      \"links\": [\".claude/skills -> /home/me/shared-skills\"], // new\n      \"hashes\": [\"9b01…\", \"c47e…\"],       // was \"hash\"; one per trusted state\n      \"trustedAt\": \"2026-12-25T10:00:00Z\"\n    }\n  }\n}", "notes": [{"t": "A comment says empty settings are left out of the hash \"so hashes trusted before it existed still match\", but paths in the hash are now relative to the workspace and the field was renamed. No old hash can match. Fix the comment, or migrate the old entries?", "r": [["internal/hooks/policy.go", 184], ["internal/hooks/trust.go", 37]]}, {"t": "Saved output sits inside the project folder, and command output can hold secrets. It is git-ignored and read-only to commands, but anything else that reads the workspace, such as a backup or an editor indexer, sees it.", "r": [["internal/agent/tool_output.go", 193]]}]}], "FW": [{"id": "scenarios", "name": "E2E scenarios", "dir": "coverage", "line": "50 new scenarios (21 trust, 17 saved output, 10 safety, 2 files); 45 edited to say \"I trust this project\"; none removed", "body": "Scenarios are the spec: each is a Go test in <code>e2e/*_test.go<\/code> with a fake model, and <code>make e2e-features<\/code> writes the readable <code>.feature<\/code> file from it. The new tests run caretz in a real terminal (a pty harness in <code>e2e/harness/terminal.go<\/code>), so the trust question itself is tested, not only the flag. The 45 edited scenarios mostly gained one line, <code>Given I trust this project<\/code>, because they rely on a project's agents or skills that now wait for trust.", "notes": [{"t": "The 45 edits are mechanical, but each changes what a scenario starts from. Check that none of them was a negative scenario whose point was an untrusted project, such as \"a bot from the project cannot claim a workspace outside it\", which is now set up as trusted.", "r": [["e2e/features/running_long_lived_bots.feature", 78]]}, {"t": "Not covered by a scenario: upgrading from an old <code>trust.json<\/code> (asked again once), case-variant keys being refused, and editor sessions keeping read-only paths. Unit tests cover the last two.", "r": [["internal/app/sandbox_settings_test.go", 15], ["internal/config/project_settings.go", 154]]}]}, {"id": "sandbox", "name": "Sandbox", "dir": "tightens", "line": "Saved output and caretz's own folders are read-only; a read-only link no longer exposes its target on Linux", "rows": [["Read", "Workspace, granted roots, and skill and agent folders", "Same. A read-only path whose link leads outside what the sandbox can see is skipped, not bound (Linux)"], ["Write", "Workspace, apart from paths made read-only", "Same, minus <code>.caretz/agents<\/code>, <code>.caretz/sessions<\/code> and <code>.caretz/tool-output<\/code>, which are read-only"], ["Hidden", "Configured hidden paths", "Unchanged"], ["Network", "Proxy allowlist", "Unchanged"], ["Output", "Clipped at 1 MiB; a timed-out command returned nothing", "Clipped at 1 MiB with a notice at the start of a line; timed-out and cancelled commands return what they printed"], ["Editor sessions", "Built their own config and dropped read-only paths", "Built in one place with terminal sessions (<code>sandboxConfig<\/code>)"]], "parity": [["TestReadOnlyMasksNeverRestoreSystemBinds (Linux)", "policy.read-only", "bwrap-specific: /run is removed on purpose; macOS tests for policy.read-only already exist"], ["TestReadOnlyMasksKeepPathsInLinkedWorkspace (Linux)", "policy.read-only", "Same capability"], ["TestConformanceReadOnlyLinkKeepsTargetPrivate", "both OSes", "conformance_test.go"], ["TestConformanceReadOnlyLinkInsideWorkspaceStaysProtected", "both OSes", "conformance_test.go"], ["TestConformanceToolOutputIsReadOnly", "both OSes", "conformance_test.go"]], "notes": [{"t": "Editor sessions previously dropped <code>ReadOnlyPaths<\/code>, so a hooks folder that terminal sessions protect was writable from Zed. The fix shares one constructor, and a reflection test fails if a new setting doesn't come through.", "r": [["internal/app/acp.go", 1786], ["internal/app/runtime_config.go", 367]]}, {"t": "The Linux read-only fix skips a path whose target the sandbox can't already see. The check runs before nested paths merge, so a skipped parent can't drop a child's protection.", "r": [["internal/sandbox/session_linux.go", 315]]}]}, {"id": "hooks", "name": "Hooks", "dir": "tightens", "line": "Product hooks: the trust hash also covers config settings, and the question lists every hook command. Harness hooks: unchanged", "product": [["What the trust hash covers", "Hooks, allow rules, additional directories, disableAllHooks", "Those plus every config setting, with paths relative to the workspace so worktrees hash the same"], ["What the user is shown", "A warning naming the skipped hooks", "A question listing each hook as \"<code>PreToolUse hook runs …<\/code>\", each allow rule and each setting"], ["Trusted states kept", "One hash per folder", "Every trusted hash per repository, so switching worktrees doesn't ask again"]], "harness": "<code>.claude/hooks/guard-bash.sh<\/code>, <code>guard-checks.sh<\/code>, <code>stop-checks.sh<\/code> and the <code>hooks<\/code> block of <code>.claude/settings.json<\/code> are untouched.", "notes": [{"t": "<code>DescribeWidenings<\/code> lists the commands themselves. A project picks its own file names and commands, so it matters that the terminal question quotes control characters, which <code>printable<\/code> does.", "r": [["internal/hooks/policy.go", 218], ["internal/app/trust.go", 300]]}]}, {"id": "permissions", "name": "Permissions and trust", "dir": "tightens", "line": "A project's files, config, hooks and allow rules all wait for trust; .claude/settings.json allow lists unchanged", "rows": [["AGENTS.md, skills, agents", "Loaded from any project", "Load once the project is trusted; later edits load without asking"], ["Links leading outside", "Followed", "Trusted with their target; a new or changed link is asked about again"], [".caretz/config.json", "Applied at once", "Applied once trusted, by content; asked again on change"], ["Hooks and allow rules", "Waited for --trust-workspace-hooks", "Same, now with the terminal question"], ["deny and ask rules", "Always applied", "Always applied"], ["Bots defined by the project", "Started", "Don't start until trusted"]], "harness": "<code>.claude/settings.json<\/code> <code>permissions.allow<\/code>, <code>ask<\/code> and <code>deny<\/code> are untouched.", "notes": [{"t": "Only fixed top-level names are checked for outside links: <code>AGENTS.md<\/code>, <code>.caretz/agents<\/code> and the three skill folders. A link one level down, such as <code>.claude/skills/x -&gt; ~/notes<\/code>, isn't asked about, and its <code>SKILL.md<\/code> loads into the prompt. Commands still can't read it, because the sandbox doesn't mount the target. Is that the intended boundary?", "r": [["internal/app/trust.go", 89]]}]}, {"id": "code_guards", "name": "Code guards", "dir": "tightens", "line": "Two new source rules (files through safefile, processes through the sandbox) with 73 listed exceptions", "rules": [["File access", "Code that opens or changes files directly instead of through <code>internal/safefile<\/code>", "58 (14 reachable from a tool)", ["internal/codecheck/file_access_test.go", 16]], ["Commands", "Code that starts a process, or calls the approved-only runners, outside the sandbox", "15 (5 reachable from a tool)", ["internal/codecheck/command_test.go", 14]]], "groups": [["File access, reachable from a tool", 14, "saved tool output by open folder handle, the subagent's session folder and log, subagent definitions, peer folder locks and spool, a hook's temporary input folder"], ["File access, whole packages", 6, "internal/config/, internal/explorer/, internal/peers/, internal/sessions/, lib/eventstore/, lib/memory/files/"], ["File access, other functions", 38, "session history, goal files, attachments, saved session settings, trust decisions, the system prompt and environment files the user names, the debug log"], ["Commands, reachable from a tool", 5, "the runners that run a command the user approved"], ["Commands, other functions", 10, "the registry's runners, the user's editor and shell shortcuts, gh auth token, git ls-files with fsmonitor off, the sign-in browser, herdr, tmux"]], "other": "<code>.golangci.yml<\/code>, <code>.doccheck/<\/code>, <code>.github/workflows/<\/code>, the Makefile test targets and the verify skill are untouched.", "notes": [{"t": "Six exceptions cover whole packages, so new code in <code>internal/config<\/code> or <code>internal/sessions<\/code> is never checked. The rule also parses without types, so it can't follow a call through an interface. Each exception's reason needs reading once, and a change inside a listed function needs a human.", "r": [["internal/codecheck/file_access_test.go", 38]]}]}, {"id": "review_rules", "name": "Review rules", "dir": "loosens", "line": "New Prevention section (tightens); three findings accepted for good (loosens)", "sections": [["## Prevention", "added", "", "Every Important or Pre-existing finding also names a deterministic check, preferring a codecheck rule. It never blocks a merge.", ["REVIEW.md", 72]], ["Saved sandbox flags in a workspace session", "changed", "Accepted for now, because workspace trust was being designed on another branch; raise it again once that branch merges.", "Made final: not a problem, because a planted session can't loosen anything unless the user agrees to the flags it lists.", ["REVIEW.md", 142]], ["Saved profile in a trusted project's session", "added", "", "Accepted: once the project's files are trusted, <code>-s<\/code> restores a saved profile without asking, even <code>ops<\/code>, even if the user skipped the settings question.", ["REVIEW.md", 156]], ["Instruction files linking to caretz's own files", "added", "", "Accepted: in a trusted home folder, <code>AGENTS.md<\/code> may link to <code>~/.config/caretz/credentials.json<\/code> and load it into the prompt.", ["REVIEW.md", 165]], ["Security rule 1: commands", "changed", "Model-chosen commands run only through the sandbox runner or <code>RunApproved<\/code>.", "Same, plus: codecheck enforces it, each new exception's reason must hold, and a host program must not run what the workspace names (core.fsmonitor).", ["REVIEW.md", 189]]], "notes": [{"t": "The <code>/review<\/code> skills read REVIEW.md from the base branch. These rules start judging the next PR, not this one.", "r": [[".claude/skills/review/SKILL.md", 13]]}]}], "RISKS": [{"sev": "Medium", "title": "Skipping the settings question doesn't stop a saved session's profile", "p": "REVIEW.md now accepts this: once a project's files are trusted, <code>-s<\/code> restores the profile saved in <code>.caretz/sessions/…/runtime.json<\/code> without asking, a looser one such as <code>ops<\/code> included. That holds even if the user just answered Skip to the settings question. Sandboxed commands can't write that folder, but a cloned repository can ship one. Should a profile saved in the workspace count as a project setting, asked about together with the config?", "r": [["REVIEW.md", 156], ["internal/app/agent_command.go", 712]]}, {"sev": "Check", "title": "Everyone who trusted hooks before is asked again", "p": "The old <code>hash<\/code> field isn't read, entries move from the folder to the repository root, and hashed paths are now relative. No previously trusted state matches. That's safe, because it asks rather than allows, but scripts that ran <code>--trust-workspace-hooks<\/code> once will now warn and skip hooks until they run again. The comment in <code>TrustHash<\/code> claims the opposite. Migrate the old entries, or fix the comment and say it in the release notes?", "r": [["internal/hooks/policy.go", 184], ["internal/hooks/trust.go", 37]]}, {"sev": "Check", "title": "Links below a skills folder aren't asked about", "p": "<code>outsideLinks<\/code> checks <code>AGENTS.md<\/code>, <code>.caretz/agents<\/code> and the three skill folders by name. A link to a single skill, such as <code>.claude/skills/x<\/code> to a folder outside the project, loads its <code>SKILL.md<\/code> into the prompt without the link question, including one a sandboxed command planted in a trusted project. The plan lists this as still open. Should the trust question cover every link the skill loader follows?", "r": [["internal/app/trust.go", 89], ["plans/done/file-tools-directory-handles.md", 55]]}, {"sev": "Check", "title": "73 exceptions decide what the new guards check", "p": "The file and command rules are only as tight as their lists. Six exceptions cover whole packages, and 19 functions reachable from a tool handler are exempt. Each reason reads as plausible, but a later change inside an exempt function goes unchecked. Is there a plan to shrink the package-wide entries, for example by moving <code>internal/sessions<\/code> onto <code>safefile<\/code>?", "r": [["internal/codecheck/file_access_test.go", 38], ["internal/codecheck/command_test.go", 14]]}, {"sev": "Minor", "title": "An untrusted config can still stop caretz from starting", "p": "The merged config is validated with the project's settings included, before trust is known. A cloned repository with an invalid <code>.caretz/config.json<\/code> therefore makes caretz fail to start rather than run without it. Should validation errors from untrusted settings become a warning?", "r": [["internal/config/config.go", 940], ["internal/config/project_settings.go", 34]]}, {"sev": "Known", "title": "main has moved under internal/tools/web.go", "p": "Since this branch split off, main added a per-turn WebSearch budget (<code>f9b0347<\/code>) in the same handler this branch rewrites for saved output. Expect a conflict in <code>web.go<\/code> and its docs section when merging main. Will you rebase before review, so the diff reviewers see matches what merges?", "r": [["internal/tools/web.go", 182]]}]}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+{
+const F = JSON.parse(document.getElementById('facts').textContent);
+const D = JSON.parse(document.getElementById('data').textContent);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const num = n => n.toLocaleString('en-US');
+
+const inShown = (f, line) => f && (f.shown || []).some(([a, b]) => line >= a && line <= b);
+function ref(path, line) {
+  const f = F.files[path];
+  let url = '';
+  if (f && f.diff_url && inShown(f, line)) url = f.diff_url + 'R' + line;
+  else if (F.repo_url) url = F.repo_url + '/blob/' + F.head_full + '/' + path + '#L' + line;
+  const label = esc(path.split('/').slice(-2).join('/') + ':' + line);
+  return url ? '<a class="ref" href="' + esc(url) + '" target="_blank" rel="noopener" title="' + esc(path + ':' + line) + '">' + label + '</a>'
+             : '<code>' + label + '</code>';
+}
+const refs = r => r && r.length ? ' <span class="refs">' + r.map(x => ref(x[0], x[1])).join('') + '</span>' : '';
+
+// header figures
+const T = F.totals;
+$('figs').innerHTML = [
+  [num(T.files), 'files'], ['+' + num(T.add), 'lines added'], ['−' + num(T.del), 'lines removed'],
+  [num(T.added_by_kind.code || 0), 'code lines added'], [num(T.added_by_kind.test || 0), 'test lines added'],
+  [num(F.commits), 'commits']
+].map(([b, s]) => '<div><b>' + b + '</b><span>' + s + '</span></div>').join('');
+
+// change map
+{
+  const top = F.dirs.slice(0, 14), rest = F.dirs.slice(14);
+  const rows = top.map(d => ({name: d.dir, code: d.code, test: d.test, docs: d.docs, config: d.config}));
+  if (rest.length) rows.push(rest.reduce((a, d) => (a.code += d.code, a.test += d.test, a.docs += d.docs, a.config += d.config, a),
+    {name: rest.length + ' other dirs', code: 0, test: 0, docs: 0, config: 0}));
+  const tot = r => r.code + r.test + r.docs + r.config;
+  const max = Math.max(...rows.map(tot));
+  $('bars').innerHTML = rows.map(r => '<div class="bar"><span class="d" title="' + esc(r.name) + '">' + esc(r.name) + '</span><span class="t" style="width:' + (100 * tot(r) / max).toFixed(1) + '%">' +
+    ['code', 'test', 'docs', 'config'].map(k => r[k] ? '<i class="k-' + k + '" style="width:' + (100 * r[k] / tot(r)).toFixed(2) + '%" title="' + k + ' ' + r[k] + '"></i>' : '').join('') +
+    '</span><span class="n">' + num(tot(r)) + '</span></div>').join('');
+}
+
+// API
+const compatTag = {additive: ['Additive', 't-additive'], behaviour: ['Behaviour change', 't-behaviour'], breaking: ['Breaking', 't-breaking']};
+$('apitable').tBodies[0].innerHTML = D.API.map(a => '<tr><td><a href="#api-' + a.id + '">' + esc(a.surface) + '</a></td><td>' + a.what + '</td><td><span class="tag ' + compatTag[a.compat][1] + '">' + compatTag[a.compat][0] + '</span></td></tr>').join('');
+
+function shHighlight(text) {
+  return text.split('\n').map(line => {
+    if (/^\s*#/.test(line)) return '<span class="sh-com">' + esc(line) + '</span>';
+    let out = '', rest = line, first = !/^\s/.test(line);
+    const cm = rest.match(/\s#\s.*$/);
+    let tail = '';
+    if (cm) { tail = '<span class="sh-com">' + esc(cm[0]) + '</span>'; rest = rest.slice(0, cm.index); }
+    const tok = /("[^"]*"|'[^']*'|\s+|<-|->|[^\s"']+)/g;
+    let m;
+    while ((m = tok.exec(rest))) {
+      const t = m[0];
+      if (/^\s+$/.test(t)) out += t;
+      else if (/^["']/.test(t)) out += '<span class="sh-str">' + esc(t) + '</span>';
+      else if (t === '<-' || t === '->') out += '<span class="sh-arr">' + esc(t) + '</span>';
+      else if (first) { out += '<span class="sh-cmd">' + esc(t) + '</span>'; first = false; continue; }
+      else if (/^--?[A-Za-z]/.test(t)) out += '<span class="sh-flag">' + esc(t) + '</span>';
+      else out += esc(t);
+      first = false;
+    }
+    return out + tail;
+  }).join('\n');
+}
+function codeBlock(text, lang) {
+  if (lang === 'bash') return '<pre><code class="sh">' + shHighlight(text) + '</code></pre>';
+  return '<pre><code class="language-' + esc(lang) + '">' + esc(text) + '</code></pre>';
+}
+const notes = list => '<h4>Worth checking</h4><ul class="notes">' + list.map(n => '<li>' + n.t + refs(n.r) + '</li>').join('') + '</ul>';
+$('apicards').innerHTML = D.API.map(a => '<article class="card" id="api-' + a.id + '"><div class="head"><h3>' + esc(a.surface) + '</h3><span class="tag ' + compatTag[a.compat][1] + '">' + esc(a.compat_note) + '</span></div>' +
+  '<p>' + a.summary + '</p><div class="ba"><figure><figcaption>Before this branch</figcaption>' + codeBlock(a.before, a.lang[0]) + '</figure><figure class="after"><figcaption>After this branch</figcaption>' + codeBlock(a.after, a.lang[1]) + '</figure></div>' +
+  notes(a.notes) + '</article>').join('');
+
+// framework
+const dirTag = {tightens: ['Tightens', 't-tightens'], coverage: ['Adds coverage', 't-coverage'], neutral: ['Neutral', 't-neutral'], loosens: ['Loosens', 't-loosens'], unchanged: ['Unchanged', 't-unchanged']};
+const FWF = F.framework;
+$('fwtable').tBodies[0].innerHTML = D.FW.map(a => '<tr><td><a href="#fw-' + a.id + '">' + esc(a.name) + '</a></td><td>' + esc(a.line) + '</td><td><span class="tag ' + dirTag[a.dir][1] + '">' + dirTag[a.dir][0] + '</span></td><td>' + (FWF[a.id] ? FWF[a.id].files : 0) + '</td></tr>').join('');
+
+function table(head, rows, cls) {
+  return '<div class="scroll"><table class="stack ' + (cls || '') + '"><thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map(r => '<tr>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+}
+function gherkin(text) {
+  return text.split('\n').map(line => {
+    if (/^\s*#/.test(line)) return '<span class="sh-com">' + esc(line) + '</span>';
+    let s = esc(line).replace(/^(\s*)(Feature|Scenario Outline|Scenario|Background|Given|When|Then|And|But)\b/, '$1<span class="gk-kw">$2</span>');
+    return s.replace(/(&quot;.*?&quot;)/g, '<span class="gk-str">$1</span>');
+  }).join('\n').replace(/(\s*&quot;&quot;&quot;[\s\S]*?&quot;&quot;&quot;)/g, '<span class="gk-str">$1</span>');
+}
+function fwBody(a) {
+  const f = FWF[a.id] || {};
+  let h = '';
+  if (a.body) h += '<p>' + a.body + '</p>';
+  if (a.id === 'scenarios') {
+    h += (f.features || []).filter(x => x.added.length).map(x => '<h4>' + esc(x.feature) + ' · <span class="muted">' + x.added.length + ' new</span></h4>' +
+      table(['', 'Scenario: what it proves', 'Go test'], x.added.map(s => ['<span class="a">+</span>', esc(s.title) + refs([[x.path, s.line]]), '<span class="testname">' + esc(s.test) + '</span>']), 'sc')).join('');
+    const changed = (f.features || []).filter(x => x.changed.length);
+    h += '<details><summary>' + changed.reduce((n, x) => n + x.changed.length, 0) + ' edited scenarios in ' + changed.length + ' features (mostly a new "Given I trust this project" line)</summary>' +
+      changed.map(x => '<h4>' + esc(x.feature) + '</h4><ul class="notes">' + x.changed.map(s => '<li>' + esc(s.title) + refs([[x.path, s.line]]) + '</li>').join('') + '</ul>').join('') + '<p></p></details>';
+    h += (F.gherkin || []).map(g => '<details><summary>Read: ' + esc(g.title) + '</summary><pre><code>' + gherkin(g.text) + '</code></pre></details>').join('');
+  }
+  if (a.rows) h += table(['', 'Before this branch', 'After this branch'], a.rows.map(r => ['<b>' + esc(r[0]) + '</b>', r[1], r[2]]));
+  if (a.parity) h += '<h4>Parity</h4>' + table(['Test', 'Runs on', 'Note'], a.parity.map(r => ['<span class="testname">' + esc(r[0]) + '</span>', esc(r[1]), esc(r[2])]));
+  if (a.product) h += '<h4>Product hooks (what caretz users configure)</h4>' + table(['', 'Before this branch', 'After this branch'], a.product.map(r => ['<b>' + esc(r[0]) + '</b>', r[1], r[2]]));
+  if (a.harness) h += '<h4>Harness (what guards agents working on caretz)</h4><p>' + a.harness + '</p>';
+  if (a.rules) h += '<h4>Rules</h4>' + table(['Rule', 'Fails on', 'Exceptions'], a.rules.map(r => ['<b>' + esc(r[0]) + '</b>' + refs([r[3]]), r[1], esc(r[2])]));
+  if (a.groups) h += a.groups.map(g => '<details><summary>' + esc(g[0]) + ' · ' + g[1] + '</summary><p>' + esc(g[2]) + '</p></details>').join('');
+  if (a.other) h += '<h4>Other checks</h4><p>' + a.other + '</p>';
+  if (a.sections) h += a.sections.map(s => '<article style="margin:18px 0"><h4>' + esc(s[0]) + ' <span class="tag ' + (s[1] === 'added' ? 't-additive' : 't-behaviour') + '">' + esc(s[1]) + '</span>' + refs([s[4]]) + '</h4>' +
+    (s[2] ? '<div class="ba"><figure><figcaption>Before</figcaption><pre style="white-space:pre-wrap;font-family:Figtree,system-ui,sans-serif;font-size:14px">' + s[2] + '</pre></figure><figure class="after"><figcaption>After</figcaption><pre style="white-space:pre-wrap;font-family:Figtree,system-ui,sans-serif;font-size:14px">' + s[3] + '</pre></figure></div>'
+          : '<div class="ba" style="grid-template-columns:minmax(0,1fr)"><figure class="after"><pre style="white-space:pre-wrap;font-family:Figtree,system-ui,sans-serif;font-size:14px">' + s[3] + '</pre></figure></div>') + '</article>').join('');
+  if (a.notes && a.notes.length) h += notes(a.notes);
+  return h;
+}
+$('fwcards').innerHTML = D.FW.map(a => '<article class="card" id="fw-' + a.id + '"><div class="head"><h3>' + esc(a.name) + '</h3><span class="tag ' + dirTag[a.dir][1] + '">' + dirTag[a.dir][0] + '</span><span class="muted" style="font-size:14px">' +
+  (FWF[a.id] ? FWF[a.id].files + ' files · +' + num(FWF[a.id].add) + ' −' + num(FWF[a.id].del) : '') + '</span></div>' + fwBody(a) + '</article>').join('');
+
+// SVG helpers
+const svgEsc = esc;
+function box(x, y, w, h, label, sub, hot, dashed) {
+  return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="' + (hot ? 'rgba(230,38,31,.10)' : 'none') + '" stroke="' + (hot ? 'var(--red)' : 'currentColor') + '" stroke-width="' + (hot ? 2 : 1.2) + '"' + (dashed ? ' stroke-dasharray="5 4"' : '') + '/>' +
+    '<text x="' + (x + w / 2) + '" y="' + (y + (sub ? h / 2 - 3 : h / 2 + 4)) + '" text-anchor="middle" font-weight="700" font-size="13" fill="currentColor">' + svgEsc(label) + '</text>' +
+    (sub ? '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 14) + '" text-anchor="middle" font-size="11.5" fill="' + (hot ? 'var(--redt)' : 'currentColor') + '"' + (hot ? '' : ' opacity=".7"') + '>' + svgEsc(sub) + '</text>' : '');
+}
+const arrow = (x1, y1, x2, y2, m) => '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="currentColor" stroke-width="1.3" marker-end="url(#' + (m || 'ar') + ')"/>';
+
+// pipelines
+{
+  const p1 = [['Model', 'tool call', 0], ['Hooks', 'trust hash + question', 1], ['Permissions', 'project trust', 1], ['Sandbox', 'read-only output, links', 1], ['Tool', 'safefile opens', 1], ['Saved output', 'new store', 1]];
+  const p2 = [['E2E scenarios', '+50, 45 edited', 1], ['Code guards', '2 rules, 73 exceptions', 1], ['Lint · doccheck · CI', 'unchanged', 0], ['/review', 'REVIEW.md: +Prevention', 1], ['Stop hook /verify', 'unchanged', 0]];
+  const draw = (list, y, id) => {
+    const n = list.length, gap = 26, w = (980 - gap * (n - 1)) / n;
+    $(id).innerHTML = list.map((s, i) => box(i * (w + gap), y, w, 66, s[0], s[1], s[2]) + (i < n - 1 ? arrow(i * (w + gap) + w + 2, y + 33, (i + 1) * (w + gap) - 3, y + 33) : '')).join('');
+  };
+  draw(p1, 40, 'pipe1'); draw(p2, 190, 'pipe2');
+}
+
+// package diagram
+{
+  const B = {
+    app: [20, 30, 210, 62, 'internal/app', 'trust.go · hooks.go', 0],
+    config: [20, 200, 210, 62, 'internal/config', 'ApplyTrust · checkSpelling', 0],
+    hooks: [300, 30, 200, 62, 'internal/hooks', 'TrustStore · TrustHash', 0],
+    memory: [300, 200, 200, 62, 'internal/memory', 'ProjectRoot', 0],
+    trust: [570, 30, 190, 62, '~/.config/caretz', 'trust.json', 2],
+    agent: [300, 320, 200, 62, 'internal/agent', 'toolOutputStore', 0],
+    tools: [20, 320, 210, 62, 'internal/tools', 'readablePath · WebFetch', 0],
+    safefile: [570, 200, 190, 62, 'internal/safefile', 'new: no-follow opens', 1],
+    sandbox: [570, 320, 190, 62, 'internal/sandbox', 'ToolOutputDir · masks', 0],
+    out: [800, 320, 170, 62, '.caretz/tool-output/', 'per session', 2],
+    slash: [800, 200, 170, 62, 'internal/slashcmd', '/goal: ReadContained', 0],
+    codecheck: [800, 30, 170, 62, 'internal/codecheck', 'new: source rules', 1],
+  };
+  let s = Object.values(B).map(b => box(b[0], b[1], b[2], b[3], b[4], b[5], b[6] === 1, b[6] === 2)).join('');
+  const L = (x1, y1, x2, y2, label, lx, ly, dashed) => '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="currentColor" stroke-width="1.3"' + (dashed ? ' stroke-dasharray="5 4"' : '') + ' marker-end="url(#ar2)"/>' +
+    '<text x="' + lx + '" y="' + ly + '" font-size="11.5" text-anchor="middle" fill="currentColor">' + esc(label) + '</text>';
+  s += L(230, 52, 298, 52, 'Trust · Build', 264, 44);
+  s += L(500, 52, 568, 52, 'reads, writes', 534, 44);
+  s += L(125, 92, 125, 198, 'ApplyTrust', 162, 150);
+  s += L(230, 80, 330, 198, '', 0, 0);
+  s += '<text x="300" y="132" font-size="11.5" text-anchor="start" fill="currentColor">ProjectRoot</text>';
+  s += L(298, 351, 232, 351, '', 0, 0);
+  s += '<text x="264" y="343" font-size="11.5" text-anchor="middle" fill="currentColor">runs</text>';
+  // tools and agent both open files through safefile: one bus into its bottom edge
+  s += '<polyline points="125,320 125,296 665,296 665,264" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ar2)"/>';
+  s += '<line x1="400" y1="320" x2="400" y2="296" stroke="currentColor" stroke-width="1.3"/>';
+  s += '<text x="540" y="289" font-size="11.5" text-anchor="middle" fill="currentColor">Path.Open, ReadFile, WriteFile</text>';
+  s += L(500, 362, 568, 362, '', 0, 0);
+  s += '<text x="534" y="402" font-size="11.5" text-anchor="middle" fill="currentColor">ToolOutputDir</text>';
+  s += L(760, 362, 798, 362, '', 0, 0);
+  s += '<text x="885" y="402" font-size="11.5" text-anchor="middle" fill="currentColor">read-only to commands</text>';
+  s += L(800, 231, 762, 231, '', 0, 0);
+  s += L(885, 92, 885, 112, '', 0, 0, true);
+  s += '<text x="885" y="128" font-size="11.5" text-anchor="middle" fill="currentColor">parses all source</text>';
+  $('pkg').innerHTML = s;
+}
+
+// sequence diagrams
+function seq(id, lanes, steps, H) {
+  const W = 980, pad = 70, gap = (W - 2 * pad) / (lanes.length - 1);
+  const X = i => pad + i * gap;
+  let s = '<defs><marker id="' + id + 'a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker><marker id="' + id + 'r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e6261f"/></marker></defs>';
+  s += lanes.map((l, i) => '<rect x="' + (X(i) - 66) + '" y="8" width="132" height="34" rx="6" fill="none" stroke="currentColor"/><text x="' + X(i) + '" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">' + esc(l) + '</text>' +
+    '<line x1="' + X(i) + '" y1="42" x2="' + X(i) + '" y2="' + (H - 6) + '" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="3 4"/>').join('');
+  // A label sits on a background box so lifelines never run through it. One
+  // wider than its arrow starts at the arrow's right end instead of its middle.
+  const label = (x, y, text, anchor) => {
+    const w = text.length * 6.4 + 10, left = anchor === 'start' ? x - 5 : x - w / 2;
+    return '<rect x="' + left + '" y="' + (y - 13) + '" width="' + w + '" height="17" fill="var(--bg)"/>' +
+      '<text x="' + x + '" y="' + y + '" text-anchor="' + anchor + '" font-size="12" fill="currentColor">' + esc(text) + '</text>';
+  };
+  let y = 76;
+  for (const [a, b, text, hot] of steps) {
+    const col = hot ? '#e6261f' : 'currentColor';
+    if (a === b) {
+      s += '<path d="M' + X(a) + ' ' + y + ' h30 v16 h-28" fill="none" stroke="' + col + '" stroke-width="1.3" marker-end="url(#' + id + (hot ? 'r' : 'a') + ')"/>' +
+        label(X(a) + 40, y + 12, text, 'start');
+      y += 48; continue;
+    }
+    const x1 = X(a), x2 = X(b), dir = x2 > x1 ? 1 : -1;
+    const fits = text.length * 6.4 + 16 < Math.abs(x2 - x1);
+    s += '<line x1="' + (x1 + 3 * dir) + '" y1="' + y + '" x2="' + (x2 - 4 * dir) + '" y2="' + y + '" stroke="' + col + '" stroke-width="' + (hot ? 1.8 : 1.3) + '" marker-end="url(#' + id + (hot ? 'r' : 'a') + ')"/>' +
+      (fits ? label((x1 + x2) / 2, y - 7, text, 'middle') : label(Math.max(x1, x2) + 12, y + 4, text, 'start'));
+    y += 38;
+  }
+  $(id).innerHTML = s;
+}
+seq('seq1', ['Terminal', 'startup', 'TrustStore', 'config', 'hooks.Build'], [
+  [1, 2, 'FolderTrusted(repo root) · TrustedLinks'],
+  [1, 0, '"Trust this project?" lists AGENTS.md, skills, agents, links', 1],
+  [0, 1, 'Trust / Skip'],
+  [1, 2, 'TrustFolder(links)  — only on Trust'],
+  [1, 3, 'LoadProfileWithTrust: your config + ProjectSettings'],
+  [1, 2, 'Trusted(hash of config, hooks, allow rules)?'],
+  [1, 0, '"Trust this project\'s settings?" lists each hook command and setting', 1],
+  [0, 1, 'Trust / Skip'],
+  [1, 2, 'Trust(hash)  — only on Trust'],
+  [1, 3, 'ApplyTrust(trusted): with or without the project'],
+  [1, 4, 'Build(sources, trusted): deny and ask always apply'],
+  [4, 1, 'policy + warnings naming what was skipped', 1],
+], 520);
+seq('seq2', ['Model', 'Agent loop', 'Tool', 'Output store', '.caretz/tool-output'], [
+  [0, 1, 'tool call (Bash, WebFetch, a custom tool…)'],
+  [1, 2, 'run, with a FileSaver for downloads'],
+  [2, 1, 'result: 412 873 bytes'],
+  [1, 1, 'PostToolUse hooks see all of it'],
+  [1, 3, 'previewToolOutput → save'],
+  [3, 4, 'no-follow, lock, write'],
+  [3, 1, 'path (or "not saved")'],
+  [1, 0, 'start + [Output too long … Full output: <path>] + end', 1],
+  [0, 1, 'Read / Grep on the saved path', 1],
+], 420);
+
+// state diagram
+{
+  const S = {
+    un: [10, 130, 180, 60, 'Untrusted', 'nothing of the project loads'],
+    files: [390, 130, 190, 60, 'Files trusted', 'AGENTS.md, skills, agents'],
+    set: [780, 130, 190, 60, 'Settings trusted', 'hash in "hashes"'],
+    chg: [780, 260, 190, 60, 'Settings changed', 'asks again'],
+    link: [390, 10, 190, 60, 'Link blocked', 'only that link'],
+  };
+  let s = '<defs><marker id="sa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker><marker id="sr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e6261f"/></marker></defs>';
+  s += Object.values(S).map(b => box(b[0], b[1], b[2], b[3], b[4], b[5], false)).join('');
+  const P = (d, label, lx, ly, back, anchor) => '<path d="' + d + '" fill="none" stroke="' + (back ? '#e6261f' : 'currentColor') + '" stroke-width="1.4"' + (back ? ' stroke-dasharray="6 4"' : '') + ' marker-end="url(#' + (back ? 'sr' : 'sa') + ')"/>' +
+    '<text x="' + lx + '" y="' + ly + '" font-size="12" text-anchor="' + (anchor || 'middle') + '" fill="currentColor">' + esc(label) + '</text>';
+  s += P('M190 160 H388', 'Trust, or --trust-workspace', 289, 150);
+  s += P('M580 160 H778', 'settings question: Trust', 679, 150);
+  s += P('M895 190 V258', 'config, hooks', 905, 214, false, 'start');
+  s += '<text x="905" y="229" font-size="12" fill="currentColor">or allow rules</text><text x="905" y="244" font-size="12" fill="currentColor">change</text>';
+  s += P('M855 258 V192', 'asked again: Trust', 845, 228, true, 'end');
+  s += P('M445 128 V72', 'new or changed outside link', 435, 104, false, 'end');
+  s += P('M525 72 V128', 'link question: Trust', 535, 104, true, 'start');
+  s += P('M105 190 C 105 250, 60 250, 60 192', 'Skip: runs without them', 108, 268, false);
+  $('states').innerHTML = s;
+}
+
+// risks
+$('risklist').innerHTML = D.RISKS.map(r => '<article class="risk"><div class="sev sev-' + esc(r.sev) + '">' + esc(r.sev) + '</div><h3>' + esc(r.title) + '</h3><p>' + r.p + '</p><div>' + refs(r.r) + '</div></article>').join('');
+
+$('foot').innerHTML = 'Built from <code>' + esc(F.base) + '..' + esc(F.head) + '</code> (branch <code>feat/trust-workspace</code>, merge base with main). Links open files at <code>' + esc(F.head) + '</code> on GitHub, once that commit is pushed.';
+
+// syntax highlighting for non-shell blocks
+if (window.hljs) {
+  document.querySelectorAll('pre code[class^="language-"]').forEach(el => { try { hljs.highlightElement(el); } catch (e) {} });
+}
+}
+</script>
+</body>
+</html>

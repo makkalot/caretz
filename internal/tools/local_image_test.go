@@ -278,6 +278,35 @@ func TestHandleToolCall_LocalImageMalformedResponse(t *testing.T) {
 	}
 }
 
+func TestHandleToolCall_LocalImageReturnsLargeResponse(t *testing.T) {
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "sample.png"), []byte("image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Repeat("description ", 10000) + "end of response"
+	registry := &Registry{
+		WorkspaceDir: workspace,
+		ToolConfig: localImageToolConfig(LocalImageConfig{
+			Endpoint: "http://localhost:8001/v1/chat/completions",
+			Model:    "vision-model",
+		}),
+		HTTPClient: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			encoded, err := json.Marshal(content)
+			if err != nil {
+				return nil, err
+			}
+			return jsonResponse(200, `{"choices":[{"message":{"content":`+string(encoded)+`}}]}`), nil
+		}),
+	}
+	result, err := registry.HandleToolCall(makeToolCall("LocalImage", "img", map[string]any{"file_path": "sample.png"}))
+	if err != nil || result.Content != content {
+		t.Fatalf("LocalImage returned %d bytes, want %d, error %v", len(result.Content), len(content), err)
+	}
+}
+
 func TestHandleToolCall_LocalImageHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

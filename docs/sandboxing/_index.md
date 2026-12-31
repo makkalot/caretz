@@ -30,7 +30,7 @@ network policy.
 | Capability | Default |
 | --- | --- |
 | Sandbox | Enabled |
-| Workspace | Readable and writable |
+| Workspace | Readable and writable, with read-only exceptions for `.caretz/agents`, `.caretz/sessions`, and `.caretz/tool-output` |
 | Additional filesystem roots | None, except discovered skill and agent resource directories are added read-only |
 | Restricted network | No direct network access |
 | HTTP/HTTPS allowlist | Empty |

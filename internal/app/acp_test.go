@@ -996,6 +996,7 @@ func TestACPWorkspaceSkillsAreAdvertisedInSessionPrompt(t *testing.T) {
 
 	provider := &acpMockProvider{}
 	rt := newTestACPRuntime(t, serverRoot, provider)
+	trustTestWorkspace(t, rt.HomeConfigPath, workspace)
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"sessionId":"s-skills","cwd":` + quoteJSON(workspace) + `}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"s-skills","prompt":[{"type":"text","text":"use the workspace-review skill"}]}}`,
@@ -1037,6 +1038,14 @@ func TestACPWorkspaceSubagentsAreAvailableToCommands(t *testing.T) {
 	}
 
 	rt := newTestACPRuntime(t, serverRoot, &acpMockProvider{})
+	untrusted, err := (&acpServer{rt: rt}).openSession("s-untrusted", workspace)
+	if err != nil {
+		t.Fatalf("openSession() error = %v", err)
+	}
+	if untrusted.slashCommands.Handles("@reviewer check the diff") {
+		t.Fatal("ACP session loaded a subagent from an untrusted workspace")
+	}
+	trustTestWorkspace(t, rt.HomeConfigPath, workspace)
 	session, err := (&acpServer{rt: rt}).openSession("s-subagents", workspace)
 	if err != nil {
 		t.Fatalf("openSession() error = %v", err)
@@ -1223,13 +1232,14 @@ func newTestACPRuntime(t *testing.T, cwd string, provider llm.Provider) *Runtime
 		t.Fatalf("RegisterTool() error = %v", err)
 	}
 	return &Runtime{
-		Ctx:          context.Background(),
-		CWD:          cwd,
-		ConfigRoot:   filepath.Join(cwd, ".caretz"),
-		SessionsDir:  filepath.Join(cwd, ".caretz", "sessions"),
-		Logger:       log.New(),
-		Provider:     provider,
-		ToolRegistry: registry,
+		Ctx:            context.Background(),
+		CWD:            cwd,
+		HomeConfigPath: filepath.Join(t.TempDir(), "config.json"),
+		ConfigRoot:     filepath.Join(cwd, ".caretz"),
+		SessionsDir:    filepath.Join(cwd, ".caretz", "sessions"),
+		Logger:         log.New(),
+		Provider:       provider,
+		ToolRegistry:   registry,
 		Settings: runtimeSettings{
 			Model:            "mock",
 			BaseURL:          "http://127.0.0.1:8080/v1",

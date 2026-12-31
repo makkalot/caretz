@@ -11,7 +11,6 @@ import (
 	"io"
 	"mime"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,7 +25,7 @@ import (
 	"github.com/makkalot/caretz/internal/config"
 	"github.com/makkalot/caretz/internal/output"
 	"github.com/makkalot/caretz/internal/peers"
-	"github.com/makkalot/caretz/internal/sandbox"
+	"github.com/makkalot/caretz/internal/safefile"
 	"github.com/makkalot/caretz/internal/schedules"
 	"github.com/makkalot/caretz/internal/sessions"
 	"github.com/makkalot/caretz/internal/sessiontools"
@@ -1334,12 +1333,21 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 		s.writeACPDebugLog(id, "openSession start: cwd=%s", cwd)
 	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(cwd)
-	ensureAgentsDirs(agentsDirs, s.rt.Logger)
+	ensureAgentsDirs(protectedAgentDirs(s.resourceRoot(cwd), agentsDirs), s.rt.Logger)
 	if adapter == peerAdapter {
 		s.moveLegacyPeerAttachments(id)
 	}
-	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
-	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, adapter, id))
+	// The Linux sandbox can't start with a readable folder that doesn't exist,
+	// and a running shell wouldn't see one created for a later attachment.
+	attachmentsDir := acpAttachmentsDir(s.rt.SessionsDir, adapter, id)
+	attachments, err := safefile.At(s.rt.SessionsDir, filepath.Join(adapter, id, "attachments"))
+	if err == nil {
+		err = attachments.MkdirAll()
+	}
+	if err != nil {
+		s.rt.Logger.Warn("could not create the attachments directory: %v", err)
+	}
+	readableRoots := append(runtimeReadableResourceRoots(cwd, skillDirs, agentsDirs), attachmentsDir)
 	fileSender := &acpFileSender{server: s, sessionID: id}
 	registry := s.acpToolRegistryForMode(cwd, s.currentACPMode(), readableRoots...).WithFileSender(fileSender)
 	systemPrompt, err := s.systemPromptForWorkspace(cwd, skillDirs, registry)
@@ -1420,6 +1428,10 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	if needsCloudConsent(fileConfig, policy, runtimeSettings.ActiveModelRef, runtimeSettings.BaseURL) {
 		notices = append([]string{cloudWorkspaceWarning(cwd, runtimeSettings.ActiveModelRef, runtimeSettings.BaseURL)}, notices...)
+	}
+	root := s.resourceRoot(cwd)
+	if warning := s.workspaceTrust(root, root).warning(root); warning != "" {
+		notices = append(notices, warning)
 	}
 
 	provider := s.rt.Provider
@@ -1702,9 +1714,20 @@ func (s *acpServer) resourceRoot(cwd string) string {
 
 func (s *acpServer) resourceDirsForWorkspace(cwd string) ([]string, []string) {
 	cwd = s.resourceRoot(cwd)
-	skillDirs := skillDirsForRuntime(s.rt.HomeSkillsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied)
-	agentDirs := agentDirsForRuntime(s.rt.HomeAgentsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied)
+	trust := s.workspaceTrust(cwd, cwd)
+	skillDirs := skillDirsForRuntime(s.rt.HomeSkillsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trust)
+	agentDirs := agentDirsForRuntime(s.rt.HomeAgentsDir, cwd, s.rt.ConfigRoot, s.rt.ConfigRootSupplied, trust)
 	return skillDirs, agentDirs
+}
+
+// workspaceTrust is readWorkspaceTrust for a session. Editors open sessions in
+// any folder, so each is checked; one that can't be checked isn't trusted.
+func (s *acpServer) workspaceTrust(root, dir string) workspaceTrust {
+	trust, err := readWorkspaceTrust(trustStore(s.rt.HomeConfigPath), root, dir)
+	if err != nil {
+		s.rt.Logger.Warn("could not check whether %s is trusted: %v", root, err)
+	}
+	return trust
 }
 
 func (s *acpServer) systemPromptForWorkspace(cwd string, skillDirs []string, registry *tools.Registry) (string, error) {
@@ -1733,9 +1756,12 @@ func (s *acpServer) promptForWorkspace(base, cwd string, skillDirs []string, reg
 			s.rt.Logger.Debug("  Skill: %s - %s (%s)", skill.Name, skill.Description, skill.Location)
 		}
 	}
-	agentInstructions, err := skills.LoadAgentInstructions(cwd)
-	if err != nil {
-		s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
+	agentInstructions := ""
+	// A bot can have its own folder in the project, with its own AGENTS.md.
+	if s.workspaceTrust(s.resourceRoot(cwd), cwd).allows(projectInstructions) {
+		if agentInstructions, err = skills.LoadAgentInstructions(cwd); err != nil {
+			s.rt.Logger.Warn("AGENTS.md could not be loaded for ACP workspace %s: %v", cwd, err)
+		}
 	}
 	memoryPrompt := s.rt.memoryPrompt(botMemoryScope(cwd, ""))
 	return skills.BuildSystemPromptWithOptions(skills.SystemPromptOptions{
@@ -1757,29 +1783,10 @@ func (s *acpServer) currentACPMode() string {
 
 func (s *acpServer) acpToolRegistryForMode(cwd, mode string, readableRoots ...string) *tools.Registry {
 	registry := s.rt.ToolRegistry.WithWorkspaceDir(cwd).WithReadableRoots(readableRoots...).WithPlanMode(mode == acpModePlan)
-	settings := s.rt.SandboxSettings
+	sandboxConfig := s.rt.SandboxSettings.sandboxConfig(s.rt.SessionsDir)
 	// Subagents share this sandbox, so it stays writable when only the
 	// session is read-only; the registry makes each of its commands so.
-	readOnly := mode == acpModePlan && !registry.PlanModeLocked()
-	sandboxConfig := sandbox.Config{
-		UnrestrictedNetwork: settings.UnrestrictedNetwork,
-		AllowLoopback:       settings.AllowLoopback,
-		NetworkAllowlist:    settings.NetworkAllowlist,
-		ReadOnly:            readOnly,
-		ReadableRoots:       settings.ReadableRoots,
-		WritableRoots:       settings.WritableRoots,
-		AllowDocker:         settings.AllowDocker,
-		AllowSystemBus:      settings.AllowSystemBus,
-		AllowGPU:            settings.AllowGPU,
-		HiddenPaths:         settings.HiddenPaths,
-		SessionPaths:        []string{s.rt.SessionsDir},
-		Environment:         settings.Environment,
-	}
-	if rgPath, err := exec.LookPath("rg"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(rgPath); err == nil {
-			sandboxConfig.ExtraBinaries = append(sandboxConfig.ExtraBinaries, resolved)
-		}
-	}
+	sandboxConfig.ReadOnly = mode == acpModePlan && !registry.PlanModeLocked()
 	return registry.WithSandboxConfig(sandboxConfig)
 }
 
@@ -1793,7 +1800,7 @@ func (s *acpServer) switchACPMode(session *acpSession, mode string) error {
 		return fmt.Errorf("the profile's main block sets this session's mode; it can't be switched to %s", mode)
 	}
 	skillDirs, agentsDirs := s.resourceDirsForWorkspace(session.cwd)
-	readableRoots := runtimeReadableResourceRoots(skillDirs, agentsDirs)
+	readableRoots := runtimeReadableResourceRoots(session.cwd, skillDirs, agentsDirs)
 	readableRoots = append(readableRoots, acpAttachmentsDir(s.rt.SessionsDir, s.sessionAdapter(), session.id))
 	registry := s.acpToolRegistryForMode(session.cwd, mode, readableRoots...)
 	if session.fileSender != nil {
@@ -2646,7 +2653,22 @@ func (s *acpServer) moveLegacyPeerAttachments(name string) {
 	_ = os.Remove(filepath.Dir(legacy))
 }
 
+var _ tools.OpenFileSender = (*acpFileSender)(nil)
+
 func (f *acpFileSender) SendFile(ctx context.Context, sourcePath, caption, messageID string) (string, error) {
+	location, err := safefile.In(filepath.Dir(sourcePath), filepath.Base(sourcePath))
+	if err != nil {
+		return "", fmt.Errorf("open file for sending: %w", err)
+	}
+	source, err := location.Open()
+	if err != nil {
+		return "", fmt.Errorf("open file for sending: %w", err)
+	}
+	defer func() { _ = source.Close() }()
+	return f.SendOpenFile(ctx, source, sourcePath, caption, messageID)
+}
+
+func (f *acpFileSender) SendOpenFile(ctx context.Context, source *os.File, sourcePath, caption, messageID string) (string, error) {
 	if f == nil || f.server == nil || f.session == nil {
 		return "", fmt.Errorf("ACP file sender is not ready")
 	}
@@ -2656,17 +2678,9 @@ func (f *acpFileSender) SendFile(ctx context.Context, sourcePath, caption, messa
 	default:
 	}
 
-	source, err := os.Open(sourcePath)
-	if err != nil {
-		return "", fmt.Errorf("open file for sending: %w", err)
-	}
-	defer func() { _ = source.Close() }()
 	info, err := source.Stat()
 	if err != nil {
 		return "", fmt.Errorf("stat file for sending: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("file is no longer a regular file: %s", sourcePath)
 	}
 	if info.Size() > tools.MaxSendFileBytes {
 		return "", fmt.Errorf("file exceeds %d bytes: %s", tools.MaxSendFileBytes, sourcePath)

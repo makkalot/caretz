@@ -33,4 +33,6 @@ rejected to reduce server-side request forgery risk.
 
 Core `WebFetch` retrieves public text and HTML directly but does not execute
 JavaScript. A page that only renders content in a browser may therefore return
-an empty application shell.
+an empty application shell. An `unsupported content type` error means the URL
+is a file type `WebFetch` doesn't save; see
+[Images, PDFs, and other files](../tools/web.md#images-pdfs-and-other-files).

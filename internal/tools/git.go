@@ -14,12 +14,10 @@ import (
 const (
 	GitToolName = "Git"
 
-	gitDefaultLog   = 20
-	gitMaxLog       = 100
-	gitBlameLines   = 100
-	gitMaxOutput    = 20 * 1024
-	gitHistoryEnv   = "GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 "
-	gitTruncateHint = "\n[Output was cut. Narrow it with path, a smaller range or a lower limit.]"
+	gitDefaultLog = 20
+	gitMaxLog     = 100
+	gitBlameLines = 100
+	gitHistoryEnv = "GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 "
 )
 
 // gitRevisionPattern allows branches, tags, commit IDs and suffixes such as
@@ -158,9 +156,6 @@ func (r *Registry) handleGitToolCall(ctx context.Context, call llm.ToolCall) (st
 	if strings.TrimSpace(output) == "" {
 		return "(no output: nothing matches)", nil
 	}
-	if len(output) > gitMaxOutput {
-		return TruncateBashOutput(output, gitMaxOutput) + gitTruncateHint, nil
-	}
 	return output, nil
 }
 
@@ -172,7 +167,14 @@ func (g gitReader) run(ctx context.Context, args ...string) (string, error) {
 	for _, arg := range args {
 		command += " '" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
 	}
-	result, err := g.registry.RunVerificationCommand(ctx, command)
+	cwd, err := g.registry.workspaceDir()
+	if err != nil {
+		return "", err
+	}
+	stdout, stderr, runErr := g.registry.runSandboxed(ctx, cwd, command, sandbox.RunOptions{
+		TimeoutSeconds: sandbox.DefaultTimeoutSeconds, Env: ActorMetadataEnv(ctx),
+	})
+	result, err := g.registry.classifyFullCommandResult(ctx, cwd, command, stdout, stderr, runErr, "run git command")
 	if err != nil {
 		return "", err
 	}
@@ -180,7 +182,7 @@ func (g gitReader) run(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s timed out; narrow it with path or a range", args[0])
 	}
 	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s failed: %s", args[0], TruncateBashOutput(strings.TrimSpace(result.Stderr+"\n"+result.Stdout), 1000))
+		return "", fmt.Errorf("git %s failed: %s", args[0], strings.TrimSpace(result.Stderr+"\n"+result.Stdout))
 	}
 	return result.Stdout, nil
 }

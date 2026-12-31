@@ -51,7 +51,7 @@ func (c Config) ForWorkspace(workspace string) Config {
 	c.HiddenPaths = append([]string(nil), c.HiddenPaths...)
 	c.ReadOnlyPaths = append([]string(nil), c.ReadOnlyPaths...)
 	c.HiddenPaths = append(c.HiddenPaths, filepath.Join(workspace, ".caretz", "config.json"))
-	c.ReadOnlyPaths = append(c.ReadOnlyPaths, filepath.Join(workspace, ".caretz", "agents"))
+	c.ReadOnlyPaths = append(c.ReadOnlyPaths, filepath.Join(workspace, ".caretz", "agents"), ToolOutputDir(workspace))
 	stores := append([]string{filepath.Join(workspace, ".caretz", "sessions")}, c.SessionPaths...)
 	for _, path := range stores {
 		if strings.TrimSpace(path) == "" {

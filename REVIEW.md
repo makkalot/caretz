@@ -69,6 +69,31 @@ When a finding is really a symptom of an older problem:
   asked of this PR is the smallest guard, not the full repair.
 - Don't ask a PR to fix a pre-existing problem it didn't touch.
 
+## Prevention
+
+A fix removes one bug. A check stops that kind of bug from coming back. After
+the fix, every Important and Pre-existing finding also says how the same
+mistake would be caught automatically in new code. Pick the first that fits:
+
+1. **Already covered**: name the check, and say why it missed this case. The
+   prevention is closing that gap.
+2. **ast**: a rule in `internal/codecheck`, which parses our source. Use it
+   when the mistake is visible in the code: a call that should go through a
+   helper, a caller that skips a step, a registration that's missing. Often it
+   is one more function or entry in an existing rule.
+3. **Another deterministic check**: a conformance test for every sandbox
+   backend, a parity tag, a fuzz test, a doccheck rule, a linter setting.
+4. **none**: say why no check can see this kind of mistake.
+
+- Name what it would flag and where it goes. It must flag this finding's code
+  before the fix and pass after it.
+- It must be deterministic. "Review more carefully" and prompts for a model are
+  not checks. Say which correct code it might flag by mistake.
+- The regression test for the fix is not prevention: it guards this place, not
+  the next one that makes the same mistake.
+- Missing prevention never blocks a merge. Add it with the fix when it's small.
+  Otherwise put it in the suggested issue.
+
 ## Evidence
 
 - Every finding cites `file:line` in the diff, or in code the diff calls.
@@ -110,10 +135,11 @@ change.
 - **Saved sandbox flags in a workspace session**: resuming with `-s`
   restores sandbox flags from `.caretz/sessions/<adapter>/<id>/runtime.json`,
   which lives in the workspace and could come from a cloned repo. caretz asks
-  before applying them in a terminal and skips them without one. Not a
-  problem for now because workspace trust is being designed on another
-  branch; raise this again once that branch merges. Still a finding if the
-  flags are applied without the prompt. (makkalot, 2026-12-14, from R1-SEC-1)
+  before applying them in a terminal and skips them without one, also in a
+  trusted project. Not a problem because a planted session can't loosen
+  anything unless the user agrees to the flags it lists. Still a finding if
+  the flags are applied without the prompt. (makkalot, 2026-12-14, from
+  R1-SEC-1; made final 2026-12-25, from R1-HUM-1)
 - **Writable Investigate delegate in /goal planning**: the planner's
   `Investigate` delegate (`internal/slashcmd/goal_investigate.go`) runs
   Bash, WebFetch and Git in the real, writable workspace before the plan is
@@ -127,6 +153,24 @@ change.
   experimental and changing fast; unit tests in `internal/goal` and
   `internal/slashcmd` cover it. Raise it again when /goal stops being
   experimental. (makkalot, 2026-12-14, from R1-E2E-1)
+- **Saved profile in a trusted project's session**: resuming with `-s`
+  restores the profile saved in `.caretz/sessions/<adapter>/<id>/runtime.json`
+  without asking once the user trusts the project's files, even if they
+  skipped its settings question; a looser profile such as `ops` included.
+  Not a problem because a project the user trusts is most probably their
+  own, and a saved session's profile is the one they chose for it. Still a
+  finding if an untrusted project's session can restore a non-default
+  profile without asking, or if the saved sandbox flags apply without
+  their prompt. (makkalot, 2026-12-25, from R4-SEC-2)
+- **Instruction files linking to caretz's own files in a trusted home
+  folder**: when the trusted workspace contains caretz's config folder (for
+  example caretz runs in `~`), AGENTS.md or another instructions file may
+  be a link to `~/.config/caretz/config.json` or `credentials.json`, and
+  its contents load into the system prompt. Not a problem because trusting
+  the home folder is the user's own choice, and anything there is theirs
+  to share with the model. Still a finding if such a link loads from an
+  untrusted workspace, or if a link to a target outside the workspace is
+  followed. (makkalot, 2026-12-25, from R1-SEC-4)
 - **No e2e scenarios for the Git tool**: the built-in `Git` tool
   (`internal/tools/git.go`) has no e2e scenario. Not a problem because the
   tool may be removed once hooks land. Raise it again if the Git tool is
@@ -142,11 +186,17 @@ config as untrusted input.
    Important unless it is a fixed, host-side helper that never takes model
    input (like the existing ones in `internal/chatgptauth`, `internal/herdr`,
    and `internal/app`). Model-chosen commands run only through the sandbox
-   runner or the approval flow (`RunApproved`).
+   runner or the approval flow (`RunApproved`). `internal/codecheck` enforces
+   this; check that the reason for each new exception in `command_test.go` is
+   true. A host-side program that reads the workspace must not run programs the
+   workspace names, as git does with `core.fsmonitor`.
 2. **File tools check paths.** Any new file read, write, delete, or list on a
-   path the model supplies goes through `IsPathSafe` / `IsPathSafeInRoots`
-   and resolves symlinks first. Raw `os.WriteFile`, `os.Remove`, or
-   `os.Open` on a model-supplied path is Important.
+   path the model supplies opens the location returned by the registry's
+   `readablePath` / `writablePath`, through `internal/safefile`. Checking a
+   path and then opening it by name, or a raw `os.WriteFile`, `os.Remove`, or
+   `os.Open` on a model-supplied path, is Important. So is a new exception in
+   `internal/codecheck/file_access_test.go` for code that opens a path chosen
+   by the model, repository content, or a sandboxed command.
 3. **Workspace config stays untrusted.** `.caretz/config.json` comes with the
    repo, so anyone can write it. A new config field that sends data off the
    machine, sets an endpoint or URL, runs a command, refers to a credential,

@@ -302,6 +302,45 @@ type hiddenPathMask struct {
 // Discovery never creates host paths or overlays a visible parent directory.
 // Missing paths are reconsidered before the next persistent command.
 func discoverHiddenPathMasks(paths []string, cwd string, readableRoots, writableRoots []string) ([]hiddenPathMask, error) {
+	return discoverPathMasks(paths, func(abs, resolved string) bool {
+		return sandboxPathMapped(abs, cwd, readableRoots, writableRoots) || sandboxPathMapped(resolved, cwd, readableRoots, writableRoots)
+	})
+}
+
+// discoverReadOnlyPathMasks skips paths whose target the sandbox can't already
+// see. A read-only mask binds its target, so following a workspace symlink
+// such as .caretz/agents -> ~/.aws would expose it instead of protecting it.
+// Default system binds need no mask: they are already read-only, and sessions
+// remove /run on purpose, so a mask there would bring back host sockets.
+func discoverReadOnlyPathMasks(paths []string, cwd string, readableRoots, writableRoots []string) ([]hiddenPathMask, error) {
+	cwd, readableRoots, writableRoots = resolveLinks(cwd), resolveAllLinks(readableRoots), resolveAllLinks(writableRoots)
+	masks, err := discoverPathMasks(paths, func(_, resolved string) bool {
+		return pathWithin(resolved, cwd) || withinAnyRoot(resolved, readableRoots) || withinAnyRoot(resolved, writableRoots)
+	})
+	for i := range masks {
+		masks[i].readOnly = true
+	}
+	return masks, err
+}
+
+func resolveLinks(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
+
+func resolveAllLinks(paths []string) []string {
+	resolved := make([]string, len(paths))
+	for i, path := range paths {
+		resolved[i] = resolveLinks(path)
+	}
+	return resolved
+}
+
+// discoverPathMasks applies include before dropping paths covered by a parent,
+// so an excluded parent never hides a path that needs its own mask.
+func discoverPathMasks(paths []string, include func(abs, resolved string) bool) ([]hiddenPathMask, error) {
 	var masks []hiddenPathMask
 	for _, path := range paths {
 		abs, err := filepath.Abs(path)
@@ -322,7 +361,7 @@ func discoverHiddenPathMasks(paths []string, cwd string, readableRoots, writable
 		if err != nil {
 			return nil, fmt.Errorf("inspecting hidden path %s: %w", resolved, err)
 		}
-		if !sandboxPathMapped(abs, cwd, readableRoots, writableRoots) && !sandboxPathMapped(resolved, cwd, readableRoots, writableRoots) {
+		if !include(abs, resolved) {
 			continue
 		}
 		masks = append(masks, hiddenPathMask{path: resolved, directory: info.IsDir()})
@@ -358,12 +397,9 @@ func appendDiscoveredHiddenPathMasks(args []string, masks []hiddenPathMask) []st
 }
 
 func discoverFilesystemMasks(config Config, cwd string) ([]hiddenPathMask, error) {
-	readOnly, err := discoverHiddenPathMasks(config.ReadOnlyPaths, cwd, config.ReadableRoots, config.WritableRoots)
+	readOnly, err := discoverReadOnlyPathMasks(config.ReadOnlyPaths, cwd, config.ReadableRoots, config.WritableRoots)
 	if err != nil {
 		return nil, err
-	}
-	for i := range readOnly {
-		readOnly[i].readOnly = true
 	}
 	hidden, err := discoverHiddenPathMasks(config.HiddenPaths, cwd, config.ReadableRoots, config.WritableRoots)
 	if err != nil {
