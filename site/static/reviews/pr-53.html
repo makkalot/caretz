@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PR #53: idle-session compaction</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14171c,#e8ebf0);--mut:light-dark(#5b6472,#9aa3b2);--line:light-dark(#d9dde3,#2a313c);--card:light-dark(#f5f6f8,#161b22);--red:#e6261f;--blue:light-dark(#0a5cff,#6a9bff);--amber:#ffb400;--green:#00a05a}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:24px 20px 80px}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.15;margin:8px 0 12px}
+h2{font-size:24px;margin:48px 0 10px;scroll-margin-top:60px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:var(--card);padding:1px 5px;border-radius:4px}
+nav{display:none}
+@media(min-width:900px){nav{display:flex;gap:18px;position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 20px;z-index:5;font-size:14px;justify-content:center}nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--ink)}}
+.figs{display:flex;flex-wrap:wrap;gap:12px 32px;margin:18px 0}
+.figs div{min-width:90px}.figs b{display:block;font-size:28px;line-height:1.1}.figs span{font-size:13px;color:var(--mut)}
+dl.ctx{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:6px 16px;margin:0 0 16px;padding:12px 14px;background:var(--card);border-radius:8px}
+dl.ctx dt{font-size:14px;font-weight:600;color:var(--mut)}dl.ctx dd{margin:0}
+@media(max-width:600px){dl.ctx{grid-template-columns:minmax(0,1fr)}}
+.bar{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr) 70px;gap:10px;align-items:center;margin:5px 0;font-size:14px}
+.bar .nm{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
+.bar .tr{display:flex;height:16px}.bar .tr i{display:block;height:100%}
+.bar .n{color:var(--mut);text-align:right}
+.leg{font-size:13px;color:var(--mut);display:flex;gap:14px;margin:8px 0;flex-wrap:wrap}.leg i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}
+.k-code{background:var(--blue)}.k-test{background:var(--green)}.k-docs{background:var(--amber)}.k-config{background:#8b94a3}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:0 0 20px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+td code{white-space:nowrap}
+@media(max-width:600px){.tw{overflow-x:auto}table{min-width:560px}}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.t-add{color:var(--green)}.t-chg{color:#b07800}.t-brk{color:var(--red)}
+:root[data-theme=dark] .t-chg{color:var(--amber)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .t-chg{color:var(--amber)}}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 18px}
+.card h3{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ba{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:12px 0}
+@media(max-width:760px){.ba{grid-template-columns:minmax(0,1fr)}}
+.ba h4{margin:0 0 4px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+pre{margin:0;padding:12px;background:var(--card);border-radius:0 0 8px 8px;overflow:auto;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;border-top:3px solid #8b94a3}
+.ba .af pre{border-top-color:var(--green)}
+pre code{font:inherit;background:none;padding:0}
+.hljs-comment,.sh-com{color:var(--mut);font-style:italic}
+.hljs-keyword,.hljs-type{color:var(--blue)}
+.hljs-string,.sh-str{color:light-dark(#0a7a45,#4cd694)}
+.hljs-number,.hljs-literal,.hljs-built_in{color:light-dark(#c62828,#ff7b72)}
+.hljs-attr,.hljs-attribute,.sh-flag{color:light-dark(#8a5a00,#ffcf4d)}
+.hljs-title,.hljs-title.function_{font-weight:600}
+.sh-cmd{font-weight:700}.sh-arr{color:var(--mut)}
+ul.notes{margin:8px 0 0;padding-left:20px}ul.notes li{margin:4px 0}
+a.ref{font-family:ui-monospace,monospace;font-size:12.5px;color:var(--blue);overflow-wrap:anywhere;white-space:normal}
+.risk{border-left:4px solid var(--line);padding:4px 0 4px 14px;margin:0 0 20px}
+.risk .sev{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.risk.medium{border-left-color:var(--red)}.risk.medium .sev{color:var(--red)}
+.risk.check{border-left-color:var(--amber)}.risk.minor{border-left-color:#8b94a3}
+.risk h3{margin:2px 0 4px}
+svg{width:100%;height:auto;max-width:760px;display:block;margin:8px 0;color:var(--ink)}
+svg text{fill:currentColor;font-family:inherit;font-size:13px}
+.scroll{overflow-x:auto}
+</style>
+<meta name="description" content="Visual review of caretz PR #53">
+</head>
+<body>
+<nav><a href="#where">Where it lives</a><a href="#api">Using it</a><a href="#pieces">Pieces</a><a href="#flow">Main flow</a><a href="#life">Lifecycle</a><a href="#risks">Closer look</a></nav>
+<main>
+<header>
+<p style="color:var(--mut);font-size:14px;margin:0">caretz PR #53 · <code>feat/idle-compaction-issue-52</code> vs <code>main</code> · issue #52</p>
+<h1>Idle compaction: caretz now summarizes a long session by itself while you are away, and over half the diff is tests</h1>
+<p>caretz keeps a conversation in a context window and <em>compacts</em> it when it gets too full: an LLM-written summary replaces older turns. Until now that only happened at the moment a request would not fit, so the summary call ran on a cold prompt cache and the user waited for it. This PR adds <em>idle compaction</em> for TUI and ACP sessions. After a turn ends, a timer is armed for about 90% of the provider's prompt-cache lifetime. If you have not typed anything by then, caretz replays the last request with a "summarize the older turns" instruction appended, so the provider can reuse the cached prefix and bill it cheaply. A message you send while the summary runs waits for it. The feature is on by default above 100,000 conversation tokens, and can be tuned or disabled with flags, environment variables and config.</p>
+<div class="figs" id="figs"></div>
+</header>
+
+<h2 id="where">Where the change lives</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Lines added per directory, split by kind.</dd>
+<dt>Why it matters</dt><dd>The feature is about 1,070 code lines, mostly in <code>internal/app</code> (policy, TUI and ACP wiring) and <code>internal/agent</code> (the timer and the summary run). Tests add more than the code does, including an e2e suite and Gherkin scenarios.</dd>
+<dt>How to read it</dt><dd>Each bar is one directory. Colours: blue code, green test, amber docs, grey config. Bar length is scaled to the largest directory.</dd>
+</dl>
+<div class="leg"><span><i class="k-code"></i>code</span><span><i class="k-test"></i>test</span><span><i class="k-docs"></i>docs</span><span><i class="k-config"></i>config</span></div>
+<div id="bars"></div>
+
+<h2 id="api">How using it changes (API before and after)</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Every surface the PR touches: command-line flags and environment variables, config files, what an interactive session does, the session log, and exported Go names.</dd>
+<dt>Why it matters</dt><dd>Nothing is removed or renamed. But the feature is on by default, so every long TUI or ACP session changes behaviour without anyone opting in, and one ACP request now fails in a case where it used to succeed.</dd>
+<dt>How to read it</dt><dd>Green tag: only additions. Amber tag: something that already existed now behaves differently. Left block is the base commit, right block is this PR.</dd>
+</dl>
+<div class="tw"><table id="ovr"><thead><tr><th>Surface</th><th>What is new</th><th>Compatibility</th></tr></thead><tbody></tbody></table></div>
+<div id="cards"></div>
+
+<h2 id="pieces">How the pieces connect</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The packages the feature touches, and the two outside resources they use.</dd>
+<dt>Why it matters</dt><dd>The timer and the summary run live in <code>internal/agent</code>. It does not know about providers or config files: the frontends in <code>internal/app</code> hand it a finished <code>IdleCompactionPolicy</code>, and the wire-level replay is hidden behind <code>lib/llm</code>. <code>internal/context</code> only picks the cut point.</dd>
+<dt>How to read it</dt><dd>Red outline: a package that gains a new file for this feature. Dashed box: a resource outside the Go code. Arrows point from the caller to what it uses.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 340" role="img" aria-label="Package diagram" stroke="currentColor" fill="none">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="20" y="20" width="200" height="56" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="120" y="43" text-anchor="middle" stroke="none">internal/app</text><text x="120" y="62" text-anchor="middle" stroke="none" style="font-size:11px">policy, TUI and ACP wiring</text>
+<rect x="320" y="20" width="200" height="56" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="420" y="43" text-anchor="middle" stroke="none">internal/agent</text><text x="420" y="62" text-anchor="middle" stroke="none" style="font-size:11px">timer, summary run, locking</text>
+<rect x="600" y="20" width="140" height="56" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="670" y="43" text-anchor="middle" stroke="none">lib/llm</text><text x="670" y="62" text-anchor="middle" stroke="none" style="font-size:11px">capture and replay</text>
+<rect x="20" y="190" width="200" height="56" rx="6" style="stroke:var(--red);stroke-width:2.5"/><text x="120" y="213" text-anchor="middle" stroke="none">internal/config</text><text x="120" y="232" text-anchor="middle" stroke="none" style="font-size:11px">three idle settings</text>
+<rect x="320" y="190" width="200" height="56" rx="6"/><text x="420" y="213" text-anchor="middle" stroke="none">internal/context</text><text x="420" y="232" text-anchor="middle" stroke="none" style="font-size:11px">picks the cut point</text>
+<rect x="600" y="190" width="140" height="56" rx="6" stroke-dasharray="6 4"/><text x="670" y="213" text-anchor="middle" stroke="none">LLM provider API</text><text x="670" y="232" text-anchor="middle" stroke="none" style="font-size:11px">prompt cache</text>
+<rect x="320" y="284" width="200" height="44" rx="6" stroke-dasharray="6 4"/><text x="420" y="311" text-anchor="middle" stroke="none">session event log</text>
+<path d="M220 48H318" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="228" y="40" stroke="none" style="font-size:11px">enable, policy</text>
+<path d="M520 48H598" marker-end="url(#ar)" style="stroke:var(--red)"/><text x="534" y="40" stroke="none" style="font-size:11px">replay</text>
+<path d="M120 76V188" marker-end="url(#ar)"/><text x="128" y="135" stroke="none" style="font-size:11px">reads settings</text>
+<path d="M420 76V188" marker-end="url(#ar)"/><text x="428" y="135" stroke="none" style="font-size:11px">IdleSummaryPrompt</text>
+<path d="M670 76V188" marker-end="url(#ar)"/><text x="662" y="135" text-anchor="end" stroke="none" style="font-size:11px">replayed request</text>
+<path d="M420 246V282" marker-end="url(#ar)" stroke-dasharray="5 4"/><text x="428" y="270" stroke="none" style="font-size:11px">events</text>
+</svg></div>
+
+<h2 id="flow">The main flow: one idle compaction</h2>
+<p>A prompt cache only saves money if the next request begins with exactly the same tokens as the last one, and it expires after some minutes. An ordinary summary request starts a different prompt, so it pays full price for a long conversation. The idea here is to send the summary request <em>as an extension of the last request</em> and to do it before the cache expires.</p>
+<dl class="ctx terms">
+<dt>Frontend</dt><dd>The TUI (raw terminal or scanner mode) or the ACP server. It owns the user's input and shows notices.</dd>
+<dt>AgentSession</dt><dd><code>internal/agent.AgentSession</code>. It runs turns and holds the idle timer and the execution lock.</dd>
+<dt>captured request</dt><dd><code>llm.CapturedRequest</code>: the exact JSON body and path of the last model request, plus its start time.</dd>
+<dt>policy</dt><dd><code>IdleCompactionPolicy</code>: <code>After</code> (delay), <code>TTL</code> (known cache lifetime, or 0), <code>MinTokens</code>, and <code>DisableTools</code>.</dd>
+<dt>event log</dt><dd>The session's saved events. The summary is appended as a prompt event plus a response event, so a resumed session sees it.</dd>
+</dl>
+<dl class="ctx">
+<dt>Why it matters</dt><dd>Everything that can change the conversation (a new prompt, <code>/model</code>, <code>/compact</code>, plan-mode toggle, closing) must either disarm the timer or wait for a running summary. That is why so many existing entry points gained a one-line guard.</dd>
+<dt>How to read it</dt><dd>Time runs downward. Red arrows are replies and the result shown to the user. The dashed arrow at the bottom is the case where you type while the summary is running.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 420" role="img" aria-label="Idle compaction sequence" stroke="currentColor" fill="none">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<g stroke="none"><text x="80" y="22" text-anchor="middle">Frontend</text><text x="270" y="22" text-anchor="middle">AgentSession</text><text x="470" y="22" text-anchor="middle">LLM provider</text><text x="660" y="22" text-anchor="middle">Event log</text></g>
+<g stroke-dasharray="3 5" style="opacity:.5"><path d="M80 32V410"/><path d="M270 32V410"/><path d="M470 32V410"/><path d="M660 32V410"/></g>
+<path d="M80 62H268" marker-end="url(#ar2)"/><text x="90" y="54" stroke="none" style="font-size:11px">1. user prompt</text>
+<path d="M270 92H468" marker-end="url(#ar2)"/><text x="280" y="84" stroke="none" style="font-size:11px">2. normal request, body kept</text>
+<path d="M468 122H272" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="300" y="114" stroke="none" style="font-size:11px">3. reply</text>
+<path d="M270 150h34v22h-32" marker-end="url(#ar2)"/><text x="312" y="165" stroke="none" style="font-size:11px">4. arm timer: 0.9×TTL</text>
+<path d="M100 205H640" stroke-dasharray="2 5"/><text x="380" y="198" text-anchor="middle" stroke="none" style="font-size:11px">user idle; any activity disarms the timer</text>
+<path d="M270 240H468" marker-end="url(#ar2)"/><text x="280" y="232" stroke="none" style="font-size:11px">5. same body + summary ask</text>
+<path d="M468 270H272" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="300" y="262" stroke="none" style="font-size:11px">6. summary text</text>
+<path d="M270 300H658" marker-end="url(#ar2)"/><text x="492" y="292" stroke="none" style="font-size:11px">7. append summary events</text>
+<path d="M270 330H82" marker-end="url(#ar2)" style="stroke:var(--red)"/><text x="100" y="322" stroke="none" style="font-size:11px">8. "Compacted while idle"</text>
+<path d="M80 380H268" marker-end="url(#ar2)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="90" y="372" stroke="none" style="font-size:11px">9. prompt during 5-7 waits</text>
+</svg></div>
+
+<h2 id="life">Lifecycle of the idle timer</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>The states of one session's idle compaction and what moves it between them.</dd>
+<dt>Why it matters</dt><dd>Most of the PR's complexity is in the back-arrows: a timer that is cancelled when activity arrives, and a run that re-checks that the cache is still warm once it holds the execution lock.</dd>
+<dt>How to read it</dt><dd>Solid arrows are the normal path. Dashed red arrows return to the disarmed state. A generation counter makes a stale timer callback do nothing.</dd>
+</dl>
+<div class="scroll"><svg viewBox="0 0 760 230" role="img" aria-label="Timer states" stroke="currentColor" fill="none">
+<defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="20" y="50" width="120" height="44" rx="6"/><text x="80" y="77" text-anchor="middle" stroke="none">Disarmed</text>
+<rect x="300" y="50" width="120" height="44" rx="6"/><text x="360" y="77" text-anchor="middle" stroke="none">Armed</text>
+<rect x="580" y="50" width="160" height="44" rx="6"/><text x="660" y="77" text-anchor="middle" stroke="none">Summarising</text>
+<path d="M140 72H298" marker-end="url(#ar3)"/><text x="219" y="64" text-anchor="middle" stroke="none" style="font-size:11px">turn ends, ≥ min tokens</text>
+<path d="M420 72H578" marker-end="url(#ar3)"/><text x="499" y="64" text-anchor="middle" stroke="none" style="font-size:11px">timer fires, cache warm</text>
+<path d="M360 94V150H80V96" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="126" y="168" stroke="none" style="font-size:11px">new prompt, /model, /compact, plan toggle, close</text>
+<path d="M660 94V200H110V96" marker-end="url(#ar3)" stroke-dasharray="5 4" style="stroke:var(--red)"/><text x="126" y="192" stroke="none" style="font-size:11px">done or failed: notice shown, no re-arm until the next turn</text>
+</svg></div>
+
+<h2 id="risks">Worth a closer look</h2>
+<dl class="ctx">
+<dt>What this shows</dt><dd>Questions for the author, not proven bugs.</dd>
+<dt>Why it matters</dt><dd>They are the places where the new behaviour depends on an assumption the diff does not show.</dd>
+<dt>How to read it</dt><dd>Check: worth an answer before merge. Minor: low impact. Each ends with the question to ask.</dd>
+</dl>
+<div id="risks-list"></div>
+<p style="color:var(--mut);font-size:14px">A full review (review stops, checks, inline diffs, commit list) is available on request.</p>
+</main>
+
+<script type="application/json" id="facts">{"repo_url":"https://github.com/makkalot/caretz","head_full":"b4b076c4dc5b9bd496ce9af14e6e186eb3e56f27","commits":4,"totals":{"files":33,"add":2411,"del":52,"code":1070,"test":1299,"docs":42,"config":0},"dirs":[{"dir":"internal/app","code":492,"test":542,"docs":0,"config":0,"files":10},{"dir":"internal/agent","code":361,"test":191,"docs":0,"config":0,"files":7},{"dir":"e2e","code":0,"test":286,"docs":0,"config":0,"files":2},{"dir":"lib/llm","code":146,"test":94,"docs":0,"config":0,"files":3},{"dir":"e2e/features","code":0,"test":123,"docs":0,"config":0,"files":1},{"dir":"internal/config","code":64,"test":28,"docs":0,"config":0,"files":3},{"dir":"internal/context","code":54,"test":0,"docs":0,"config":0,"files":1},{"dir":"docs/config","code":0,"test":0,"docs":30,"config":0,"files":1},{"dir":"e2e/story","code":0,"test":15,"docs":0,"config":0,"files":1},{"dir":"e2e/fakellm","code":0,"test":14,"docs":0,"config":0,"files":1},{"dir":"docs/sessions","code":0,"test":0,"docs":12,"config":0,"files":1},{"dir":"e2e/harness","code":0,"test":8,"docs":0,"config":0,"files":1},{"dir":"internal/output","code":3,"test":0,"docs":0,"config":0,"files":1}],"files":{"internal/agent/idle_compaction.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-d7bd35e7c3537fa0244c1ea264f6325ba7f0da61e2c0e3e96e004c5f8b3acef9","s":[[1,287]]},"internal/app/acp.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-fdbf4f1b4f742c2f43e84322b259a332379b625413ef1f54ac4453164a5ce8f6","s":[[81,106],[413,419],[433,442],[464,567],[842,848],[858,864],[866,877],[992,1004],[1011,1027],[1081,1089],[1112,1120],[1125,1133],[1159,1175],[1657,1675],[2067,2074]]},"internal/app/tui.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-4da00e919bf66ebeb715b1adf003f58822e74dde0d2a9faf255aae052dd94528","s":[[9,15],[106,162],[211,221],[223,239],[344,363],[373,379],[398,404],[412,418],[420,426],[433,439],[474,484],[505,532],[554,595],[603,625]]},"lib/llm/idle_compaction.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-ee356039e0411ce4f6c68f2db12a6fe82a9830c377867010d9e3c3c58356483f","s":[[1,133]]},"internal/app/idle_compaction.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-45d4d4f8226b40250a9c55ba19378ac6aa409f0a61650172c51eb62dbf6ce8e3","s":[[1,112]]},"internal/context/compaction.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-4f0993202a4964b278cc3afdc0c336eb02ebbb4e791667b7bcf4aa2930308bf9","s":[[38,44],[447,501],[762,770],[938,944]]},"internal/agent/agent.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-f48445f706f26bd59d7bae605c4445d3c178237d2489223bf9c1a813417d9713","s":[[48,54],[400,406],[424,430],[435,441],[480,486],[489,497],[662,676],[691,709],[720,743],[783,793],[1093,1103],[1116,1125]]},"internal/config/idle_compaction.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-ac8e657480cf252300b1a04dd8957d662796bd3dcd0b926f1040f6b7838ba924","s":[[1,47]]},"docs/config/compaction.md":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-bf219dd99e6366d0f4e63b742e864ea7b1f705313330d5fef9a03d05c449e600","s":[[38,70]]},"internal/config/config.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-54c7c1af5fa8d5db4dc49f0e8e80e93ba2b1183ba4d5c9e2e5729e6deae6a3cd","s":[[20,26],[325,331],[994,1006],[1079,1085],[1288,1294],[1329,1337],[1386,1394]]},"lib/llm/openai.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-246d84ca4ece203a89dc06dc48381308bde24ddb89018344d01ea9feceef2d6c","s":[[996,1009],[1026,1032],[1034,1040],[1043,1049]]},"internal/agent/plan_mode.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-78e07b340f2af64aaf0b9651041ce3021a0ac9181f20aba418b837c601729066","s":[[1,21]]},"internal/agent/compaction.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-0b0818abb901f6e1b86764f3f1275b69dadc94813f7036f99abcf7aab041dc4e","s":[[20,33]]},"internal/app/runtime_config.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-86898cb8ed6f0b73db11720253ca5d505b3125479bea5efcec839b7943dc7bc7","s":[[434,443],[447,455]]},"internal/app/agent_command.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-6e66b5db3b375dae5f286272ee531fe37cc5263fd6956bd782f90bfdf885eb9c","s":[[456,463],[572,579]]},"internal/output/cli.go":{"u":"https://github.com/makkalot/caretz/pull/53/files#diff-e62756928bc63c0a4cbb1e13c08f2a0baeefb73c3e9da27464c18f7909e16d9f","s":[[968,976]]}}}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+const F = JSON.parse(document.getElementById('facts').textContent);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function ref(p, l) {
+  const f = F.files[p];
+  let href = '';
+  if (f && f.s.some(r => l >= r[0] && l <= r[1])) href = f.u + 'R' + l;
+  else if (F.repo_url) href = F.repo_url + '/blob/' + F.head_full + '/' + p + '#L' + l;
+  const t = esc(p + ':' + l);
+  return href ? '<a class="ref" target="_blank" rel="noopener" href="' + esc(href) + '">' + t + '</a>' : '<code>' + t + '</code>';
+}
+const refs = r => r.map(x => ref(x[0], x[1])).join(' · ');
+
+// header figures
+const T = F.totals;
+document.getElementById('figs').innerHTML = [[T.files, 'files'], ['+' + T.add + ' / −' + T.del, 'lines'], [T.code, 'code lines added'], [T.test, 'test lines added'], [F.commits, 'commits']]
+  .map(x => '<div><b>' + esc(x[0]) + '</b><span>' + x[1] + '</span></div>').join('');
+
+// bars
+const tot = d => d.code + d.test + d.docs + d.config;
+const dirs = F.dirs.filter(d => tot(d) > 0);
+const max = Math.max(...dirs.map(tot));
+document.getElementById('bars').innerHTML = dirs.slice().sort((a, b) => tot(b) - tot(a)).map(d =>
+  '<div class="bar"><span class="nm">' + esc(d.dir) + '</span><div class="tr" style="width:' + (tot(d) / max * 100) + '%">' +
+  ['code', 'test', 'docs', 'config'].filter(k => d[k]).map(k => '<i class="k-' + k + '" style="width:' + (d[k] / tot(d) * 100) + '%" title="' + k + ' ' + d[k] + '"></i>').join('') +
+  '</div><span class="n">+' + tot(d) + '</span></div>').join('');
+
+// API
+const API = [
+  {id: 'cli', name: 'CLI flags and environment', sum: 'Three flags (<code>--no-idle-compaction</code>, <code>--idle-compaction-after</code>, <code>--idle-compaction-min-tokens</code>) and matching <code>CARETZ_IDLE_COMPACTION*</code> variables.', tag: 'add', tl: 'Additive',
+   usage: 'One flag turns the feature off for a run; two override the delay and the token threshold. Each has an environment variable, and a flag wins over its variable, which wins over config. Bad values (a non-positive duration, a non-boolean switch) exit with code 2 before any model call.',
+   lang: ['bash', 'bash'],
+   before: `caretz --model gpt-5.6
+# long sessions only compact when the next
+# request would not fit the context window`,
+   after: `caretz --model gpt-5.6 --no-idle-compaction   # turn it off for this run
+caretz --idle-compaction-after 25m          # summarize after 25 idle minutes
+caretz --idle-compaction-min-tokens 120000  # only above 120k tokens
+CARETZ_IDLE_COMPACTION=false caretz         # same as the first flag`,
+   r: [['internal/app/runtime_config.go', 438], ['internal/app/idle_compaction.go', 15], ['internal/app/runtime.go', 431]]},
+  {id: 'config', name: 'Config file', sum: 'Root keys <code>idleCompaction</code>, <code>idleCompactionAfter</code>, <code>idleCompactionMinTokens</code>, also allowed under a model\'s <code>limit</code>.', tag: 'add', tl: 'Additive',
+   usage: 'Home and <code>--config-root</code> configs can set the three keys for every model, or per model under <code>limit</code>, where they override the root. A workspace <code>.caretz/config.json</code> is untrusted: it may not set them, and a file that does fails to load with a message pointing at the home config.',
+   lang: ['json', 'json'],
+   before: `{
+  "provider": {
+    "openai": { "models": { "gpt-5.6": { "limit": { "context": 400000 } } } }
+  }
+}`,
+   after: `{
+  "idleCompactionAfter": "25m",
+  "idleCompactionMinTokens": 120000,
+  "provider": {
+    "openai": { "models": { "gpt-5.6": { "limit": {
+      "context": 400000,
+      "idleCompaction": false
+    } } } }
+  }
+}`,
+   r: [['internal/config/config.go', 997], ['internal/config/idle_compaction.go', 40], ['docs/config/compaction.md', 51]]},
+  {id: 'behaviour', name: 'Interactive sessions (TUI and ACP)', sum: 'Long sessions now compact themselves when idle, print a notice, and hold a message you send mid-summary until it finishes. ACP <code>session/set_config_option</code> now fails while a turn runs.', tag: 'chg', tl: 'Additive, behaviour change',
+   usage: 'With defaults, a session above 100,000 tokens is summarized after about 90% of the cache lifetime (27 minutes for a 30-minute cache, 30 minutes when the lifetime is unknown). The TUI prints the notice; ACP sends a status notification with source <code>compaction</code>. Anthropic-style models compact only when the request asks for the one-hour cache; otherwise nothing happens. Separately, the ACP config-option call now takes the session\'s turn gate and returns an error if a prompt is running.',
+   lang: ['text', 'text'],
+   before: `TUI: ... 40 min away, nothing happens
+     next message -> full-price request,
+     compaction only if the window is full
+ACP: session/set_config_option during a
+     running prompt -> applied`,
+   after: `TUI: ... 27 min idle
+     Compacting context…
+     Compacted while idle: 182000 → 41000 tokens.
+           Disable with --no-idle-compaction.
+     (a message typed meanwhile:
+      "Compacting context… your message is queued.")
+ACP: status{source:"compaction",
+            message:"Compacting context… your message is queued."}
+     session/set_config_option during a
+     running prompt -> error -32000 "active turn"`,
+   r: [['internal/app/idle_compaction.go', 57], ['internal/agent/idle_compaction.go', 285], ['internal/app/acp.go', 1166], ['internal/app/tui.go', 609]]},
+  {id: 'log', name: 'Session log (context.jsonpl)', sum: 'Idle summaries are stored as a summary prompt whose parent id is <code>idle</code>, followed by a <code>CompactionCompleted</code> event with reason <code>idle</code>.', tag: 'add', tl: 'Additive',
+   usage: 'The file format gains no new event type. A summary prompt with parent <code>idle</code> tells the restore code to keep the whole recent conversation (the summary is placed at the start), and the CLI output stays silent for <code>reason: "idle"</code> because the TUI already showed its own notice.',
+   lang: ['text', 'text'],
+   before: `SummaryPrompt.Created  parent=<turn id>  (manual or post-response)
+CompactionCompleted    reason=manual-command | post-response`,
+   after: `SummaryPrompt.Created  parent="idle"        # new
+CompactionCompleted    reason="idle"        # new, not printed by CLIOutput
+# restore: summary goes at the start, recent turns follow`,
+   r: [['internal/context/compaction.go', 765], ['internal/context/compaction.go', 941], ['internal/output/cli.go', 971]]},
+  {id: 'goapi', name: 'Go API: agent and lib/llm', sum: 'New exported names on <code>AgentSession</code> (<code>EnableIdleCompaction</code>, <code>HoldIdleCompaction</code> and five more), the <code>IdleCompactionPolicy</code> type, and <code>llm.CapturedRequest</code>.', tag: 'add', tl: 'Additive',
+   usage: 'Embedders that use <code>AgentSession</code> can turn the feature on with a policy and a notice callback; it stays off unless they do. <code>SwitchModel</code>, <code>SwitchRuntime</code> and <code>SetPlanMode</code> now exist on <code>AgentSession</code> itself as wrappers that first wait for any running summary, shadowing the same-named methods of the embedded <code>AgentLoop</code>. In <code>lib/llm</code>, a request-capture hook is added through the context.',
+   lang: ['go', 'go'],
+   before: `session.SwitchModel(provider, window, reserved, keep)
+// resolved to AgentLoop.SwitchModel`,
+   after: `session.EnableIdleCompaction(agent.IdleCompactionPolicy{
+	After: 27 * time.Minute, TTL: 30 * time.Minute, MinTokens: 100000,
+}, func(msg string) { fmt.Fprintln(os.Stderr, msg) })
+defer session.StopIdleCompaction()
+// now waits for a running summary first
+session.SwitchModel(provider, window, reserved, keep)`,
+   r: [['internal/agent/idle_compaction.go', 52], ['internal/agent/idle_compaction.go', 124], ['internal/agent/agent.go', 723], ['lib/llm/idle_compaction.go', 16]]},
+];
+const tagCls = {add: 't-add', chg: 't-chg', brk: 't-brk'};
+document.querySelector('#ovr tbody').innerHTML = API.map(a =>
+  '<tr><td><a href="#api-' + a.id + '">' + esc(a.name) + '</a></td><td>' + a.sum + '</td><td><span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></td></tr>').join('');
+
+const NOTES = {
+  cli: ['<code>--idle-compaction-after</code> is parsed as a Go duration (<code>25m</code>, <code>1h30m</code>); a bare number such as <code>25</code> is rejected. The help text does not say so.'],
+  config: ['A workspace config that contains one of the keys makes the whole file fail to load rather than ignoring the key. Is a hard error the intended response to a committed file?'],
+  behaviour: ['The feature is on by default, so the first long session after upgrading makes an unattended model request. The docs cover it, but there is no release-note or first-run message.', 'Clients that change model or mode with <code>session/set_config_option</code> while a prompt runs now get an error. Is that covered in the ACP docs?'],
+  log: ['Older caretz versions reading a log with an idle summary do not know about parent <code>idle</code>. Is restoring such a session on an older binary (a downgrade) expected to work?'],
+  goapi: ['<code>CapturedRequest</code> is exported but its fields are private and it holds an <code>*openAIProvider</code>, so outside code can only pass it around. Should it be internal to <code>lib/llm</code> and <code>internal/agent</code>?'],
+};
+document.getElementById('cards').innerHTML = API.map(a =>
+  '<div class="card" id="api-' + a.id + '"><h3>' + esc(a.name) + ' <span class="tag ' + tagCls[a.tag] + '">' + a.tl + '</span></h3>' +
+  '<p>' + a.usage + '</p><div class="ba"><div class="bf"><h4>Before this PR</h4><pre><code class="language-' + a.lang[0] + '">' + esc(a.before) + '</code></pre></div>' +
+  '<div class="af"><h4>After this PR</h4><pre><code class="language-' + a.lang[1] + '">' + esc(a.after) + '</code></pre></div></div>' +
+  '<strong style="font-size:14px">Worth checking</strong><ul class="notes">' + NOTES[a.id].map(n => '<li>' + n + '</li>').join('') + '<li>' + refs(a.r) + '</li></ul></div>').join('');
+
+// highlighting
+function shHL(src) {
+  return src.split('\n').map(line => {
+    if (/^\s*#/.test(line)) return '<span class="sh-com">' + esc(line) + '</span>';
+    let com = '', body = line;
+    const m = body.match(/^(.*?\S)(\s+#\s.*)$/);
+    if (m) { body = m[1]; com = '<span class="sh-com">' + esc(m[2]) + '</span>'; }
+    const cont = /^\s/.test(body);
+    let first = !cont;
+    const out = body.replace(/("[^"]*"|'[^']*')|(\s--?[A-Za-z][\w.-]*)|(->|<-)|(\S+)/g, (all, str, flag, arr, word) => {
+      if (str) return '<span class="sh-str">' + esc(str) + '</span>';
+      if (flag) { first = false; return esc(flag.slice(0, 1)) + '<span class="sh-flag">' + esc(flag.slice(1)) + '</span>'; }
+      if (arr) return '<span class="sh-arr">' + esc(arr) + '</span>';
+      if (first && !/^[$]$/.test(word)) { first = false; return '<span class="sh-cmd">' + esc(word) + '</span>'; }
+      return esc(word);
+    });
+    return out + com;
+  }).join('\n');
+}
+document.querySelectorAll('pre code').forEach(el => {
+  try {
+    if (el.classList.contains('language-bash')) el.innerHTML = shHL(el.textContent);
+    else if (!el.classList.contains('language-text') && window.hljs) hljs.highlightElement(el);
+  } catch (e) {}
+});
+
+// risks
+const RISKS = [
+  {sev: 'Check', cls: 'check', title: 'On by default, it spends a model request while nobody is at the keyboard', body: 'Every TUI or ACP session above 100,000 tokens makes one summary request after the delay. When the cache lifetime is known the run is skipped once it has expired, but for local servers, older OpenAI models and gateways the lifetime is unknown, so the delay is a flat 30 minutes and the request may hit a cold cache at full price. Is default-on the right choice for those, or should they opt in?', r: [['internal/app/idle_compaction.go', 57], ['internal/app/idle_compaction.go', 64], ['internal/agent/idle_compaction.go', 231]]},
+  {sev: 'Check', cls: 'check', title: 'Cache lifetimes come from model-name heuristics', body: 'Anthropic is detected by <code>claude-</code> in the model name or the host, and OpenAI\'s 30-minute default is assumed for <code>gpt-5.6</code> and later on <code>api.openai.com</code>. A renamed model, a proxy, or a change in provider policy silently changes whether the cache is warm. Who keeps these rules current, and is a test pinned to them?', r: [['internal/app/idle_compaction.go', 55], ['internal/app/idle_compaction.go', 71], ['internal/app/idle_compaction.go', 111]]},
+  {sev: 'Check', cls: 'check', title: 'Correctness rests on every mutating entry point taking the guard', body: 'The timer and the execution lock only stay consistent if each way of changing the session calls <code>enterIdleActivity</code> or <code>HoldIdleCompaction</code>. This PR adds the call to about a dozen entry points (turns, <code>/compact</code>, model and runtime switches, plan mode, integrations, ACP config). Is there a test or lint that would catch a new entry point that forgets it?', r: [['internal/agent/agent.go', 403], ['internal/agent/agent.go', 723], ['internal/agent/plan_mode.go', 11], ['internal/agent/compaction.go', 23]]},
+  {sev: 'Check', cls: 'check', title: 'ACP set_config_option now refuses to run during a turn', body: 'The call takes the session\'s turn gate and returns <code>-32000</code> when a prompt is active. It is needed so the model or mode does not change under a running summary, but it also changes behaviour for clients that switch model mid-turn. Should it wait (as prompts do) rather than fail?', r: [['internal/app/acp.go', 1162], ['internal/app/acp.go', 1166]]},
+  {sev: 'Minor', cls: 'minor', title: 'Warnings list appended without a lock', body: '<code>idlePolicyWarnings</code> is appended from the policy callback in <code>openSession</code> and read later in <code>notifyAfterResponse</code>. The two probably never overlap, but the struct\'s other mutable fields are guarded by <code>mu</code>. Is that ordering guaranteed?', r: [['internal/app/acp.go', 1660], ['internal/app/acp.go', 869]]},
+  {sev: 'Minor', cls: 'minor', title: 'Only OpenAI-compatible requests can be replayed', body: '<code>CanSummarize</code> is false unless the request went through the OpenAI-style provider, and the replay assumes that provider\'s body layout. Other providers silently never compact while idle. Should the docs say which providers are supported?', r: [['lib/llm/idle_compaction.go', 38], ['lib/llm/openai.go', 1046]]},
+];
+document.getElementById('risks-list').innerHTML = RISKS.map(x =>
+  '<div class="risk ' + x.cls + '"><div class="sev">' + x.sev + '</div><h3>' + x.title + '</h3><p>' + x.body + '</p><p>' + refs(x.r) + '</p></div>').join('');
+</script>
+</body>
+</html>

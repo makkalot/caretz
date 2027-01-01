@@ -38,6 +38,7 @@ type versionedMessage struct {
 }
 
 type summaryMetadata struct {
+	Idle                 bool
 	CompactionScope      string
 	ActiveUserVersion    uint64
 	CoversThroughVersion uint64
@@ -446,6 +447,55 @@ func (cm *CompactionManager) GetSummaryPromptEventWithActiveRequest(originatorID
 	return cm.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, activeUserRequest, cm.contextWindow, pendingUser)
 }
 
+// IdleSummaryPrompt chooses the regular between-turn cut without copying
+// the conversation into the instruction appended to the cached request.
+func (cm *CompactionManager) IdleSummaryPrompt(id string, before int, taskState string) (*types.Event, error) {
+	view, err := cm.rawContext(id)
+	if err != nil {
+		return nil, err
+	}
+	history := view.context()
+	if validation := validateConversationForRestore(history); len(validation.Findings) != 0 {
+		return nil, nil
+	}
+	messages := versionedMessagesOnly(view.items)
+	cut := alignToUserTurnBoundary(messages, cm.findConversationCut(messages, history, true))
+	if cut <= 0 || cut >= len(messages) {
+		return nil, nil
+	}
+	recent := append(slices.Clone(messages[cut:]), llm.Message{Role: llm.RoleUser})
+	recent = cm.replay(recent)[:len(recent)-1]
+	kept := applyTokenCalibration(estimateTokens(recent, nil, cm.systemPromptTokens), cm.TokenEstimateMultiplier()) - cm.EstimateTokens(nil, nil)
+	if kept+cm.SummaryTokens() > before*9/10 {
+		return nil, nil
+	}
+	turns := 0
+	for _, msg := range messages[cut:] {
+		if msg.Role == llm.RoleUser && !msg.Synthetic {
+			turns++
+		}
+	}
+	if turns == 0 {
+		return nil, nil
+	}
+	retainedStart := []rune(messages[cut].Content)
+	prompt := fmt.Sprintf("Summarize only the conversation before the last %d real user turns preceding this instruction. The turn whose first user message starts with %q and all later turns will be retained verbatim. Incorporate earlier summaries, decisions, open work, and facts needed to continue. Return only the summary, without calling tools.", turns, string(retainedStart[:min(120, len(retainedStart))]))
+	if taskState != "" {
+		prompt += "\n\nCurrent task state:\n" + taskState
+	}
+	return eventing.NewSummaryPromptCreatedWithMetadata(id, "idle", 0, prompt, conversationScope, 0, view.items[cut-1].event.Originator.Version), nil
+}
+
+// RebuildIdleContext also works after a partially written summary. It does
+// not reset the token estimate while the interactive editor is reading it.
+func (cm *CompactionManager) RebuildIdleContext(id string) ([]llm.Message, error) {
+	view, err := cm.rawContext(id)
+	if err != nil {
+		return nil, err
+	}
+	return view.context(), nil
+}
+
 func (cm *CompactionManager) GetSummaryPromptEventWithContextLimit(originatorID string, parentOriginatorID string, parentOriginatorVersion uint64, renderedTaskState string, effectiveContextWindow int) (*types.Event, error) {
 	return cm.GetSummaryPromptEventWithContextLimitAndActiveRequest(originatorID, parentOriginatorID, parentOriginatorVersion, renderedTaskState, "", effectiveContextWindow, false)
 }
@@ -712,6 +762,9 @@ func (cm *CompactionManager) rawContext(originatorID string) (rawView, error) {
 		}
 		return rawView{items: items, summary: summary, summaryAt: 0, scope: activeToolChainScope}, nil
 	}
+	if meta.Idle {
+		return rawView{items: items, summary: summary, summaryAt: 0, scope: conversationScope}, nil
+	}
 	// [recent turns kept before the summary][summary][newer messages]
 	at := 0
 	for at < len(items) && items[at].event.Originator.Version < lastSummaryEvent.Originator.Version {
@@ -885,6 +938,7 @@ func summaryEventMetadata(e *types.Event) (summaryMetadata, bool) {
 		return summaryMetadata{}, false
 	}
 	return summaryMetadata{
+		Idle:                 payload.ParentOriginatorID == "idle",
 		CompactionScope:      payload.CompactionScope,
 		ActiveUserVersion:    payload.ActiveUserVersion,
 		CoversThroughVersion: payload.CoversThroughVersion,

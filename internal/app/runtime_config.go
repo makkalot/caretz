@@ -434,6 +434,10 @@ type baseFlagValues struct {
 	// PeerBot is set when this process runs a peer bot, which ignores a
 	// profile's main block.
 	PeerBot bool
+
+	NoIdleCompaction        bool   `flag:"no-idle-compaction" help:"Disable background idle compaction (overrides CARETZ_IDLE_COMPACTION)" group:"Model and context"`
+	IdleCompactionAfter     string `flag:"idle-compaction-after" help:"Override the idle compaction delay (overrides CARETZ_IDLE_COMPACTION_AFTER)" group:"Model and context"`
+	IdleCompactionMinTokens int    `flag:"idle-compaction-min-tokens" help:"Minimum conversation tokens for idle compaction (overrides CARETZ_IDLE_COMPACTION_MIN_TOKENS)" group:"Model and context"`
 }
 
 func prepareBaseFlags(values *baseFlagValues) {
@@ -443,6 +447,9 @@ func prepareBaseFlags(values *baseFlagValues) {
 
 func recordBaseFlagVisits(parsed clicmd.ParsedOptions, values *baseFlagValues) {
 	values.Changed = map[string]bool{}
+	for _, name := range []string{"no-idle-compaction", "idle-compaction-after", "idle-compaction-min-tokens"} {
+		values.Changed[name] = parsed.Changed(name)
+	}
 	for _, name := range []string{"profile", "api-key", "base-url", "model", "reasoning", "no-model-discovery", "context-window", "reserved-tokens", "keep-recent-tokens", "summary-tokens", "llm-timeout", "llm-max-attempts", "permission-timeout", "system-prompt", "system-prompt-file", "tools", "disable-tool", "tasks", "no-tasks", "memory", "no-memory", "allow-docker", "allow-loopback", "ask-sandbox-off", "session-exec", "unrestricted-network", "plan", "read-root", "writable-root", "network-allow", "sandbox-env", "sandbox-env-file", "config-root", "incognito", "output", "theme", "loop-guard-check-every"} {
 		if parsed.Changed(name) {
 			values.Changed[name] = true

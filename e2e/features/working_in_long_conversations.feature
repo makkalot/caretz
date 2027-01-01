@@ -4,6 +4,19 @@ Feature: Working in long conversations
   I want caretz to keep going when a conversation outgrows the model's context window
   So that long sessions don't stop or forget what we were doing
 
+  # Test: TestIdleCompactionQueuesPrompt (e2e/compaction_test.go)
+  Scenario: a message waits for background compaction and uses the summary
+    Caretz summarizes a long open session while I am away. A message typed during compaction waits while the summary is saved, and the original conversation remains available.
+    Given my shell has CARETZ_IDLE_COMPACTION_AFTER set to "250ms"
+    And my shell has CARETZ_IDLE_COMPACTION_MIN_TOKENS set to "32"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "10"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "64"
+    And the assistant replies "I mapped the original investigation"
+    And the assistant replies "A recent answer worth keeping"
+    When I leave a long session open and send two messages during compaction
+    Then the summary reuses the previous request and both queued messages are sent in order
+    And the saved session still has the original conversation and reopens without another summary
+
   # Test: TestCompactionKeepsWorking (e2e/compaction_test.go)
   Scenario: caretz summarizes the conversation and keeps working
     When the conversation no longer fits, caretz replaces older messages with a summary written by the assistant. The assistant can still use its tools afterwards.
@@ -243,3 +256,113 @@ Feature: Working in long conversations
     And the conversation the assistant received contains "<summary>\nFixing the token check; read parts 1-10"
     And the conversation the assistant received does not contain "part 1 part 1"
     And the conversation the assistant received does not contain "part 10 part 10"
+
+  # Test: TestIdleCompactionRejectsWorkspaceSettings/idleCompaction (e2e/idle_compaction_test.go)
+  Scenario: untrusted workspace idleCompaction is rejected before contacting the model
+    Given a file ".caretz/config.json" containing:
+      """
+      {"idleCompaction":true}
+      """
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "is not allowed in workspace config"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsWorkspaceSettings/IdleCompaction (e2e/idle_compaction_test.go)
+  Scenario: untrusted workspace IdleCompaction is rejected before contacting the model
+    Given a file ".caretz/config.json" containing:
+      """
+      {"IdleCompaction":true}
+      """
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "is not allowed in workspace config"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_delay_flag (e2e/idle_compaction_test.go)
+  Scenario: invalid delay flag is rejected before contacting the model
+    When I ask caretz "Start work" with --idle-compaction-after soon
+    Then caretz exits with an error
+    And caretz's error output contains "idleCompactionAfter must be a positive duration"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_minimum_flag (e2e/idle_compaction_test.go)
+  Scenario: invalid minimum flag is rejected before contacting the model
+    When I ask caretz "Start work" with --idle-compaction-min-tokens 0
+    Then caretz exits with an error
+    And caretz's error output contains "idleCompactionMinTokens must be positive"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_environment_switch (e2e/idle_compaction_test.go)
+  Scenario: invalid environment switch is rejected before contacting the model
+    Given my shell has CARETZ_IDLE_COMPACTION set to "sometimes"
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "CARETZ_IDLE_COMPACTION must be a boolean"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_environment_delay (e2e/idle_compaction_test.go)
+  Scenario: invalid environment delay is rejected before contacting the model
+    Given my shell has CARETZ_IDLE_COMPACTION_AFTER set to "-1s"
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "idleCompactionAfter must be a positive duration"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_environment_minimum (e2e/idle_compaction_test.go)
+  Scenario: invalid environment minimum is rejected before contacting the model
+    Given my shell has CARETZ_IDLE_COMPACTION_MIN_TOKENS set to "many"
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "CARETZ_IDLE_COMPACTION_MIN_TOKENS must be a positive integer"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_root_idle_setting (e2e/idle_compaction_test.go)
+  Scenario: invalid root idle setting is rejected before contacting the model
+    Given my caretz config is:
+      """
+      {"idleCompactionAfter":"0s"}
+      """
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "idleCompactionAfter must be a positive duration"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsInvalidSettings/invalid_model_idle_setting (e2e/idle_compaction_test.go)
+  Scenario: invalid model idle setting is rejected before contacting the model
+    Given my caretz config is:
+      """
+      {"provider":{"test":{"options":{"baseURL":"$MODEL_ENDPOINT"},"models":{"test":{"limit":{"idleCompactionMinTokens":-1}}}}}}
+      """
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "idleCompactionMinTokens must be positive"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionFailedSummaryReleasesQueuedPrompt (e2e/idle_compaction_test.go)
+  Scenario: a failed idle summary releases a queued message without running its tool
+    Given my shell has CARETZ_IDLE_COMPACTION_AFTER set to "250ms"
+    And my shell has CARETZ_IDLE_COMPACTION_MIN_TOKENS set to "1"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "10"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "64"
+    And the assistant replies "Original investigation"
+    And the assistant replies "Recent answer"
+    When I send a message while the idle summary is in progress
+    Then caretz contacted the assistant 4 times
+    And the file "idle-tool-ran" does not exist
+    And the queued request uses the original conversation
+
+  # Test: TestInteractiveTUICompactsWhileIdle (e2e/idle_compaction_test.go)
+  Scenario: an open terminal session reports idle compaction once
+    Given my shell has CARETZ_IDLE_COMPACTION_AFTER set to "250ms"
+    And my shell has CARETZ_IDLE_COMPACTION_MIN_TOKENS set to "1"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "10"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "64"
+    And the assistant replies "Older results"
+    And the assistant replies "Recent answer"
+    And the assistant summarizes the conversation as "Saved terminal summary"
+    When I leave an interactive terminal session open until it saves a summary
+    Then caretz finishes successfully
+    And caretz contacted the assistant 3 times
+    And caretz's error output contains "Compacted while idle"
+    And the terminal prints just one compaction notice

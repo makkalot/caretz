@@ -22,6 +22,7 @@ type AgentTurn struct {
 	Message                 llm.Message
 	Summary                 bool
 	Stop                    <-chan struct{}
+	captureRequest          func(llm.CapturedRequest)
 }
 
 // AgentLoop owns the executable agent loop state: model runtime, tools, active

@@ -48,6 +48,7 @@ type AgentSession struct {
 	eventSessionStore       *ctxstore.EventSessionStore
 	subagentModelResolver   SubagentModelResolver
 	executionMu             executionLock
+	idle                    idleCompactionState
 	lifecycleCtx            context.Context
 	lifecycleCancel         context.CancelFunc
 	asyncRequests           eventing.Subscription
@@ -399,6 +400,7 @@ func (a *AgentSession) Call(ctx context.Context, prompt string) (*llm.Response, 
 // CallUserEvent accepts a new adapter user event only after acquiring the
 // session. accepted runs after the audit append, before model execution.
 func (a *AgentSession) CallUserEvent(ctx context.Context, e *types.Event, accepted func()) (*llm.Response, error) {
+	defer a.enterIdleActivity()()
 	if err := a.executionMu.LockContext(ctx); err != nil {
 		return nil, err
 	}
@@ -422,6 +424,7 @@ func (a *AgentSession) CallUserEvent(ctx context.Context, e *types.Event, accept
 }
 
 func (a *AgentSession) CallUntilStop(ctx context.Context, prompt string, stop <-chan struct{}) (*llm.Response, error) {
+	defer a.enterIdleActivity()()
 	if err := a.executionMu.LockContext(ctx); err != nil {
 		return nil, err
 	}
@@ -432,6 +435,7 @@ func (a *AgentSession) CallUntilStop(ctx context.Context, prompt string, stop <-
 // CallUntilStopWithPermissions runs one foreground turn that may pause for a
 // decision through PendingPermissions and ResolvePermission.
 func (a *AgentSession) CallUntilStopWithPermissions(ctx context.Context, prompt string, stop <-chan struct{}) (*llm.Response, error) {
+	defer a.enterIdleActivity()()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -476,6 +480,7 @@ func (a *AgentSession) ProcessUserEvent(ctx context.Context, e *types.Event) (*l
 }
 
 func (a *AgentSession) ProcessUserEventUntilStop(ctx context.Context, e *types.Event, stop <-chan struct{}) (*llm.Response, error) {
+	defer a.enterIdleActivity()()
 	if err := a.executionMu.LockContext(ctx); err != nil {
 		return nil, err
 	}
@@ -484,6 +489,9 @@ func (a *AgentSession) ProcessUserEventUntilStop(ctx context.Context, e *types.E
 }
 
 func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.Event, stop <-chan struct{}) (response *llm.Response, returnErr error) {
+	if err := a.reconcileIdleContext(); err != nil {
+		return nil, err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -654,12 +662,15 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 	if a.subagentModelResolver != nil {
 		toolCtx = tools.WithLocalImageModelResolver(toolCtx, a.resolveLocalImageModel)
 	}
+	var idleRequest llm.CapturedRequest
+	captureRequest, idleGeneration := a.idleRequestCapture(&idleRequest)
 	resp, err := a.Run(toolCtx, AgentTurn{
 		OriginatorID:            newEvent.Originator.ID,
 		ParentOriginatorID:      e.Originator.ID,
 		ParentOriginatorVersion: e.Originator.Version,
 		Message:                 *newLLMmessage,
 		Stop:                    stop,
+		captureRequest:          captureRequest,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -680,14 +691,19 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 	}
 
 	if ctx.Err() == nil && a.contextManager != nil && a.contextManager.IsCompactionRequired(a.nextTurnHistory(), a.llmToolDefinitions) {
-		if _, err := a.compactContext(ctx, newEvent.Originator.ID, e.Originator.ID, e.Originator.Version, "post-response", newLLMmessage.Content); err != nil {
+		result, err := a.compactContext(ctx, newEvent.Originator.ID, e.Originator.ID, e.Originator.Version, "post-response", newLLMmessage.Content)
+		if err != nil {
 			if ctx.Err() != nil {
 				return resp, nil
 			}
 			return nil, err
 		}
+		if result != nil && result.Compacted {
+			return resp, nil
+		}
 	}
 
+	a.scheduleIdleCompaction(idleRequest, resp.Message, idleGeneration)
 	return resp, nil
 }
 
@@ -702,6 +718,24 @@ func agentTurnStatus(err error, ctx context.Context) string {
 		return eventing.AgentTurnCancelled
 	}
 	return eventing.AgentTurnFailed
+}
+
+func (a *AgentSession) SwitchModel(provider llm.Provider, contextWindow, reservedTokens, keepRecentTokens int, summaryTokens ...int) error {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	return a.AgentLoop.SwitchModel(provider, contextWindow, reservedTokens, keepRecentTokens, summaryTokens...)
+}
+
+func (a *AgentSession) SwitchRuntime(registry *tools.Registry, prompt string) error {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	return a.AgentLoop.SwitchRuntime(registry, prompt)
 }
 
 func (a *AgentLoop) SwitchModel(provider llm.Provider, contextWindow, reservedTokens, keepRecentTokens int, summaryTokens ...int) error {
@@ -749,6 +783,11 @@ func (a *AgentSession) SwitchSessionRuntime(toolRegistry *tools.Registry, system
 	if toolRegistry == nil {
 		return fmt.Errorf("tool registry is required")
 	}
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
 	if a.ownsSessionExecution && a.toolRegistry != nil {
 		_ = a.toolRegistry.CloseSessionExecution()
 	}
@@ -1054,9 +1093,11 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 
 		requestMessages := loopGuard.request(messages)
 		requestEstimate := 0
+		contextEstimate := 0
 		if a.contextManager != nil && !summary {
 			requestEstimate = a.contextManager.EstimateRawTokens(requestMessages, toolDefs)
-			a.logger.Info("%s #%d → ~%d tokens msgs=%d", requestKind, iteration, a.contextManager.EstimateTokens(requestMessages, toolDefs), len(requestMessages))
+			contextEstimate = a.contextManager.EstimateTokens(requestMessages, toolDefs)
+			a.logger.Info("%s #%d → ~%d tokens msgs=%d", requestKind, iteration, contextEstimate, len(requestMessages))
 			a.logger.Debug("Iteration %d: raw request tokens=%d multiplier=%.2f",
 				iteration, requestEstimate, a.contextManager.TokenEstimateMultiplier())
 		} else {
@@ -1075,6 +1116,10 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		requestCtx = llm.WithReasoningHandler(requestCtx, func(update llm.ReasoningUpdate) {
 			a.publishLLMReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, update)
 		})
+		if !summary && turn.captureRequest != nil {
+			requestCtx = llm.WithRequestCapture(requestCtx, turn.captureRequest)
+			requestCtx = llm.WithRequestTokenEstimate(requestCtx, contextEstimate)
+		}
 		if !summary {
 			a.publishLLMReasoningStarted(originatorID, parentOriginatorID, parentOriginatorVersion)
 		}

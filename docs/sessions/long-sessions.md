@@ -18,6 +18,18 @@ stays on disk. Check or compact an interactive session directly:
 Most users only need to configure the model's real context limit. To tune the
 budgets, see [Compaction budgets](../config/compaction.md).
 
+## Compaction While Idle
+
+Leave a long TUI or ACP session open and Caretz can summarize older turns while
+you are away. This starts at 100,000 conversation tokens by default and keeps
+recent turns verbatim. It reuses the preceding request's prompt prefix, which
+can lower summary costs when that prefix is still cached.
+
+Caretz shows `Compacted while idle` with the before and after token counts.
+If you send a message during compaction, it waits for the summary and then
+sends your message. Opening a saved session starts no timer until a new turn
+runs. To turn the feature off for a run, pass `--no-idle-compaction`.
+
 ## How Compaction Works
 
 Caretz estimates usage against the configured context window. It reserves room

@@ -968,6 +968,9 @@ func (o *CLIOutput) HandleCompactionCompletedCreated(e *types.Event) error {
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return err
 	}
+	if payload.Reason == "idle" {
+		return nil // The interactive frontend has already shown the idle notice.
+	}
 
 	ctxTokens := payload.AfterTokens
 	if o.mode == ModeCompact {

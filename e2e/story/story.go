@@ -124,6 +124,21 @@ func (s *Story) Given() *Given { return &Given{s} }
 // When starts the action phase.
 func (s *Story) When() *When { return &When{s} }
 
+// UseACP records a sequence driven through an open ACP connection.
+func (w *When) UseACP(description string, run func(*harness.Env) *harness.Result) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, description, nil)
+	w.s.Res = run(w.s.Env)
+	return w
+}
+
+func (w *When) UseTUI(description, input string, done func() bool, flags ...string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, description, nil)
+	w.s.Res = w.s.Env.RunUntilWithInput(input, done, flags...)
+	return w
+}
+
 // Then starts the assertion phase. It fails the test if caretz has not run.
 func (s *Story) Then() *Then {
 	s.t.Helper()

@@ -375,6 +375,7 @@ func (a *AgentSession) withExecution(run func() error) error {
 }
 
 func (a *AgentSession) withExecutionContext(ctx context.Context, run func() error) error {
+	defer a.enterIdleActivity()()
 	if err := a.executionMu.LockContext(ctx); err != nil {
 		return err
 	}
@@ -1009,6 +1010,11 @@ func (a *AgentSession) runAsyncSubagent(ctx context.Context, request eventing.As
 }
 
 func (a *AgentSession) InstallIntegration(factory sessiontools.Factory) error {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
 	if factory == nil {
 		return fmt.Errorf("session integration factory is nil")
 	}
@@ -1063,6 +1069,7 @@ func (a *AgentSession) Integration(name string) (sessiontools.Integration, bool)
 func (a *AgentSession) Close() error {
 	var closeErr error
 	a.closeOnce.Do(func() {
+		a.StopIdleCompaction()
 		a.integrationMu.Lock()
 		integrations := make([]sessiontools.Integration, 0, len(a.integrations))
 		for _, integration := range a.integrations {
