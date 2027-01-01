@@ -463,7 +463,9 @@ func (cm *CompactionManager) IdleSummaryPrompt(id string, before int, taskState 
 	if cut <= 0 || cut >= len(messages) {
 		return nil, nil
 	}
-	kept := cm.EstimateTokens(messages[cut:], nil) - cm.EstimateTokens(nil, nil)
+	recent := append(slices.Clone(messages[cut:]), llm.Message{Role: llm.RoleUser})
+	recent = cm.replay(recent)[:len(recent)-1]
+	kept := applyTokenCalibration(estimateTokens(recent, nil, cm.systemPromptTokens), cm.TokenEstimateMultiplier()) - cm.EstimateTokens(nil, nil)
 	if kept+cm.SummaryTokens() > before*9/10 {
 		return nil, nil
 	}

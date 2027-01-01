@@ -1040,10 +1040,10 @@ func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any,
 		return nil, err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
-		p.captureRequest(ctx, path, body, stream, started, req.Header.Get(chatGPTTurnStateHeader))
 		if p.chatGPTPlan {
 			captureChatGPTTurnState(ctx, resp)
 		}
+		p.captureRequest(ctx, path, body, stream, started, cmp.Or(turnStateFromContext(ctx).get(), req.Header.Get(chatGPTTurnStateHeader)))
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()

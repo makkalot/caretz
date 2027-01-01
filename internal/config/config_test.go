@@ -169,6 +169,32 @@ func TestLoad_RejectsProviderInWorkspaceConfig(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsIdleCompactionInWorkspaceConfig(t *testing.T) {
+	tmp := t.TempDir()
+	home, project := filepath.Join(tmp, "home.json"), filepath.Join(tmp, "project.json")
+	writeFile(t, home, `{"idleCompaction":false}`)
+	for field, value := range map[string]string{"idleCompaction": "true", "idleCompactionAfter": `"1ms"`, "idleCompactionMinTokens": "1"} {
+		t.Run(field, func(t *testing.T) {
+			writeFile(t, project, `{"`+field+`":`+value+`}`)
+			if _, err := Load(home, project); err == nil || !strings.Contains(err.Error(), field+" is not allowed in workspace config") {
+				t.Fatalf("Load error = %v, want workspace setting rejection", err)
+			}
+		})
+	}
+}
+
+func TestIdleSettingsResolveAPIModelID(t *testing.T) {
+	disabled := false
+	cfg := Config{Provider: map[string]Provider{"openai": {Models: map[string]Model{
+		"work": {Model: "gpt-5.6", Limit: Limit{IdleCompactionSettings: IdleCompactionSettings{IdleCompaction: &disabled}}},
+	}}}}
+	for _, ref := range []string{"openai/work", "openai/gpt-5.6"} {
+		if got := cfg.IdleSettingsFor(ref).IdleCompaction; got == nil || *got {
+			t.Fatalf("idle compaction was not disabled for %s", ref)
+		}
+	}
+}
+
 func TestLoad_WorkspaceActiveModelSelectsHomeProvider(t *testing.T) {
 	tmp := t.TempDir()
 	homePath := filepath.Join(tmp, "home.json")

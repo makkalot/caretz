@@ -663,13 +663,14 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		toolCtx = tools.WithLocalImageModelResolver(toolCtx, a.resolveLocalImageModel)
 	}
 	var idleRequest llm.CapturedRequest
-	toolCtx = a.captureIdleRequest(toolCtx, &idleRequest)
+	captureRequest, idleGeneration := a.idleRequestCapture(&idleRequest)
 	resp, err := a.Run(toolCtx, AgentTurn{
 		OriginatorID:            newEvent.Originator.ID,
 		ParentOriginatorID:      e.Originator.ID,
 		ParentOriginatorVersion: e.Originator.Version,
 		Message:                 *newLLMmessage,
 		Stop:                    stop,
+		captureRequest:          captureRequest,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -702,7 +703,7 @@ func (a *AgentSession) processUserEventUntilStop(ctx context.Context, e *types.E
 		}
 	}
 
-	a.scheduleIdleCompaction(idleRequest, resp.Message)
+	a.scheduleIdleCompaction(idleRequest, resp.Message, idleGeneration)
 	return resp, nil
 }
 
@@ -717,6 +718,24 @@ func agentTurnStatus(err error, ctx context.Context) string {
 		return eventing.AgentTurnCancelled
 	}
 	return eventing.AgentTurnFailed
+}
+
+func (a *AgentSession) SwitchModel(provider llm.Provider, contextWindow, reservedTokens, keepRecentTokens int, summaryTokens ...int) error {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	return a.AgentLoop.SwitchModel(provider, contextWindow, reservedTokens, keepRecentTokens, summaryTokens...)
+}
+
+func (a *AgentSession) SwitchRuntime(registry *tools.Registry, prompt string) error {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	return a.AgentLoop.SwitchRuntime(registry, prompt)
 }
 
 func (a *AgentLoop) SwitchModel(provider llm.Provider, contextWindow, reservedTokens, keepRecentTokens int, summaryTokens ...int) error {
@@ -764,6 +783,11 @@ func (a *AgentSession) SwitchSessionRuntime(toolRegistry *tools.Registry, system
 	if toolRegistry == nil {
 		return fmt.Errorf("tool registry is required")
 	}
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
 	if a.ownsSessionExecution && a.toolRegistry != nil {
 		_ = a.toolRegistry.CloseSessionExecution()
 	}
@@ -1092,7 +1116,8 @@ func (a *AgentLoop) run(ctx context.Context, turn AgentTurn) (*llm.Response, err
 		requestCtx = llm.WithReasoningHandler(requestCtx, func(update llm.ReasoningUpdate) {
 			a.publishLLMReasoning(originatorID, parentOriginatorID, parentOriginatorVersion, update)
 		})
-		if !summary {
+		if !summary && turn.captureRequest != nil {
+			requestCtx = llm.WithRequestCapture(requestCtx, turn.captureRequest)
 			requestCtx = llm.WithRequestTokenEstimate(requestCtx, contextEstimate)
 		}
 		if !summary {

@@ -14,6 +14,7 @@ func TestIdleSummaryPreservesWirePrefix(t *testing.T) {
 	for _, protocol := range []string{ProtocolChatCompletions, ProtocolResponses} {
 		t.Run(protocol, func(t *testing.T) {
 			requests := make(chan map[string]json.RawMessage, 2)
+			routing := make(chan string, 2)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var fields map[string]json.RawMessage
 				if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
@@ -22,6 +23,8 @@ func TestIdleSummaryPreservesWirePrefix(t *testing.T) {
 					return
 				}
 				requests <- fields
+				routing <- r.Header.Get(chatGPTTurnStateHeader)
+				w.Header().Set(chatGPTTurnStateHeader, "sticky-turn")
 				w.Header().Set("Content-Type", "text/event-stream")
 				if protocol == ProtocolResponses {
 					_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"answer\"}]}]}}\n\n")
@@ -31,7 +34,7 @@ func TestIdleSummaryPreservesWirePrefix(t *testing.T) {
 			}))
 			defer server.Close()
 			p := NewOpenAIProviderWithOptions("key", server.URL, "deepseek-test", OpenAIProviderOptions{
-				Protocol: protocol, ReasoningReplay: ReasoningReplayOptions{Mode: ReplayCurrentTurn},
+				Protocol: protocol, ChatGPTPlan: protocol == ProtocolResponses, ReasoningReplay: ReasoningReplayOptions{Mode: ReplayCurrentTurn},
 				Params: map[string]json.RawMessage{"tool_choice": json.RawMessage(`"auto"`)},
 			}).(*openAIProvider)
 			text, reasoning := "earlier step", "cached thinking"
@@ -46,7 +49,7 @@ func TestIdleSummaryPreservesWirePrefix(t *testing.T) {
 				msg.Reasoning = &ChatReasoning{Model: p.model, Source: p.reasoningSource, Content: &reasoning}
 			}
 			var captured CapturedRequest
-			ctx := WithRequestCapture(WithSessionID(contextWithTimeout(t), "session-id"), func(r CapturedRequest) { captured = r })
+			ctx := WithRequestCapture(WithTurnState(WithSessionID(contextWithTimeout(t), "session-id")), func(r CapturedRequest) { captured = r })
 			_, err := p.ChatContext(ctx, "stable instructions", []Message{{Role: RoleUser, Content: "start"}, msg}, []ToolDefinition{
 				{Name: "read", Parameters: map[string]any{"type": "object"}},
 				{Name: "write", Parameters: map[string]any{"type": "object"}},
@@ -58,6 +61,10 @@ func TestIdleSummaryPreservesWirePrefix(t *testing.T) {
 				t.Fatal(err)
 			}
 			normal, summary := <-requests, <-requests
+			firstRoute, summaryRoute := <-routing, <-routing
+			if firstRoute != "" || (protocol == ProtocolResponses && summaryRoute != "sticky-turn") {
+				t.Fatalf("unexpected ChatGPT routing: first=%q summary=%q", firstRoute, summaryRoute)
+			}
 			var prefix, appended []json.RawMessage
 			_ = json.Unmarshal(normal[field], &prefix)
 			_ = json.Unmarshal(summary[field], &appended)

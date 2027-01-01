@@ -81,24 +81,26 @@ type ACPServer interface {
 }
 
 type acpSession struct {
-	modelNotices    []string
-	id              string
-	cwd             string
-	debugLogPath    string
-	session         *agent.AgentSession
-	slashCommands   *slashcmd.Registry
-	activeModelRef  string
-	activeReasoning string
-	activeMode      string
-	mu              sync.Mutex
-	active          *acpTurn
-	idlePromptTail  chan struct{}
-	reasoningMu     sync.Mutex
-	reasoningDeltas map[string]bool
-	reasoningIDs    map[string]string
-	subagentSeq     uint64
-	statusSeq       uint64
-	fileSender      *acpFileSender
+	modelNotices       []string
+	id                 string
+	cwd                string
+	debugLogPath       string
+	session            *agent.AgentSession
+	slashCommands      *slashcmd.Registry
+	activeModelRef     string
+	activeReasoning    string
+	activeMode         string
+	mu                 sync.Mutex
+	active             *acpTurn
+	idlePromptTail     chan struct{}
+	idlePromptCancels  map[chan struct{}]context.CancelFunc
+	idlePolicyWarnings []string
+	reasoningMu        sync.Mutex
+	reasoningDeltas    map[string]bool
+	reasoningIDs       map[string]string
+	subagentSeq        uint64
+	statusSeq          uint64
+	fileSender         *acpFileSender
 	// clientMessages holds the ids of user messages the client sent with
 	// session/prompt, which the prompt echoes itself. Every other user
 	// message, such as the one a peer bot's message starts a turn with, is
@@ -431,8 +433,11 @@ func (s *acpServer) Serve(ctx context.Context) error {
 			s.logRequestResult(req, rpcErr)
 			continue
 		}
-		run := func(req acpRequest) {
+		run := func(ctx context.Context, req acpRequest, finish func()) {
 			result, rpcErr := s.handle(ctx, req)
+			if finish != nil {
+				finish()
+			}
 			s.logRequestResult(req, rpcErr)
 			resp := acpResponse{JSONRPC: "2.0", ID: req.ID, Result: result}
 			if rpcErr != nil {
@@ -459,25 +464,30 @@ func (s *acpServer) Serve(ctx context.Context) error {
 			}
 		}
 		if req.Method == "session/prompt" {
-			previous, finished := s.queueIdlePrompt(req.Params)
+			promptCtx, previous, finish, busy := s.queueIdlePrompt(ctx, req.Params)
+			if busy {
+				s.writeResponse(acpResponse{JSONRPC: "2.0", ID: req.ID, Error: &acpError{Code: -32000, Message: "session already has an active prompt"}})
+				continue
+			}
 			wg.Add(1)
 			go func(req acpRequest) {
 				defer wg.Done()
-				if finished != nil {
-					defer close(finished)
-					if previous != nil {
-						select {
-						case <-previous:
-						case <-ctx.Done():
-							return
-						}
+				if finish != nil {
+					select {
+					case <-previous:
+					case <-promptCtx.Done():
+					}
+					if promptCtx.Err() != nil {
+						finish()
+						s.writeResponse(acpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"stopReason": "cancelled"}})
+						return
 					}
 				}
-				run(req)
+				run(promptCtx, req, finish)
 			}(req)
 			continue
 		}
-		run(req)
+		run(ctx, req, nil)
 	}
 	s.stopIdleCompactions()
 	wg.Wait()
@@ -501,32 +511,45 @@ func (s *acpServer) stopIdleCompactions() {
 
 // Admit prompts in wire order while a background summary is committing.
 // Outside this queue ACP retains its ordinary active-prompt behavior.
-func (s *acpServer) queueIdlePrompt(params json.RawMessage) (previous, finished chan struct{}) {
+func (s *acpServer) queueIdlePrompt(ctx context.Context, params json.RawMessage) (context.Context, <-chan struct{}, func(), bool) {
 	var p acpPromptParams
 	if decodeParams(params, &p) != nil {
-		return nil, nil
+		return ctx, nil, nil, false
 	}
 	session := s.getSession(p.SessionID)
 	if session == nil {
-		return nil, nil
+		return ctx, nil, nil, false
 	}
 	session.mu.Lock()
-	previous = session.idlePromptTail
-	select {
-	case <-previous:
-		previous = nil
-	default:
+	compactionDone := session.session.IdlePromptArriving()
+	if compactionDone == nil {
+		busy := session.idlePromptTail != nil
+		session.mu.Unlock()
+		return ctx, nil, nil, busy
 	}
-	compacting := session.session.IdlePromptArriving() != nil
-	if previous != nil || compacting {
-		finished = make(chan struct{})
+	previous := (<-chan struct{})(session.idlePromptTail)
+	if previous == nil {
+		previous = compactionDone
 	}
+	finished := make(chan struct{})
+	ctx, cancel := context.WithCancel(ctx)
+	if session.idlePromptCancels == nil {
+		session.idlePromptCancels = make(map[chan struct{}]context.CancelFunc)
+	}
+	session.idlePromptCancels[finished] = cancel
 	session.idlePromptTail = finished
 	session.mu.Unlock()
-	if finished != nil {
-		s.notifyStatus(session, eventing.Status{Source: "compaction", Message: "Compacting context… your message is queued."}, time.Now())
-	}
-	return previous, finished
+	s.notifyStatus(session, eventing.Status{Source: "compaction", Message: "Compacting context… your message is queued."}, time.Now())
+	return ctx, previous, func() {
+		cancel()
+		session.mu.Lock()
+		delete(session.idlePromptCancels, finished)
+		if session.idlePromptTail == finished {
+			session.idlePromptTail = nil
+		}
+		close(finished)
+		session.mu.Unlock()
+	}, false
 }
 
 func (s *acpServer) closeSessions() error {
@@ -807,6 +830,7 @@ func (s *acpServer) notifyAfterResponse(req acpRequest, result any) {
 		sessionID, _ := resultMap["sessionId"].(string)
 		if session := s.getSession(sessionID); session != nil {
 			s.notifyAvailableCommands(session)
+			s.notifyIdlePolicyWarnings(session)
 			for _, notice := range session.modelNotices {
 				s.notifyAgentText(session.id, notice, time.Now())
 			}
@@ -822,10 +846,17 @@ func (s *acpServer) notifyAfterResponse(req acpRequest, result any) {
 			return
 		}
 		s.notifyAvailableCommands(session)
+		s.notifyIdlePolicyWarnings(session)
 		for _, notice := range session.modelNotices {
 			s.notifyAgentText(session.id, notice, time.Now())
 		}
 		s.enablePeerMessaging(session)
+	}
+}
+
+func (s *acpServer) notifyIdlePolicyWarnings(session *acpSession) {
+	for _, warning := range session.idlePolicyWarnings {
+		s.notifyStatus(session, eventing.Status{Source: "compaction", Message: warning}, time.Now())
 	}
 }
 
@@ -1038,6 +1069,9 @@ func (s *acpServer) handleCancel(params json.RawMessage) (any, *acpError) {
 		return nil, invalidParams(fmt.Errorf("unknown sessionId: %s", p.SessionID))
 	}
 	session.mu.Lock()
+	for _, cancel := range session.idlePromptCancels {
+		cancel()
+	}
 	turn, background := session.active, false
 	if turn == nil && session.background != nil {
 		// No prompt is running, so stop the turn the client is watching.
@@ -1606,7 +1640,7 @@ func (s *acpServer) openSession(id, cwd string) (*acpSession, error) {
 	}
 	s.attachACPStreaming(acp)
 	s.enableIdleCompaction(acp, idleCompactionPolicy(fileConfig, runtimeSettings, s.rt.IdleCompaction, func(message string) {
-		s.notifyStatus(acp, eventing.Status{Source: "compaction", Message: message}, time.Now())
+		acp.idlePolicyWarnings = append(acp.idlePolicyWarnings, message)
 	}))
 	acp.debugf("openSession complete: mode=%s model=%s reasoning=%s", acp.activeMode, acp.activeModelRef, acp.activeReasoning)
 	return acp, nil

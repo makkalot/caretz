@@ -46,10 +46,14 @@ func idleCompactionPolicy(cfg config.Config, settings runtimeSettings, overrides
 	if options.IdleCompaction != nil && !*options.IdleCompaction {
 		return agent.IdleCompactionPolicy{}
 	}
-	endpoint, _ := url.Parse(settings.BaseURL)
-	direct := endpoint != nil && strings.EqualFold(endpoint.Hostname(), "api.openai.com")
+	endpoint, _ := url.Parse(strings.TrimSpace(settings.BaseURL))
+	host := ""
+	if endpoint != nil {
+		host = strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+	}
+	direct := host == "api.openai.com"
 	anthropic := strings.Contains(strings.ToLower(settings.Model), "claude-") || strings.HasPrefix(strings.ToLower(settings.Model), "anthropic/") ||
-		(endpoint != nil && strings.EqualFold(endpoint.Hostname(), "api.anthropic.com"))
+		host == "api.anthropic.com"
 	policy := agent.IdleCompactionPolicy{After: 30 * time.Minute, MinTokens: 100000, DisableTools: direct}
 	switch {
 	case anthropic:
@@ -95,11 +99,13 @@ func requestTTL(raw json.RawMessage) time.Duration {
 }
 
 func openAIHasDefaultTTL(model string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
 	if !strings.HasPrefix(model, "gpt-") {
 		return false
 	}
 	version, _, _ := strings.Cut(strings.TrimPrefix(model, "gpt-"), "-")
 	majorText, minorText, _ := strings.Cut(version, ".")
+	minorText, _, _ = strings.Cut(minorText, ".")
 	major, _ := strconv.Atoi(majorText)
 	minor, _ := strconv.Atoi(minorText)
 	return major > 5 || (major == 5 && minor >= 6)

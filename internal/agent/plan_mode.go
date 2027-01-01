@@ -1,11 +1,20 @@
 package agent
 
 import (
+	"context"
 	"regexp"
 	"strings"
 
 	"github.com/makkalot/caretz/lib/llm"
 )
+
+func (a *AgentSession) SetPlanMode(enabled bool) {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err == nil {
+		defer release()
+		a.AgentLoop.SetPlanMode(enabled)
+	}
+}
 
 const (
 	planModeNotice  = `<caretz-mode mode="plan">Plan mode is on. Do not edit files or make persistent workspace changes; inspect with read-only tools and propose implementation steps instead of applying them. Edit, Write, and SendFile calls fail and Bash runs in a read-only sandbox until the user switches back to build mode.</caretz-mode>`

@@ -132,6 +132,13 @@ func (w *When) UseACP(description string, run func(*harness.Env) *harness.Result
 	return w
 }
 
+func (w *When) UseTUI(description, input string, done func() bool, flags ...string) *When {
+	w.s.t.Helper()
+	w.s.record(phaseWhen, description, nil)
+	w.s.Res = w.s.Env.RunUntilWithInput(input, done, flags...)
+	return w
+}
+
 // Then starts the assertion phase. It fails the test if caretz has not run.
 func (s *Story) Then() *Then {
 	s.t.Helper()

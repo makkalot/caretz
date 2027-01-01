@@ -20,6 +20,14 @@ type CompactionResult struct {
 }
 
 func (a *AgentSession) CompactNow(ctx context.Context) (*CompactionResult, error) {
+	defer a.enterIdleActivity()()
+	if err := a.executionMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer a.executionMu.Unlock()
+	if err := a.reconcileIdleContext(); err != nil {
+		return nil, err
+	}
 	ctx = llm.WithSessionID(ctx, a.llmSessionID())
 	return a.compactContext(ctx, a.channelId, "manual-command", 0, "manual-command", "")
 }

@@ -69,9 +69,9 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer turns.Close()
-	session.EnableIdleCompaction(agent.IdleCompactionPolicy{After: 150 * time.Millisecond, MinTokens: 32}, tuiIdleNotice)
 	state := &tuiState{session: session, cliOutput: output.NewCLIOutput(output.ModeCompact),
 		registry: newTestRegistry(), outputMode: output.ModeCompact, asyncWake: make(chan struct{}, 1)}
+	session.EnableIdleCompaction(agent.IdleCompactionPolicy{After: 150 * time.Millisecond, MinTokens: 32}, state.idleNotice)
 	done := make(chan error, 1)
 	go func() {
 		err := runRawTUI(state, root, nil)
@@ -114,6 +114,7 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 	}
 	_, _ = fmt.Fprintln(send, "What did you find?")
 	waitForNotice("Compacting context")
+	_, _ = send.Write([]byte("\x1b[Z")) // Shift+Tab must not freeze the editor during the summary.
 	for _, prompt := range []string{"First queued prompt", "Second queued prompt"} {
 		_, _ = fmt.Fprintln(send, prompt)
 		waitForNotice("your message is queued")

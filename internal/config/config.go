@@ -994,6 +994,11 @@ func loadFile(path string, untrusted ...bool) (Config, bool, error) {
 	}
 	ignoredRules := false
 	if len(untrusted) > 0 && untrusted[0] {
+		for _, field := range []string{"idleCompaction", "idleCompactionAfter", "idleCompactionMinTokens"} {
+			if _, present := raw[field]; present {
+				return Config{}, false, fmt.Errorf("config %s: %s is not allowed in workspace config; set it in ~/.config/caretz/config.json or a --config-root config", path, field)
+			}
+		}
 		if _, present := raw["provider"]; present {
 			return Config{}, false, fmt.Errorf("config %s: provider is not allowed in workspace config; define providers in ~/.config/caretz/config.json or a --config-root config", path)
 		}

@@ -136,9 +136,6 @@ func TestIdleCompactionTimerAndQueuedTurn(t *testing.T) {
 				_, err := a.Call(ctx, "queued user prompt")
 				finished <- err
 			}()
-			if got := receiveIdleTest(t, notices); !strings.Contains(got, "queued") {
-				t.Fatal(got)
-			}
 			if len(requests) != 0 {
 				t.Fatal("prompt was sent during compaction")
 			}

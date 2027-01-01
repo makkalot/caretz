@@ -39,5 +39,9 @@ func (s IdleCompactionSettings) Validate() error {
 
 func (c Config) IdleSettingsFor(ref string) IdleCompactionSettings {
 	provider, model, _ := strings.Cut(ref, "/")
-	return c.IdleCompactionSettings.With(c.Provider[provider].Models[model].Limit.IdleCompactionSettings)
+	_, entry, found, err := findProviderModel(c.Provider[provider], model)
+	if !found || err != nil {
+		return c.IdleCompactionSettings
+	}
+	return c.IdleCompactionSettings.With(entry.Limit.IdleCompactionSettings)
 }

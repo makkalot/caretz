@@ -49,7 +49,7 @@ use a 30-minute delay. Anthropic models compact only when the request uses the
 one-hour cache, at about 54 minutes by default.
 
 Set `idleCompaction`, `idleCompactionAfter`, and `idleCompactionMinTokens`
-at the root of `config.json` for all models, or under a model's `limit` to
+in your home or explicit `--config-root` config for all models, or under a model's `limit` to
 override those defaults. For example, these root settings make idle compaction
 wait 25 minutes and require 120,000 tokens:
 

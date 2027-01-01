@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -112,6 +113,52 @@ func tuiIdleNotice(message string) {
 	_, _ = fmt.Fprintln(stderr, message)
 }
 
+type tuiLockedWriter struct {
+	mu sync.Mutex
+	io.Writer
+}
+
+func (w *tuiLockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.Writer.Write(p)
+}
+
+func (s *tuiState) outputWriter() io.Writer {
+	if s.scannerOutput != nil {
+		return s.scannerOutput
+	}
+	return stderr
+}
+
+func (s *tuiState) idleNotice(message string) {
+	if s.asyncWake == nil {
+		_, _ = fmt.Fprintln(s.outputWriter(), message)
+		return
+	}
+	s.idleNoticeMu.Lock()
+	s.idleNotices = append(s.idleNotices, message)
+	s.idleNoticeMu.Unlock()
+	wakeTUI(s.asyncWake)
+}
+
+func wakeTUI(wake chan<- struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *tuiState) renderIdleNotices() {
+	s.idleNoticeMu.Lock()
+	notices := s.idleNotices
+	s.idleNotices = nil
+	s.idleNoticeMu.Unlock()
+	for _, notice := range notices {
+		tuiIdleNotice(notice)
+	}
+}
+
 func (h tuiHooks) newCLIOutput(mode output.Mode) *output.CLIOutput {
 	cliOutput := output.NewCLIOutput(mode)
 	cliOutput.SetMessageRenderers(h.messageRenderers)
@@ -155,7 +202,6 @@ func startTUI(session *agent.AgentSession, logger *log.Logger, model, modelRef, 
 		ResumeCommand: peerOptions.ResumeCommand, DisplayName: peerOptions.DisplayName,
 	})
 	state := &tuiState{session: session, cliOutput: cliOutput, registry: slashCommandRegistry, outputMode: outputMode, resumable: resumable, lifecycle: reporter, hooks: hooks, modelRef: modelRef, modelRefModel: model}
-	session.EnableIdleCompaction(hooks.idleCompaction, tuiIdleNotice)
 	state.reportLifecycle(herdr.StateIdle, "")
 	defer state.close()
 	if isTerminalStream(stdin) {
@@ -165,8 +211,11 @@ func startTUI(session *agent.AgentSession, logger *log.Logger, model, modelRef, 
 		}
 	}
 	if state.asyncWake != nil {
+		session.EnableIdleCompaction(hooks.idleCompaction, state.idleNotice)
 		return runRawTUI(state, root, agentsDirs)
 	}
+	state.scannerOutput = &tuiLockedWriter{Writer: stderr}
+	session.EnableIdleCompaction(hooks.idleCompaction, state.idleNotice)
 	return runScannerTUI(state)
 }
 
@@ -174,14 +223,17 @@ func startTUI(session *agent.AgentSession, logger *log.Logger, model, modelRef, 
 // input loops so command handling and session switching behave identically in
 // both.
 type tuiState struct {
-	session     *agent.AgentSession
-	cliOutput   *output.CLIOutput
-	registry    *slashcmd.Registry
-	runCommand  commandRunner
-	outputMode  output.Mode
-	resumable   bool
-	clearScreen func()
-	asyncWake   chan struct{}
+	scannerOutput io.Writer
+	idleNoticeMu  sync.Mutex
+	idleNotices   []string
+	session       *agent.AgentSession
+	cliOutput     *output.CLIOutput
+	registry      *slashcmd.Registry
+	runCommand    commandRunner
+	outputMode    output.Mode
+	resumable     bool
+	clearScreen   func()
+	asyncWake     chan struct{}
 	// asyncTurns queues background turns for the raw loop to run in the
 	// terminal; nil when no raw loop is running.
 	asyncTurns  chan *asyncTurn
@@ -302,10 +354,10 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 		}
 		if bangPrompt {
 			ctx = tools.WithPermissionRequester(ctx, s.session.RequestPermission)
-			_, handled := runBangPrompt(ctx, text, s.session.ToolRegistry(), stdout, stderr)
+			_, handled := runBangPrompt(ctx, text, s.session.ToolRegistry(), stdout, s.outputWriter())
 			return slashcmd.Result{}, handled, nil
 		}
-		commandCtx := slashcmd.WithTerminal(slashcmd.WithProgress(ctx, s.cliOutput.RenderCommandProgress), stderr)
+		commandCtx := slashcmd.WithTerminal(slashcmd.WithProgress(ctx, s.cliOutput.RenderCommandProgress), s.outputWriter())
 		return s.registry.Execute(commandCtx, s.session, text)
 	}
 	var result slashcmd.Result
@@ -321,7 +373,7 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 			if agent.IsCleanStop(execErr) {
 				return false, nil
 			}
-			output.Errorf(stderr, "%v", execErr)
+			output.Errorf(s.outputWriter(), "%v", execErr)
 			return false, nil
 		}
 		if result.ActiveModelRef != "" {
@@ -346,7 +398,7 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 				s.session.SetAsyncTurnRunner(s.queueAsyncTurn)
 			}
 			_ = oldSession.Close()
-			s.session.EnableIdleCompaction(oldSession.IdleCompactionPolicy(), tuiIdleNotice)
+			s.session.EnableIdleCompaction(oldSession.IdleCompactionPolicy(), s.idleNotice)
 			if s.asyncWake != nil {
 				if watchErr := s.watchAsyncRuns(); watchErr != nil {
 					return false, watchErr
@@ -360,7 +412,7 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 				}
 			}
 			if result.Message != "" && !result.MessagePublished {
-				_, _ = fmt.Fprint(stderr, s.cliOutput.FormatCommandResult(result.Message))
+				_, _ = fmt.Fprint(s.outputWriter(), s.cliOutput.FormatCommandResult(result.Message))
 			}
 			return false, nil
 		}
@@ -368,7 +420,7 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 		case result.SubagentLog != nil:
 			s.cliOutput.RenderSubagentLog(*result.SubagentLog)
 		case result.Message != "" && !result.MessagePublished:
-			_, _ = fmt.Fprint(stderr, s.cliOutput.FormatCommandResult(result.Message))
+			_, _ = fmt.Fprint(s.outputWriter(), s.cliOutput.FormatCommandResult(result.Message))
 		}
 		if result.Exit {
 			return true, nil
@@ -381,7 +433,7 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 		if agent.IsCleanStop(callErr) {
 			return false, nil
 		}
-		output.Errorf(stderr, "%v", callErr)
+		output.Errorf(s.outputWriter(), "%v", callErr)
 	}
 	return false, nil
 }
@@ -422,7 +474,11 @@ func runScannerTUI(state *tuiState) error {
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
-		exit, err := state.processLine(strings.TrimSpace(scanner.Text()))
+		line := strings.TrimSpace(scanner.Text())
+		if line != "" && !strings.HasPrefix(line, "!") && !state.registry.Handles(line) && state.session.IdlePromptArriving() != nil {
+			state.idleNotice("Compacting context… your message is queued.")
+		}
+		exit, err := state.processLine(line)
 		if err != nil {
 			return err
 		}
@@ -449,14 +505,27 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 	editor := newInputEditor(stdin, stderr, style.Prompt("> "), style, root, agentsDirs, state.registry)
 	editor.completion.filterAgents(state.session.AllowedAgents())
 	editor.planMode = func() bool { return state.session.PlanMode() }
+	var compactionDone <-chan struct{}
+	var togglePending bool
+	waitForCompaction := func(done <-chan struct{}) {
+		if compactionDone != nil {
+			return
+		}
+		compactionDone = done
+		go func(wake chan<- struct{}) {
+			<-done
+			wakeTUI(wake)
+		}(state.asyncWake)
+	}
 	// A profile whose main block fixes the mode offers no toggle.
 	if !state.session.PlanModeLocked() {
 		editor.togglePlanMode = func() {
-			release, err := state.session.HoldIdleCompaction(context.Background())
-			if err == nil {
-				defer release()
-				state.session.SetPlanMode(!state.session.PlanMode())
+			if waiting := state.session.IdlePromptArriving(); waiting != nil {
+				togglePending = !togglePending
+				waitForCompaction(waiting)
+				return
 			}
+			state.session.SetPlanMode(!state.session.PlanMode())
 		}
 	}
 	// Read through state so the footer follows /model, /clear and session switches.
@@ -486,8 +555,8 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 	}()
 	firstPrompt := true
 	var pending []string
-	var compactionDone <-chan struct{}
 	for {
+		state.renderIdleNotices()
 		if !firstPrompt {
 			_, _ = fmt.Fprintln(stderr)
 		}
@@ -496,6 +565,10 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 		select {
 		case <-compactionDone:
 			compactionDone = nil
+			if togglePending {
+				togglePending = false
+				state.session.SetPlanMode(!state.session.PlanMode())
+			}
 		default:
 		}
 		var line string
@@ -507,11 +580,7 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 		}
 		if err != nil {
 			if errors.Is(err, errExternalWake) {
-				select {
-				case <-compactionDone:
-					compactionDone = nil
-				default:
-				}
+				state.renderIdleNotices()
 				if compactionDone == nil {
 					state.runQueuedAsyncTurns(editor.terminal)
 				}
@@ -532,16 +601,7 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 		name, _, _ := slashcmd.Parse(line)
 		if line != "" && name != "exit" && name != "quit" && state.asyncWake != nil {
 			if waiting := state.session.IdlePromptArriving(); waiting != nil {
-				if compactionDone == nil {
-					compactionDone = waiting
-					go func(done <-chan struct{}, wake chan<- struct{}) {
-						<-done
-						select {
-						case wake <- struct{}{}:
-						default:
-						}
-					}(waiting, state.asyncWake)
-				}
+				waitForCompaction(waiting)
 				pending = append(pending, line)
 				tuiIdleNotice("Compacting context… your message is queued.")
 				continue

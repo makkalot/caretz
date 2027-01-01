@@ -132,11 +132,7 @@ func (a *AgentSession) enterIdleActivity() func() {
 	i.mu.Lock()
 	i.invalidate()
 	i.pending++
-	running, notice := i.finished != nil, i.notice
 	i.mu.Unlock()
-	if running && notice != nil {
-		notice("Compacting context… your message is queued and will be sent when compaction finishes.")
-	}
 	return func() {
 		i.mu.Lock()
 		i.pending--
@@ -144,21 +140,21 @@ func (a *AgentSession) enterIdleActivity() func() {
 	}
 }
 
-func (a *AgentSession) captureIdleRequest(ctx context.Context, request *llm.CapturedRequest) context.Context {
+func (a *AgentSession) idleRequestCapture(request *llm.CapturedRequest) (func(llm.CapturedRequest), uint64) {
 	a.idle.mu.Lock()
 	defer a.idle.mu.Unlock()
 	if a.idle.closed || a.idle.notice == nil || a.idle.policy.After <= 0 {
-		return ctx
+		return nil, a.idle.generation
 	}
-	return llm.WithRequestCapture(ctx, func(captured llm.CapturedRequest) { *request = captured })
+	return func(captured llm.CapturedRequest) { *request = captured }, a.idle.generation
 }
 
-func (a *AgentSession) scheduleIdleCompaction(request llm.CapturedRequest, final llm.Message) {
+func (a *AgentSession) scheduleIdleCompaction(request llm.CapturedRequest, final llm.Message, requestGeneration uint64) {
 	i := &a.idle
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	policy := i.policy
-	if i.closed || i.notice == nil || i.pending > 1 || policy.After <= 0 || a.lifecycleCtx.Err() != nil ||
+	if i.generation != requestGeneration || i.closed || i.notice == nil || i.pending > 1 || policy.After <= 0 || a.lifecycleCtx.Err() != nil ||
 		(policy.TTL > 0 && policy.After >= policy.TTL) {
 		return
 	}
@@ -226,13 +222,13 @@ func (a *AgentSession) runIdleCompaction(ctx context.Context, generation uint64,
 }
 
 func idleCacheWarm(started, now time.Time, ttl time.Duration) bool {
+	if ttl <= 0 {
+		return true
+	}
 	// Strip monotonic time so expiry also accounts for time spent asleep.
 	elapsed := now.Round(0).Sub(started.Round(0))
-	if elapsed < 0 || (ttl > 0 && elapsed >= ttl) {
-		return false
-	}
-	clockDrift := elapsed - now.Sub(started)
-	return clockDrift >= -time.Second && (ttl == 0 || clockDrift <= time.Second)
+	monotonic := now.Sub(started)
+	return elapsed >= 0 && monotonic >= 0 && elapsed < ttl && monotonic < ttl && monotonic-elapsed <= time.Minute
 }
 
 func (a *AgentSession) reconcileIdleContext() error {

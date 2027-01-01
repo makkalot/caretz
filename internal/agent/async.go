@@ -1010,6 +1010,11 @@ func (a *AgentSession) runAsyncSubagent(ctx context.Context, request eventing.As
 }
 
 func (a *AgentSession) InstallIntegration(factory sessiontools.Factory) error {
+	release, err := a.HoldIdleCompaction(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
 	if factory == nil {
 		return fmt.Errorf("session integration factory is nil")
 	}

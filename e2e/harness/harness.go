@@ -191,6 +191,11 @@ func (e *Env) run(ctx context.Context, full []string, stdin string) *Result {
 // file caretz wrote, so closing stdin can't cut off work still in flight.
 // The test fails if caretz exits first or done never holds.
 func (e *Env) RunUntil(done func() bool, args ...string) *Result {
+	return e.RunUntilWithInput("", done, args...)
+}
+
+// RunUntilWithInput submits the initial terminal input and leaves stdin open.
+func (e *Env) RunUntilWithInput(input string, done func() bool, args ...string) *Result {
 	e.t.Helper()
 	full := append(append([]string{}, e.BaseArgs...), e.locationArgs()...)
 	full = append(full, args...)
@@ -205,6 +210,9 @@ func (e *Env) RunUntil(done func() bool, args ...string) *Result {
 	}
 	if err := cmd.Start(); err != nil {
 		e.t.Fatalf("start caretz: %v", err)
+	}
+	if input != "" {
+		go func() { _, _ = stdin.Write([]byte(input)) }()
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
