@@ -27,6 +27,8 @@ type Turn struct {
 	// Hang never answers: the request blocks until caretz goes away. It lets a
 	// test kill caretz at a known point; Server.Hung reports when it is reached.
 	Hang bool
+	// Wait delays the response until the test releases it.
+	Wait <-chan struct{}
 	// Summary answers only a request to summarize the conversation, and other
 	// requests skip it, so a script need not predict when caretz compacts.
 	Summary bool
@@ -166,6 +168,15 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		case <-s.closing:
 		}
 		return
+	}
+	if turn.Wait != nil {
+		select {
+		case <-turn.Wait:
+		case <-r.Context().Done():
+			return
+		case <-s.closing:
+			return
+		}
 	}
 	turn.ToolCalls = append([]ToolCall(nil), turn.ToolCalls...)
 	for i := range turn.ToolCalls {
@@ -380,7 +391,8 @@ func (r Request) LastMessage() Message {
 // IsSummaryRequest reports whether caretz is asking the model to summarize
 // the conversation, which is how it compacts the context.
 func (r Request) IsSummaryRequest() bool {
-	return strings.HasPrefix(r.LastUserMessage().Content, "<conversation>")
+	content := r.LastUserMessage().Content
+	return strings.HasPrefix(content, "<conversation>") || strings.HasPrefix(content, "Summarize only the conversation before")
 }
 
 // nextTurn picks the first scripted turn of the requested kind: a Summary

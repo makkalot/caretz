@@ -20,6 +20,7 @@ import (
 const ProjectConfigPath = ".caretz/config.json"
 
 type Config struct {
+	IdleCompactionSettings
 	ModelRules  []ModelRule         `json:"modelRules,omitempty"`
 	Warnings    []string            `json:"-"`
 	ActiveModel string              `json:"activeModel"`
@@ -324,6 +325,7 @@ type Model struct {
 }
 
 type Limit struct {
+	IdleCompactionSettings
 	Context          *int `json:"context"`
 	ReservedTokens   *int `json:"reservedTokens"`
 	KeepRecentTokens *int `json:"keepRecentTokens"`
@@ -1070,6 +1072,7 @@ func mergeMainSession(base, override *MainSession) *MainSession {
 }
 
 func merge(base, override Config) Config {
+	base.IdleCompactionSettings = base.IdleCompactionSettings.With(override.IdleCompactionSettings)
 	if override.ActiveModel != "" {
 		base.ActiveModel = override.ActiveModel
 	}
@@ -1278,6 +1281,7 @@ func mergeProvider(base, override Provider) Provider {
 }
 
 func mergeModel(base, override Model) Model {
+	base.Limit.IdleCompactionSettings = base.Limit.IdleCompactionSettings.With(override.Limit.IdleCompactionSettings)
 	if override.Name != "" {
 		base.Name = override.Name
 	}
@@ -1318,6 +1322,9 @@ func mergeModel(base, override Model) Model {
 }
 
 func validate(cfg Config) error {
+	if err := cfg.IdleCompactionSettings.Validate(); err != nil {
+		return err
+	}
 	if _, err := output.ParseMode(cfg.Runtime.Output.Mode); err != nil {
 		return fmt.Errorf("config output.mode: %w", err)
 	}
@@ -1372,6 +1379,9 @@ func validate(cfg Config) error {
 			return err
 		}
 		for modelKey, model := range provider.Models {
+			if err := model.Limit.IdleCompactionSettings.Validate(); err != nil {
+				return fmt.Errorf("config provider %q model %q: %w", providerKey, modelKey, err)
+			}
 			if err := validateReasoningReplay(providerKey, modelKey, model); err != nil {
 				return err
 			}

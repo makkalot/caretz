@@ -3,13 +3,142 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/makkalot/caretz/e2e/fakellm"
+	"github.com/makkalot/caretz/e2e/harness"
 	"github.com/makkalot/caretz/e2e/story"
 )
+
+func TestIdleCompactionQueuesPrompt(t *testing.T) {
+	s := compaction.Scenario(t, "a message waits for background compaction and uses the summary")
+	s.Describe("Caretz summarizes a long open session while I am away. A message typed during compaction waits while the summary is saved, and the original conversation remains available.")
+	s.Given().
+		Env("CARETZ_IDLE_COMPACTION_AFTER", "250ms").
+		Env("CARETZ_IDLE_COMPACTION_MIN_TOKENS", "32").
+		Env("CARETZ_KEEP_RECENT_TOKENS", "10").
+		Env("CARETZ_SUMMARY_TOKENS", "64").
+		Model(story.Replies("I mapped the original investigation")).
+		Model(story.Replies("A recent answer worth keeping"))
+	release := make(chan struct{})
+	s.LLM.Push(fakellm.Turn{Text: "Mapped the authentication code", Summary: true, Wait: release},
+		fakellm.Text("Here is what we found"), fakellm.Text("And that is what comes next"))
+	var sessionID any
+	s.When().UseACP("I leave a long session open and send two messages during compaction", func(env *harness.Env) *harness.Result {
+		client := env.StartACP()
+		client.Call("initialize", map[string]any{"protocolVersion": 1})
+		opened := client.Call("session/new", map[string]any{"cwd": s.Env.WorkDir(), "mcpServers": []any{}})
+		sessionID = opened["sessionId"]
+		prompt := func(text string) map[string]any {
+			return map[string]any{"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": text}}}
+		}
+		client.Call("session/prompt", prompt("Investigate the auth code\n"+strings.Repeat("original investigation details ", 250)))
+		client.Call("session/prompt", prompt("What did you find most recently?"))
+		thought := func(text string) func(map[string]any) bool {
+			return func(update map[string]any) bool { return strings.Contains(fmt.Sprint(update["content"]), text) }
+		}
+		client.Update("agent_thought_chunk", thought("Compacting context"))
+		first := client.Send("session/prompt", prompt("Give me a quick recap"))
+		client.Update("agent_thought_chunk", thought("your message is queued."))
+		second := client.Send("session/prompt", prompt("And what comes next?"))
+		client.Update("agent_thought_chunk", func(map[string]any) bool {
+			return strings.Count(client.AgentThought(), "your message is queued.") >= 2
+		})
+		if len(s.LLM.Requests()) > 3 {
+			t.Fatal("a queued prompt reached the model before compaction finished")
+		}
+		close(release)
+		for _, id := range []float64{first, second} {
+			if response := client.Response(id); response["error"] != nil {
+				t.Fatalf("queued prompt failed: %v", response)
+			}
+		}
+		client.Update("agent_thought_chunk", thought("Compacted while idle"))
+		return client.Close().Success()
+	})
+
+	s.Then().That("the summary reuses the previous request and both queued messages are sent in order", func(s *story.Story) error {
+		requests := s.LLM.Requests()
+		if len(requests) != 5 || !requests[2].IsSummaryRequest() {
+			return fmt.Errorf("expected five requests including one background summary, got %d", len(requests))
+		}
+		normal, summary := requests[1], requests[2]
+		if len(summary.Messages) != len(normal.Messages)+2 || !reflect.DeepEqual(normal.Messages, summary.Messages[:len(normal.Messages)]) || !reflect.DeepEqual(normal.Tools, summary.Tools) {
+			return fmt.Errorf("summary request changed the preceding prompt prefix")
+		}
+		if !bytes.Contains(requests[3].Raw, []byte("Mapped the authentication code")) ||
+			!bytes.Contains(requests[3].Raw, []byte("A recent answer worth keeping")) ||
+			!strings.Contains(requests[3].LastUserMessage().Content, "Give me a quick recap") ||
+			!strings.Contains(requests[4].LastUserMessage().Content, "And what comes next?") {
+			return fmt.Errorf("queued requests lost the summary, recent turn, or order")
+		}
+		return nil
+	}).That("the saved session still has the original conversation and reopens without another summary", func(s *story.Story) error {
+		log, err := os.ReadFile(filepath.Join(s.Env.ConfigRoot, "sessions", "acp", fmt.Sprint(sessionID), "context.jsonpl"))
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(log, []byte("original investigation details")) || !bytes.Contains(log, []byte("Mapped the authentication code")) {
+			return fmt.Errorf("saved context did not retain both original text and the summary")
+		}
+		reopened := s.Env.StartACP()
+		reopened.Call("initialize", map[string]any{"protocolVersion": 1})
+		reopened.Call("session/load", map[string]any{"sessionId": sessionID, "cwd": s.Env.WorkDir(), "mcpServers": []any{}})
+		if len(s.LLM.Requests()) != 5 {
+			return fmt.Errorf("reopening the session sent a model request")
+		}
+		s.LLM.Push(fakellm.Text("I remember the authentication work."))
+		reopened.Call("session/prompt", map[string]any{"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": "What do you remember?"}}})
+		reopened.Close().Success()
+		if !bytes.Contains(s.LLM.Request(5).Raw, []byte("Mapped the authentication code")) {
+			return fmt.Errorf("the first request after reopening did not use the saved summary")
+		}
+		return nil
+	})
+}
+
+func TestIdleCompactionDoesNotRunWhenIneligible(t *testing.T) {
+	tests := []struct {
+		name, config, model string
+		flags               []string
+	}{
+		{name: "below minimum"},
+		{name: "disabled in config", config: `{"idleCompaction":false,"idleCompactionMinTokens":1}`},
+		{name: "disabled by flag", flags: []string{"--no-idle-compaction", "--idle-compaction-min-tokens", "1"}},
+		{name: "Anthropic short cache", model: "claude-sonnet", flags: []string{"--idle-compaction-min-tokens", "1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := story.New(t)
+			if tt.config != "" {
+				s.Given().Config(tt.config)
+			}
+			s.LLM.Push(fakellm.Text(strings.Repeat("Earlier context. ", 200)), fakellm.Text("Recent answer."))
+			args := append([]string{"--idle-compaction-after", "25ms", "--keep-recent-tokens", "10", "--summary-tokens", "64"}, tt.flags...)
+			if tt.model != "" {
+				args = append(args, "--model", tt.model)
+			}
+			client := s.Env.StartACP(args...)
+			client.Call("initialize", map[string]any{"protocolVersion": 1})
+			id := client.Call("session/new", map[string]any{"cwd": s.Env.WorkDir(), "mcpServers": []any{}})["sessionId"]
+			for _, text := range []string{"Start investigating.", "What were the results?"} {
+				client.Call("session/prompt", map[string]any{"sessionId": id, "prompt": []any{map[string]any{"type": "text", "text": text}}})
+			}
+			time.Sleep(100 * time.Millisecond)
+			client.Close().Success()
+			if got := len(s.LLM.Requests()); got != 2 {
+				t.Fatalf("got %d model requests, want just the two normal turns", got)
+			}
+		})
+	}
+}
 
 var compaction = story.NewFeature("Working in long conversations",
 	"As a developer\n"+

@@ -996,7 +996,14 @@ func (p *openAIProvider) requestBody(payload any) ([]byte, error) {
 }
 
 func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any, stream bool) (*http.Response, error) {
-	body, err := p.requestBody(payload)
+	var body []byte
+	var err error
+	idle, _ := ctx.Value(idleRequestKey{}).(map[string]json.RawMessage)
+	if idle != nil {
+		body, err = json.Marshal(idle)
+	} else {
+		body, err = p.requestBody(payload)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1019,7 +1026,7 @@ func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any,
 	}
 
 	client := p.httpClient
-	if requestHasReasoning(payload) {
+	if idle != nil || requestHasReasoning(payload) {
 		// In particular, a 307/308 can forward the entire request body.
 		noRedirect := *client
 		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -1027,11 +1034,13 @@ func (p *openAIProvider) postJSON(ctx context.Context, path string, payload any,
 		}
 		client = &noRedirect
 	}
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		p.captureRequest(ctx, path, body, stream, started, req.Header.Get(chatGPTTurnStateHeader))
 		if p.chatGPTPlan {
 			captureChatGPTTurnState(ctx, resp)
 		}

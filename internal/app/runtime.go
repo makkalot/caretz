@@ -50,6 +50,7 @@ type Runtime struct {
 	AgentsDirs         []string
 	FileConfig         config.Config
 	Settings           runtimeSettings
+	IdleCompaction     config.IdleCompactionSettings
 	Logger             *log.Logger
 	Provider           llm.Provider
 	ToolRegistry       *tools.Registry
@@ -426,6 +427,11 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		SummaryTokens: baseFlags.SummaryTokens, LLMTimeout: baseFlags.LLMTimeout,
 		LLMTimeoutSet: baseFlags.LLMTimeoutSet, LLMMaxAttempts: baseFlags.LLMMaxAttempts,
 		Output: baseFlags.Output, Theme: baseFlags.Theme,
+	}
+	idleOverrides, err := idleCompactionOverrides(baseFlags, os.Getenv)
+	if err != nil {
+		output.Errorf(stderr, "%v", err)
+		return nil, 2
 	}
 	var requestedSettings *runtimeSettings
 	if original, err := resolveRuntimeSettings(fileConfig, runtimeFlags, os.Getenv); err == nil {
@@ -807,6 +813,7 @@ func buildRuntimeFromFlags(ctx context.Context, baseFlags baseFlagValues, logger
 		AgentsDirs:          agentsDirs,
 		FileConfig:          fileConfig,
 		Settings:            runtimeConfig,
+		IdleCompaction:      idleOverrides,
 		Logger:              logger,
 		Provider:            provider,
 		ToolRegistry:        registry,

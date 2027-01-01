@@ -4,6 +4,19 @@ Feature: Working in long conversations
   I want caretz to keep going when a conversation outgrows the model's context window
   So that long sessions don't stop or forget what we were doing
 
+  # Test: TestIdleCompactionQueuesPrompt (e2e/compaction_test.go)
+  Scenario: a message waits for background compaction and uses the summary
+    Caretz summarizes a long open session while I am away. A message typed during compaction waits while the summary is saved, and the original conversation remains available.
+    Given my shell has CARETZ_IDLE_COMPACTION_AFTER set to "250ms"
+    And my shell has CARETZ_IDLE_COMPACTION_MIN_TOKENS set to "32"
+    And my shell has CARETZ_KEEP_RECENT_TOKENS set to "10"
+    And my shell has CARETZ_SUMMARY_TOKENS set to "64"
+    And the assistant replies "I mapped the original investigation"
+    And the assistant replies "A recent answer worth keeping"
+    When I leave a long session open and send two messages during compaction
+    Then the summary reuses the previous request and both queued messages are sent in order
+    And the saved session still has the original conversation and reopens without another summary
+
   # Test: TestCompactionKeepsWorking (e2e/compaction_test.go)
   Scenario: caretz summarizes the conversation and keeps working
     When the conversation no longer fits, caretz replaces older messages with a summary written by the assistant. The assistant can still use its tools afterwards.

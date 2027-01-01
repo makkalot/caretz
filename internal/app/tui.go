@@ -105,6 +105,11 @@ func scheduleDefaults(cfg *config.Schedules) schedules.Defaults {
 type tuiHooks struct {
 	permissionPrompts map[string]slashcmd.PermissionPrompt
 	messageRenderers  []output.MessageRenderer
+	idleCompaction    agent.IdleCompactionPolicy
+}
+
+func tuiIdleNotice(message string) {
+	_, _ = fmt.Fprintln(stderr, message)
 }
 
 func (h tuiHooks) newCLIOutput(mode output.Mode) *output.CLIOutput {
@@ -150,6 +155,7 @@ func startTUI(session *agent.AgentSession, logger *log.Logger, model, modelRef, 
 		ResumeCommand: peerOptions.ResumeCommand, DisplayName: peerOptions.DisplayName,
 	})
 	state := &tuiState{session: session, cliOutput: cliOutput, registry: slashCommandRegistry, outputMode: outputMode, resumable: resumable, lifecycle: reporter, hooks: hooks, modelRef: modelRef, modelRefModel: model}
+	session.EnableIdleCompaction(hooks.idleCompaction, tuiIdleNotice)
 	state.reportLifecycle(herdr.StateIdle, "")
 	defer state.close()
 	if isTerminalStream(stdin) {
@@ -286,6 +292,14 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 		s.cliOutput.RenderUserInput(text)
 	}
 	executeCommand := func(ctx context.Context) (slashcmd.Result, bool, error) {
+		commandName, _, _ := slashcmd.Parse(text)
+		if commandEchoed && commandName != "exit" && commandName != "quit" {
+			release, err := s.session.HoldIdleCompaction(ctx)
+			if err != nil {
+				return slashcmd.Result{}, true, err
+			}
+			defer release()
+		}
 		if bangPrompt {
 			ctx = tools.WithPermissionRequester(ctx, s.session.RequestPermission)
 			_, handled := runBangPrompt(ctx, text, s.session.ToolRegistry(), stdout, stderr)
@@ -332,6 +346,7 @@ func (s *tuiState) processLineWith(text string, runner promptRunner) (exit bool,
 				s.session.SetAsyncTurnRunner(s.queueAsyncTurn)
 			}
 			_ = oldSession.Close()
+			s.session.EnableIdleCompaction(oldSession.IdleCompactionPolicy(), tuiIdleNotice)
 			if s.asyncWake != nil {
 				if watchErr := s.watchAsyncRuns(); watchErr != nil {
 					return false, watchErr
@@ -436,7 +451,13 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 	editor.planMode = func() bool { return state.session.PlanMode() }
 	// A profile whose main block fixes the mode offers no toggle.
 	if !state.session.PlanModeLocked() {
-		editor.togglePlanMode = func() { state.session.SetPlanMode(!state.session.PlanMode()) }
+		editor.togglePlanMode = func() {
+			release, err := state.session.HoldIdleCompaction(context.Background())
+			if err == nil {
+				defer release()
+				state.session.SetPlanMode(!state.session.PlanMode())
+			}
+		}
 	}
 	// Read through state so the footer follows /model, /clear and session switches.
 	editor.status = func() editorStatus {
@@ -464,16 +485,36 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 		state.stopAsyncTurns()
 	}()
 	firstPrompt := true
+	var pending []string
+	var compactionDone <-chan struct{}
 	for {
 		if !firstPrompt {
 			_, _ = fmt.Fprintln(stderr)
 		}
 		firstPrompt = false
 
-		line, err := editor.readLine(state.asyncWake)
+		select {
+		case <-compactionDone:
+			compactionDone = nil
+		default:
+		}
+		var line string
+		var err error
+		if len(pending) > 0 && compactionDone == nil {
+			line, pending = pending[0], pending[1:]
+		} else {
+			line, err = editor.readLine(state.asyncWake)
+		}
 		if err != nil {
 			if errors.Is(err, errExternalWake) {
-				state.runQueuedAsyncTurns(editor.terminal)
+				select {
+				case <-compactionDone:
+					compactionDone = nil
+				default:
+				}
+				if compactionDone == nil {
+					state.runQueuedAsyncTurns(editor.terminal)
+				}
 				continue
 			}
 			if errors.Is(err, ErrInterrupted) {
@@ -487,7 +528,32 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 			}
 			return err
 		}
-		exit, err := state.processLineWith(strings.TrimSpace(line), func(session *agent.AgentSession, text string) error {
+		line = strings.TrimSpace(line)
+		name, _, _ := slashcmd.Parse(line)
+		if line != "" && name != "exit" && name != "quit" && state.asyncWake != nil {
+			if waiting := state.session.IdlePromptArriving(); waiting != nil {
+				if compactionDone == nil {
+					compactionDone = waiting
+					go func(done <-chan struct{}, wake chan<- struct{}) {
+						<-done
+						select {
+						case wake <- struct{}{}:
+						default:
+						}
+					}(waiting, state.asyncWake)
+				}
+				pending = append(pending, line)
+				tuiIdleNotice("Compacting context… your message is queued.")
+				continue
+			}
+			// A line accepted just as compaction finished follows anything
+			// already queued while the editor was waiting.
+			if compactionDone != nil {
+				pending = append(pending, line)
+				continue
+			}
+		}
+		exit, err := state.processLineWith(line, func(session *agent.AgentSession, text string) error {
 			return runRawPrompt(editor.terminal, session, text, state.lifecycle, state.hooks.permissionPrompts)
 		})
 		if err != nil {

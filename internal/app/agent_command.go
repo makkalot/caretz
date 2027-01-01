@@ -456,6 +456,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 		if err := session.SwitchModel(provider, settings.ContextWindow, settings.ReservedTokens, settings.KeepRecentTokens, settings.SummaryTokens); err != nil {
 			return slashcmd.ModelSwitchResult{}, err
 		}
+		settings.ActiveModelRef = ref
+		session.SetIdleCompactionPolicy(idleCompactionPolicy(fileConfig, settings, rt.IdleCompaction, warn))
 		if err := recordModelNotice(session, fmt.Sprintf("model switched from %s to %s", currentModelRef, ref)); err != nil {
 			return slashcmd.ModelSwitchResult{}, err
 		}
@@ -570,7 +572,8 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			} else {
 				peerOptions = rootPeerOptions(rt, logger, stderr, botStarter)
 			}
-			interactiveErr = startTUI(session, logger, runtimeConfig.Model, runtimeConfig.ActiveModelRef, rt.FileConfig.Profile, cwd, agentsDirs, slashCommandRegistry, modelChoices, rt.PlanMode, runtimeConfig.OutputMode, !rt.Incognito, rt.ConfigRoot, rt.ConfigRootSupplied, rt.StartupResources, scheduleDefaults(rt.FileConfig.Operational().Schedules), tuiHooks{permissionPrompts: opts.PermissionPrompts, messageRenderers: opts.MessageRenderers}, peerOptions)
+			idlePolicy := idleCompactionPolicy(fileConfig, runtimeConfig, rt.IdleCompaction, tuiIdleNotice)
+			interactiveErr = startTUI(session, logger, runtimeConfig.Model, runtimeConfig.ActiveModelRef, rt.FileConfig.Profile, cwd, agentsDirs, slashCommandRegistry, modelChoices, rt.PlanMode, runtimeConfig.OutputMode, !rt.Incognito, rt.ConfigRoot, rt.ConfigRootSupplied, rt.StartupResources, scheduleDefaults(rt.FileConfig.Operational().Schedules), tuiHooks{permissionPrompts: opts.PermissionPrompts, messageRenderers: opts.MessageRenderers, idleCompaction: idlePolicy}, peerOptions)
 		}
 		if interactiveErr != nil {
 			output.Errorf(stderr, "%v", interactiveErr)
