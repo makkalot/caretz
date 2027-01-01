@@ -464,7 +464,7 @@ func (s *acpServer) Serve(ctx context.Context) error {
 			}
 		}
 		if req.Method == "session/prompt" {
-			promptCtx, previous, finish, busy := s.queueIdlePrompt(ctx, req.Params)
+			promptCtx, compactionDone, previous, finish, busy := s.queueIdlePrompt(ctx, req.Params)
 			if busy {
 				s.writeResponse(acpResponse{JSONRPC: "2.0", ID: req.ID, Error: &acpError{Code: -32000, Message: "session already has an active prompt"}})
 				continue
@@ -472,16 +472,10 @@ func (s *acpServer) Serve(ctx context.Context) error {
 			wg.Add(1)
 			go func(req acpRequest) {
 				defer wg.Done()
-				if finish != nil {
-					select {
-					case <-previous:
-					case <-promptCtx.Done():
-					}
-					if promptCtx.Err() != nil {
-						defer finish()
-						s.writeResponse(acpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"stopReason": "cancelled"}})
-						return
-					}
+				if finish != nil && !waitForIdlePrompt(promptCtx, compactionDone, previous) {
+					defer finish()
+					s.writeResponse(acpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"stopReason": "cancelled"}})
+					return
 				}
 				run(promptCtx, req, finish)
 			}(req)
@@ -492,6 +486,19 @@ func (s *acpServer) Serve(ctx context.Context) error {
 	s.stopIdleCompactions()
 	wg.Wait()
 	return scanner.Err()
+}
+
+func waitForIdlePrompt(ctx context.Context, compactionDone, previous <-chan struct{}) bool {
+	for _, done := range []<-chan struct{}{compactionDone, previous} {
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return false
+			}
+		}
+	}
+	return ctx.Err() == nil
 }
 
 func (s *acpServer) stopIdleCompactions() {
@@ -511,29 +518,30 @@ func (s *acpServer) stopIdleCompactions() {
 
 // Admit prompts in wire order while a background summary is committing.
 // Outside this queue ACP retains its ordinary active-prompt behavior.
-func (s *acpServer) queueIdlePrompt(ctx context.Context, params json.RawMessage) (context.Context, <-chan struct{}, func(), bool) {
+func (s *acpServer) queueIdlePrompt(ctx context.Context, params json.RawMessage) (context.Context, <-chan struct{}, <-chan struct{}, func(), bool) {
 	var p acpPromptParams
 	if decodeParams(params, &p) != nil {
-		return ctx, nil, nil, false
+		return ctx, nil, nil, nil, false
 	}
 	session := s.getSession(p.SessionID)
 	if session == nil {
-		return ctx, nil, nil, false
+		return ctx, nil, nil, nil, false
 	}
 	session.mu.Lock()
 	if session.active != nil {
 		session.mu.Unlock()
-		return ctx, nil, nil, true
-	}
-	compactionDone := session.session.IdlePromptArriving()
-	if compactionDone == nil {
-		busy := session.idlePromptTail != nil
-		session.mu.Unlock()
-		return ctx, nil, nil, busy
+		return ctx, nil, nil, nil, true
 	}
 	previous := (<-chan struct{})(session.idlePromptTail)
+	var compactionDone <-chan struct{}
 	if previous == nil {
-		previous = compactionDone
+		compactionDone = session.session.IdlePromptArriving()
+	} else {
+		compactionDone = session.session.IdleCompactionDone()
+	}
+	if compactionDone == nil {
+		session.mu.Unlock()
+		return ctx, nil, nil, nil, previous != nil
 	}
 	finished := make(chan struct{})
 	ctx, cancel := context.WithCancel(ctx)
@@ -544,7 +552,7 @@ func (s *acpServer) queueIdlePrompt(ctx context.Context, params json.RawMessage)
 	session.idlePromptTail = finished
 	session.mu.Unlock()
 	s.notifyStatus(session, eventing.Status{Source: "compaction", Message: "Compacting context… your message is queued."}, time.Now())
-	return ctx, previous, func() {
+	return ctx, compactionDone, previous, func() {
 		cancel()
 		session.mu.Lock()
 		delete(session.idlePromptCancels, finished)
@@ -1104,6 +1112,9 @@ func (s *acpServer) handleClose(params json.RawMessage) (any, *acpError) {
 	if s.peer != nil {
 		// The bot keeps running; closing only detaches the client.
 		session.mu.Lock()
+		for _, cancel := range session.idlePromptCancels {
+			cancel()
+		}
 		turn := session.active
 		session.mu.Unlock()
 		if turn != nil {
@@ -1114,6 +1125,9 @@ func (s *acpServer) handleClose(params json.RawMessage) (any, *acpError) {
 		return map[string]any{}, nil
 	}
 	session.mu.Lock()
+	for _, cancel := range session.idlePromptCancels {
+		cancel()
+	}
 	turn, background := session.active, session.background
 	session.active = nil
 	session.mu.Unlock()

@@ -19,6 +19,100 @@ type acpIdleTestWriter func([]byte) (int, error)
 
 func (w acpIdleTestWriter) Write(p []byte) (int, error) { return w(p) }
 
+func TestACPCancelledIdlePromptDoesNotReleaseItsSuccessor(t *testing.T) {
+	summary := make(chan struct{})
+	releaseSummary := sync.OnceFunc(func() { close(summary) })
+	model := fakellm.New(t,
+		fakellm.Text(strings.Repeat("Earlier investigation. ", 200)),
+		fakellm.Text("Recent answer"),
+		fakellm.Turn{Text: "Idle summary", Summary: true, Wait: summary},
+	)
+	cwd := t.TempDir()
+	rt := newTestACPRuntime(t, cwd, llm.NewOpenAIProvider("key", model.URL, fakellm.Model))
+	rt.Settings.BaseURL, rt.Settings.KeepRecentTokens, rt.Settings.SummaryTokens = model.URL, 10, 64
+	delay, minTokens := "250ms", 200
+	rt.IdleCompaction = config.IdleCompactionSettings{IdleCompactionAfter: &delay, IdleCompactionMinTokens: &minTokens}
+	started := make(chan struct{})
+	server := &acpServer{rt: rt, sessions: map[string]*acpSession{}}
+	server.out = acpIdleTestWriter(func(p []byte) (int, error) {
+		if strings.Contains(string(p), "Compacting context") && !strings.Contains(string(p), "queued") {
+			close(started)
+		}
+		return len(p), nil
+	})
+	session, err := server.openSession("s1", cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.sessions[session.id] = session
+	t.Cleanup(func() {
+		releaseSummary()
+		if err := server.closeSessions(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, prompt := range []string{"Investigate", "Recent question"} {
+		if _, err := session.session.Call(ctx, prompt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("idle compaction did not start")
+	}
+
+	queue := func(text string) (context.Context, <-chan struct{}, <-chan struct{}, func()) {
+		t.Helper()
+		params := json.RawMessage(fmt.Sprintf(`{"sessionId":"s1","message":%s}`, quoteJSON(text)))
+		promptCtx, compaction, previous, finish, busy := server.queueIdlePrompt(ctx, params)
+		if busy || finish == nil {
+			t.Fatalf("%q was not queued during compaction", text)
+		}
+		finish = sync.OnceFunc(finish)
+		t.Cleanup(finish)
+		return promptCtx, compaction, previous, finish
+	}
+	firstCtx, firstCompaction, _, finishFirst := queue("First prompt")
+	if _, rpcErr := server.handleCancel(json.RawMessage(`{"sessionId":"s1"}`)); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if waitForIdlePrompt(firstCtx, firstCompaction, nil) {
+		t.Fatal("cancelled prompt was released to the handler")
+	}
+
+	// Admit the second prompt before the first cancelled response finishes.
+	secondCtx, secondCompaction, previous, finishSecond := queue("Second prompt")
+	if previous == nil || secondCompaction == nil || secondCompaction != firstCompaction {
+		t.Fatal("second prompt lost the compaction gate when it joined the queue")
+	}
+	finishFirst()
+	select {
+	case <-previous:
+	default:
+		t.Fatal("the first prompt did not release its queue slot")
+	}
+	select {
+	case <-secondCompaction:
+		t.Fatal("the blocked summary unexpectedly finished")
+	default:
+	}
+	thirdCtx, thirdCompaction, secondDone, _ := queue("Third prompt")
+	if thirdCompaction != secondCompaction || secondDone == nil {
+		t.Fatal("third prompt did not inherit both queue gates")
+	}
+	releaseSummary()
+	if !waitForIdlePrompt(secondCtx, secondCompaction, previous) {
+		t.Fatal("second prompt did not become ready after compaction")
+	}
+	finishSecond()
+	if !waitForIdlePrompt(thirdCtx, thirdCompaction, secondDone) {
+		t.Fatal("third prompt did not become ready after the second prompt")
+	}
+}
+
 func TestACPIdleQueueKeepsTimerAndResponseOrder(t *testing.T) {
 	active, summary := make(chan struct{}), make(chan struct{})
 	releaseActive := sync.OnceFunc(func() { close(active) })

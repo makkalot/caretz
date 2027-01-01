@@ -96,9 +96,14 @@ func (i *idleCompactionState) invalidate() {
 }
 
 func (a *AgentSession) IdleCompacting() bool {
+	return a.IdleCompactionDone() != nil
+}
+
+// IdleCompactionDone observes an active compaction without disarming the timer.
+func (a *AgentSession) IdleCompactionDone() <-chan struct{} {
 	a.idle.mu.Lock()
 	defer a.idle.mu.Unlock()
-	return a.idle.finished != nil
+	return a.idle.finished
 }
 
 // IdlePromptArriving gives a frontend that queues prompts before executing
