@@ -15,6 +15,23 @@ import (
 	"github.com/makkalot/caretz/e2e/story"
 )
 
+func TestIdleCompactionRejectsWorkspaceSettings(t *testing.T) {
+	for _, key := range []string{"idleCompaction", "IdleCompaction"} {
+		t.Run(key, func(t *testing.T) {
+			s := compaction.Scenario(t, "untrusted workspace "+key+" is rejected before contacting the model")
+			s.Env.NoConfigRoot = true
+			s.Given().File(".caretz/config.json", `{"`+key+`":true}`)
+			s.When().Ask("Start work")
+			s.Then().That("caretz exits with an error", func(s *story.Story) error {
+				if s.Res.ExitCode == 0 {
+					return fmt.Errorf("untrusted workspace setting was accepted")
+				}
+				return nil
+			}).Stderr(story.Contains("is not allowed in workspace config")).RequestCount(0)
+		})
+	}
+}
+
 func TestIdleCompactionRejectsInvalidSettings(t *testing.T) {
 	tests := []struct {
 		name       string

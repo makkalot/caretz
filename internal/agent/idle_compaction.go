@@ -107,7 +107,9 @@ func (a *AgentSession) IdleCompacting() bool {
 func (a *AgentSession) IdlePromptArriving() <-chan struct{} {
 	a.idle.mu.Lock()
 	defer a.idle.mu.Unlock()
-	a.idle.invalidate()
+	if a.idle.pending == 0 && a.idle.finished == nil {
+		a.idle.invalidate()
+	}
 	return a.idle.finished
 }
 

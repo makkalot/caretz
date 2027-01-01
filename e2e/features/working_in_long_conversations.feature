@@ -257,6 +257,28 @@ Feature: Working in long conversations
     And the conversation the assistant received does not contain "part 1 part 1"
     And the conversation the assistant received does not contain "part 10 part 10"
 
+  # Test: TestIdleCompactionRejectsWorkspaceSettings/idleCompaction (e2e/idle_compaction_test.go)
+  Scenario: untrusted workspace idleCompaction is rejected before contacting the model
+    Given a file ".caretz/config.json" containing:
+      """
+      {"idleCompaction":true}
+      """
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "is not allowed in workspace config"
+    And caretz did not contact the assistant
+
+  # Test: TestIdleCompactionRejectsWorkspaceSettings/IdleCompaction (e2e/idle_compaction_test.go)
+  Scenario: untrusted workspace IdleCompaction is rejected before contacting the model
+    Given a file ".caretz/config.json" containing:
+      """
+      {"IdleCompaction":true}
+      """
+    When I ask caretz "Start work"
+    Then caretz exits with an error
+    And caretz's error output contains "is not allowed in workspace config"
+    And caretz did not contact the assistant
+
   # Test: TestIdleCompactionRejectsInvalidSettings/invalid_delay_flag (e2e/idle_compaction_test.go)
   Scenario: invalid delay flag is rejected before contacting the model
     When I ask caretz "Start work" with --idle-compaction-after soon

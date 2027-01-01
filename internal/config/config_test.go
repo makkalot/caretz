@@ -175,9 +175,11 @@ func TestLoadRejectsIdleCompactionInWorkspaceConfig(t *testing.T) {
 	writeFile(t, home, `{"idleCompaction":false}`)
 	for field, value := range map[string]string{"idleCompaction": "true", "idleCompactionAfter": `"1ms"`, "idleCompactionMinTokens": "1"} {
 		t.Run(field, func(t *testing.T) {
-			writeFile(t, project, `{"`+field+`":`+value+`}`)
-			if _, err := Load(home, project); err == nil || !strings.Contains(err.Error(), field+" is not allowed in workspace config") {
-				t.Fatalf("Load error = %v, want workspace setting rejection", err)
+			for _, key := range []string{field, "I" + field[1:]} {
+				writeFile(t, project, `{"`+key+`":`+value+`}`)
+				if _, err := Load(home, project); err == nil || !strings.Contains(err.Error(), field+" is not allowed in workspace config") {
+					t.Fatalf("Load with %q returned %v, want workspace setting rejection", key, err)
+				}
 			}
 		})
 	}

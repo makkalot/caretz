@@ -434,10 +434,10 @@ func (s *acpServer) Serve(ctx context.Context) error {
 			continue
 		}
 		run := func(ctx context.Context, req acpRequest, finish func()) {
-			result, rpcErr := s.handle(ctx, req)
 			if finish != nil {
-				finish()
+				defer finish()
 			}
+			result, rpcErr := s.handle(ctx, req)
 			s.logRequestResult(req, rpcErr)
 			resp := acpResponse{JSONRPC: "2.0", ID: req.ID, Result: result}
 			if rpcErr != nil {
@@ -478,7 +478,7 @@ func (s *acpServer) Serve(ctx context.Context) error {
 					case <-promptCtx.Done():
 					}
 					if promptCtx.Err() != nil {
-						finish()
+						defer finish()
 						s.writeResponse(acpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"stopReason": "cancelled"}})
 						return
 					}
@@ -521,6 +521,10 @@ func (s *acpServer) queueIdlePrompt(ctx context.Context, params json.RawMessage)
 		return ctx, nil, nil, false
 	}
 	session.mu.Lock()
+	if session.active != nil {
+		session.mu.Unlock()
+		return ctx, nil, nil, true
+	}
 	compactionDone := session.session.IdlePromptArriving()
 	if compactionDone == nil {
 		busy := session.idlePromptTail != nil

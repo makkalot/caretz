@@ -45,6 +45,7 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 		fakellm.Text("Recent answer."),
 		fakellm.Turn{Summary: true, Text: "Summary for the next turn", Wait: release},
 		fakellm.Text("First response."), fakellm.Text("Second response."),
+		fakellm.Text("Background response."),
 	)
 	input, send := openIdleTestTerminal(t)
 	defer input.Close()
@@ -71,7 +72,7 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 	defer turns.Close()
 	state := &tuiState{session: session, cliOutput: output.NewCLIOutput(output.ModeCompact),
 		registry: newTestRegistry(), outputMode: output.ModeCompact, asyncWake: make(chan struct{}, 1)}
-	session.EnableIdleCompaction(agent.IdleCompactionPolicy{After: 150 * time.Millisecond, MinTokens: 32}, state.idleNotice)
+	session.EnableIdleCompaction(agent.IdleCompactionPolicy{After: 150 * time.Millisecond, MinTokens: 200}, state.idleNotice)
 	done := make(chan error, 1)
 	go func() {
 		err := runRawTUI(state, root, nil)
@@ -119,6 +120,18 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 		_, _ = fmt.Fprintln(send, prompt)
 		waitForNotice("your message is queued")
 	}
+	request := eventing.AsyncRunRequest{RequestID: "queued-background", Mode: eventing.AsyncRunForeground, Prompt: "Background prompt"}
+	if err := session.PublishAsyncEvent(t.Context(), eventing.NewAsyncRunRequested(session.ChannelID(), request)); err != nil {
+		t.Fatal(err)
+	}
+	// Consume a wake from the queued background turn while compaction still
+	// owns the session. No additional input should be required to run it.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if len(state.asyncTurns) == 1 && len(state.asyncWake) == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	for deadline := time.Now().Add(5 * time.Second); len(model.Requests()) < 3 && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -127,7 +140,7 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 	}
 	unblock()
 	waitForNotice("Compacted while idle")
-	for range 3 {
+	for range 4 {
 		select {
 		case <-turns.Events():
 		case <-time.After(5 * time.Second):
@@ -139,5 +152,8 @@ func TestRawTUIQueuesMultiplePromptsDuringIdleCompaction(t *testing.T) {
 		if !strings.Contains(got.LastUserMessage().Content, want) || !strings.Contains(string(got.Raw), "Summary for the next turn") {
 			t.Fatalf("queued request %d did not use the shared summary or arrived out of order", i)
 		}
+	}
+	if got := model.Request(5).LastUserMessage().Content; !strings.Contains(got, "Background prompt") {
+		t.Fatalf("background turn was not drained after queued prompts: %q", got)
 	}
 }

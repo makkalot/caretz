@@ -555,13 +555,7 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 	}()
 	firstPrompt := true
 	var pending []string
-	for {
-		state.renderIdleNotices()
-		if !firstPrompt {
-			_, _ = fmt.Fprintln(stderr)
-		}
-		firstPrompt = false
-
+	pollCompaction := func() {
 		select {
 		case <-compactionDone:
 			compactionDone = nil
@@ -571,17 +565,29 @@ func runRawTUI(state *tuiState, root string, agentsDirs []string) error {
 			}
 		default:
 		}
+	}
+	for {
+		state.renderIdleNotices()
+		if !firstPrompt {
+			_, _ = fmt.Fprintln(stderr)
+		}
+		firstPrompt = false
+		pollCompaction()
 		var line string
 		var err error
 		if len(pending) > 0 && compactionDone == nil {
 			line, pending = pending[0], pending[1:]
 		} else {
+			if compactionDone == nil {
+				state.runQueuedAsyncTurns(editor.terminal)
+			}
 			line, err = editor.readLine(state.asyncWake)
 		}
 		if err != nil {
 			if errors.Is(err, errExternalWake) {
 				state.renderIdleNotices()
-				if compactionDone == nil {
+				pollCompaction()
+				if compactionDone == nil && len(pending) == 0 {
 					state.runQueuedAsyncTurns(editor.terminal)
 				}
 				continue
