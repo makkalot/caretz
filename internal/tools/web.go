@@ -132,16 +132,36 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 		return llm.Message{}, withUnexpectedArgs(searchTool, &args, fmt.Errorf("query is required"))
 	}
 
-	maxResults := clampWebSearchResults(args.MaxResults)
-	args.MaxResults = maxResults
+	resp, source, notice, err := r.searchWeb(ctx, args)
+	if err != nil {
+		return llm.Message{}, err
+	}
+	output := formatWebSearchOutput(args.Query, clampWebSearchResults(args.MaxResults), source, resp) + notice
+	return llm.Message{Role: llm.RoleTool, Content: output, ToolCallID: searchTool.ID}, nil
+}
 
+// SearchWeb returns structured results through the same provider chain and budget as WebSearch.
+func (r *Registry) SearchWeb(ctx context.Context, args WebSearchToolArguments) (WebSearchResponse, error) {
+	if !r.IsToolEnabled("WebSearch") {
+		return WebSearchResponse{}, fmt.Errorf("WebSearch tool is disabled or not configured")
+	}
+	resp, _, _, err := r.searchWeb(ctx, args)
+	return resp, err
+}
+
+func (r *Registry) searchWeb(ctx context.Context, args WebSearchToolArguments) (WebSearchResponse, string, string, error) {
+	args.Query = strings.TrimSpace(args.Query)
+	if args.Query == "" {
+		return WebSearchResponse{}, "", "", fmt.Errorf("query is required")
+	}
+	args.MaxResults = clampWebSearchResults(args.MaxResults)
 	providers := r.webSearchProviders()
 	if len(providers) == 0 {
-		return llm.Message{}, fmt.Errorf("web search provider is not configured")
+		return WebSearchResponse{}, "", "", fmt.Errorf("web search provider is not configured")
 	}
 	notice, err := takeWebSearch(ctx)
 	if err != nil {
-		return llm.Message{}, err
+		return WebSearchResponse{}, "", "", err
 	}
 	// Try providers in preference order so a quota, rate-limit, or outage
 	// error from one (e.g. Brave's 402 USAGE_LIMIT_EXCEEDED) falls through
@@ -150,18 +170,18 @@ func (r *Registry) handleWebSearchToolCall(ctx context.Context, searchTool llm.T
 	for _, p := range providers {
 		resp, err := p.provider.Search(ctx, args)
 		if err == nil {
-			output := formatWebSearchOutput(args.Query, maxResults, p.name, resp) + notice
-			return llm.Message{Role: llm.RoleTool, Content: output, ToolCallID: searchTool.ID}, nil
+			resp.Results = resp.Results[:min(len(resp.Results), args.MaxResults)]
+			return resp, p.name, notice, nil
 		}
 		if ctx.Err() != nil {
-			return llm.Message{}, ctx.Err()
+			return WebSearchResponse{}, "", "", ctx.Err()
 		}
 		failures = append(failures, fmt.Sprintf("%s: %v", p.name, err))
 	}
 	if len(failures) == 1 {
-		return llm.Message{}, fmt.Errorf("web search failed: %s%s", failures[0], notice)
+		return WebSearchResponse{}, "", "", fmt.Errorf("web search failed: %s%s", failures[0], notice)
 	}
-	return llm.Message{}, fmt.Errorf("all web search providers failed: %s%s", strings.Join(failures, "; "), notice)
+	return WebSearchResponse{}, "", "", fmt.Errorf("all web search providers failed: %s%s", strings.Join(failures, "; "), notice)
 }
 
 func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.ToolCall) (llm.Message, error) {
@@ -173,6 +193,34 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 	if args.URL == "" {
 		return llm.Message{}, withUnexpectedArgs(fetchTool, &args, fmt.Errorf("url is required"))
 	}
+	content, source, truncated, err := r.fetchWeb(ctx, args)
+	if err != nil {
+		return llm.Message{}, err
+	}
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "[WebFetch: %s, source=%s]\n", args.URL, source)
+	b.WriteString(content)
+	if truncated {
+		_, _ = fmt.Fprintf(&b, "\n[Output truncated at %d bytes]", clampWebFetchBytes(args.MaxBytes))
+	}
+	return llm.Message{Role: llm.RoleTool, Content: b.String(), ToolCallID: fetchTool.ID}, nil
+}
+
+// FetchWeb returns page text through the WebFetch provider chain.
+func (r *Registry) FetchWeb(ctx context.Context, args WebFetchToolArguments) (string, error) {
+	if !r.IsToolEnabled("WebFetch") {
+		return "", fmt.Errorf("WebFetch tool is disabled")
+	}
+	// Search results are untrusted, even when passed to a hosted extractor.
+	args.URL = strings.TrimSpace(args.URL)
+	if _, err := parsePublicWebURL(args.URL); err != nil {
+		return "", err
+	}
+	content, _, _, err := r.fetchWeb(ctx, args)
+	return content, err
+}
+
+func (r *Registry) fetchWeb(ctx context.Context, args WebFetchToolArguments) (string, string, bool, error) {
 	maxBytes := clampWebFetchBytes(args.MaxBytes)
 	format := args.Format
 	if format == "" {
@@ -186,29 +234,23 @@ func (r *Registry) handleWebFetchToolCall(ctx context.Context, fetchTool llm.Too
 	}
 	if err != nil || strings.TrimSpace(content) == "" {
 		if ctx.Err() != nil {
-			return llm.Message{}, ctx.Err()
+			return "", "", false, ctx.Err()
 		}
 	}
 	if strings.TrimSpace(content) == "" {
 		fallbackContent, fallbackErr := r.fetchDirectHTTP(ctx, args.URL, maxBytes)
 		if fallbackErr != nil {
 			if err != nil {
-				return llm.Message{}, fmt.Errorf("tavily extract failed: %v; http fallback failed: %w", err, fallbackErr)
+				return "", "", false, fmt.Errorf("tavily extract failed: %v; http fallback failed: %w", err, fallbackErr)
 			}
-			return llm.Message{}, fallbackErr
+			return "", "", false, fallbackErr
 		}
 		content = fallbackContent
 		source = "direct-http"
 	}
 
 	content, truncated := truncateWebContent(content, maxBytes)
-	var b strings.Builder
-	_, _ = fmt.Fprintf(&b, "[WebFetch: %s, source=%s]\n", args.URL, source)
-	b.WriteString(content)
-	if truncated {
-		_, _ = fmt.Fprintf(&b, "\n[Output truncated at %d bytes]", maxBytes)
-	}
-	return llm.Message{Role: llm.RoleTool, Content: b.String(), ToolCallID: fetchTool.ID}, nil
+	return content, source, truncated, nil
 }
 
 type namedWebSearchProvider struct {

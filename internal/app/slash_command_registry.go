@@ -61,6 +61,14 @@ func newSlashCommandRegistry(cwd string, agentsDirs, allowedAgents []string, pro
 	if err := registry.Register(slashcmd.BackgroundCommand{}); err != nil {
 		return nil, err
 	}
+	if err := registry.Register(slashcmd.ResearchCommand{}); err != nil {
+		return nil, err
+	}
+	for _, command := range slashcmd.FlowCommands() {
+		if err := registry.Register(command); err != nil {
+			return nil, err
+		}
+	}
 	if err := registry.Register(slashcmd.MemoryCommand{}); err != nil {
 		return nil, err
 	}

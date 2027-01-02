@@ -39,6 +39,15 @@ func QuestionAskerAvailable(ctx context.Context) bool {
 	return asker != nil
 }
 
+// AskQuestions sends harness-owned questions through the current user-facing picker.
+func AskQuestions(ctx context.Context, call llm.ToolCall, questions []eventing.Question) (eventing.PermissionResolution, error) {
+	asker, _ := ctx.Value(questionAskerKey{}).(QuestionAsker)
+	if asker == nil {
+		return eventing.PermissionResolution{}, fmt.Errorf("no user question handler is available")
+	}
+	return asker(ctx, call, questions)
+}
+
 type AskUserToolArguments struct {
 	Questions []eventing.Question `json:"questions"`
 }

@@ -149,10 +149,13 @@ func readSessionInfo(sessionDir, adapterType, sessionID string) (*SessionInfo, e
 			info.MessageCount++
 		}
 
-		if fe.EventType == eventing.SubagentInvocationStarted {
-			var invocation eventing.SubagentInvocation
-			if decodePayload(fe.Payload, &invocation) && invocation.ChildSessionID != "" {
-				info.subagentSessionIDs = append(info.subagentSessionIDs, invocation.ChildSessionID)
+		switch fe.EventType {
+		case eventing.SubagentInvocationStarted, eventing.FlowStepStarted, eventing.FlowStepCompleted, eventing.FlowStepFailed:
+			var child struct {
+				ID string `json:"child_session_id"`
+			}
+			if decodePayload(fe.Payload, &child) && child.ID != "" {
+				info.subagentSessionIDs = append(info.subagentSessionIDs, child.ID)
 			}
 		}
 	}

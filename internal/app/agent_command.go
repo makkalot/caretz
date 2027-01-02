@@ -521,6 +521,10 @@ func runAgentCommand(ctx context.Context, parsed clicmd.ParsedOptions, values ag
 			return 1
 		}
 	}
+	if err := session.InstallIntegration(slashcmd.NewFlowIntegration()); err != nil {
+		output.Errorf(stderr, "failed to install flow tools: %v", err)
+		return 1
+	}
 	memoryBot := ""
 	if launch != nil {
 		memoryBot = launch.def.Name

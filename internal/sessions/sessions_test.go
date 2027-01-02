@@ -261,6 +261,43 @@ func TestList_HidesSubagentSessionsByDefault(t *testing.T) {
 	}
 }
 
+func TestList_HidesFlowStepSessionsByDefault(t *testing.T) {
+	base := t.TempDir()
+	openLog := func(id string) *os.File {
+		t.Helper()
+		dir := filepath.Join(base, "cli", id)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "events.jsonpl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	parent := openLog("parent")
+	writeEvent(t, parent, eventing.SubagentInvocationStarted, map[string]string{"child_session_id": "flow-run"})
+	closeTestFile(t, parent)
+	run := openLog("flow-run")
+	for _, step := range []struct{ kind, id string }{
+		{eventing.FlowStepStarted, "started-step"},
+		{eventing.FlowStepCompleted, "completed-step"},
+		{eventing.FlowStepFailed, "failed-step"},
+	} {
+		writeEvent(t, run, step.kind, map[string]string{"child_session_id": step.id})
+		closeTestFile(t, openLog(step.id))
+	}
+	closeTestFile(t, run)
+	sessions, err := List(base)
+	if err != nil || len(sessions) != 1 || sessions[0].ID != "parent" {
+		t.Fatalf("default list = %+v, %v, want only parent", sessions, err)
+	}
+	sessions, err = ListWithOptions(base, ListOptions{IncludeSubagents: true})
+	if err != nil || len(sessions) != 5 {
+		t.Fatalf("all sessions = %+v, %v, want five sessions", sessions, err)
+	}
+}
+
 func writeEvent(t *testing.T, f *os.File, eventType string, payload map[string]string) {
 	t.Helper()
 	payloadBytes, _ := json.Marshal(payload)

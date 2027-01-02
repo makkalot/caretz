@@ -40,6 +40,29 @@ func (r *Registry) hasDeferredSessionTools() bool {
 	return false
 }
 
+func (r *Registry) hasDefaultDeferredSessionTools() bool {
+	for _, tool := range r.sessionTools {
+		if tool.Deferred && !tool.OnDemand {
+			return true
+		}
+	}
+	return false
+}
+
+// WithAnnouncedSessionTool offers the dispatcher when an enabled deferred
+// tool is announced in the request.
+func (r *Registry) WithAnnouncedSessionTool(defs []llm.ToolDefinition, names map[string]bool) []llm.ToolDefinition {
+	if len(names) == 0 || !r.IsToolEnabled(SessionToolName) || containsToolDefinition(defs, SessionToolName) {
+		return defs
+	}
+	for name := range names {
+		if tool, ok := r.sessionTools[name]; ok && tool.Deferred && !r.isToolExplicitlyDisabled(name) {
+			return append(append([]llm.ToolDefinition(nil), defs...), sessionToolDefinition())
+		}
+	}
+	return defs
+}
+
 // DeferredSessionTools returns the deferred session tools among names, in
 // the order given; names that are not deferred tools of r are skipped.
 func (r *Registry) DeferredSessionTools(names ...string) []Tool {

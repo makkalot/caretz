@@ -27,7 +27,7 @@ func TestPromptOutputWritesOnlyRawFinalResponse(t *testing.T) {
 	}
 }
 
-func TestPromptOutputShowsOnlyHookNoticesOnStderr(t *testing.T) {
+func TestPromptOutputShowsHookNoticesAndFlowProgressOnStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	out := NewPromptOutput(&stdout, &stderr)
 
@@ -35,14 +35,15 @@ func TestPromptOutputShowsOnlyHookNoticesOnStderr(t *testing.T) {
 		{agent.HooksStatusSource, "Stop hooks skipped"},
 		{agent.HookRunStatusSource, "Stop: tests (exit 2, 10ms)"},
 		{"compaction", "compacting context"},
+		{eventing.AsyncRunFlow, "research · 1/2 steps"},
 	} {
 		if err := out.HandleStatusUpdated(eventing.NewStatusUpdated("ch", event.source, event.message)); err != nil {
 			t.Fatalf("HandleStatusUpdated(%s) error = %v", event.source, err)
 		}
 	}
 
-	if got, want := stderr.String(), "[hooks] Stop hooks skipped\n"; got != want {
-		t.Fatalf("stderr = %q, want only the hook notice %q", got, want)
+	if got, want := stderr.String(), "[hooks] Stop hooks skipped\n[flow] research · 1/2 steps\n"; got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want it left for the answer", stdout.String())

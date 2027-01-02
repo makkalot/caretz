@@ -77,5 +77,6 @@ caretz session --help
 ```
 
 Next: [continue earlier work](../sessions/_index.md), hand over a
-[goal](../goals/_index.md), [run a task on a schedule](../schedules/_index.md),
+[goal](../goals/_index.md), [research a question](../flows/_index.md),
+[run a task on a schedule](../schedules/_index.md),
 or [grant network access](../sandboxing/network.md).

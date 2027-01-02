@@ -303,7 +303,7 @@ func (o *CLIOutput) renderMessageWithTool(msg llm.Message, tool llm.ToolCall) {
 func splitForDisplay(msg llm.Message) (string, string) {
 	content, added := agent.SplitHookContext(msg.Content)
 	if msg.Role == llm.RoleUser {
-		content = agent.StripToolsNotice(agent.StripModeNotice(content))
+		content = agent.StripFlowNotice(agent.StripToolsNotice(agent.StripModeNotice(content)))
 	}
 	return content, added
 }
@@ -1052,6 +1052,9 @@ func (o *CLIOutput) HandleSubagentInvocation(e *types.Event) error {
 	var payload eventing.SubagentInvocation
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return err
+	}
+	if payload.FlowStatus != "" {
+		return nil
 	}
 	if e.EventType == eventing.SubagentInvocationProgress {
 		if text, ok := agent.SubagentLoopGuardProgress(payload.Name, payload.Message); ok {

@@ -28,6 +28,10 @@ type StructuredCandidateValidator interface {
 // nonzero. An invalid response gets up to four correction attempts in the same session.
 // target is changed only after a response has decoded and passed validation.
 func (a *AgentSession) RunStructured(ctx context.Context, prompt string, target any) (*llm.Response, error) {
+	return a.runStructured(ctx, prompt, target, nil, decodeStructuredResponse)
+}
+
+func (a *AgentSession) runStructured(ctx context.Context, prompt string, target any, validate func(any) error, decode func(*llm.Response, any) error) (*llm.Response, error) {
 	value := reflect.ValueOf(target)
 	if !value.IsValid() || value.Kind() != reflect.Pointer || value.IsNil() {
 		return nil, fmt.Errorf("structured output target must be a non-nil pointer")
@@ -44,7 +48,7 @@ func (a *AgentSession) RunStructured(ctx context.Context, prompt string, target 
 			return nil, err
 		}
 		candidate := reflect.New(value.Elem().Type())
-		if err := decodeStructuredResponse(response, candidate.Interface()); err == nil {
+		if err := decode(response, candidate.Interface()); err == nil {
 			if err = validateStructuredValue(candidate.Elem(), ""); err == nil {
 				if validator, ok := candidate.Interface().(StructuredValidator); ok {
 					err = validator.ValidateStructured()
@@ -53,6 +57,9 @@ func (a *AgentSession) RunStructured(ctx context.Context, prompt string, target 
 					if validator, ok := target.(StructuredCandidateValidator); ok {
 						err = validator.ValidateStructuredCandidate(candidate.Interface())
 					}
+				}
+				if err == nil && validate != nil {
+					err = validate(candidate.Interface())
 				}
 				if err == nil {
 					value.Elem().Set(candidate.Elem())
@@ -66,6 +73,20 @@ func (a *AgentSession) RunStructured(ctx context.Context, prompt string, target 
 		request = fmt.Sprintf("Your previous response was invalid JSON or failed validation (%v). Reply with one corrected JSON object matching the requested structure. No prose, code fence, or tool calls.", lastErr)
 	}
 	return nil, fmt.Errorf("structured output invalid after %d attempts: %w", maxAttempts, lastErr)
+}
+
+func decodeStructuredObject(response *llm.Response, target any) error {
+	content := strings.TrimSpace(responseText(response))
+	if opening, body, ok := strings.Cut(content, "\n"); ok &&
+		(strings.TrimSpace(opening) == "```" || strings.EqualFold(strings.TrimSpace(opening), "```json")) {
+		if jsonBody, ok := strings.CutSuffix(body, "\n```"); ok {
+			content = strings.TrimSpace(jsonBody)
+		}
+	}
+	if !strings.HasPrefix(content, "{") {
+		return fmt.Errorf("expected a JSON object")
+	}
+	return json.Unmarshal([]byte(content), target)
 }
 
 func structuredFields(typ reflect.Type) string {

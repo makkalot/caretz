@@ -174,6 +174,7 @@ The docs are split into small pages; browse them at
 - **Everyday use:** [Use caretz](docs/cli/_index.md) ·
   [Themes](docs/cli/themes.md) ·
   [Sessions](docs/sessions/_index.md) · [Goals](docs/goals/_index.md) ·
+  [Research and flows](docs/flows/_index.md) ·
   [Schedules](docs/schedules/_index.md) · [Peer bots](docs/peers.md)
 - **Sandboxing:** [Overview](docs/sandboxing/_index.md) ·
   [Network](docs/sandboxing/network.md) · [Files](docs/sandboxing/files.md) ·
